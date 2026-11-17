@@ -19,6 +19,22 @@ const CZ = (() => {
   function saveCollapsed() {
     try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed])); } catch (e) { /* in-memory only */ }
   }
+  // Project order: custom (projects.json), recent activity, or A–Z. Remembered per viewer; recent until a custom order is made.
+  const SORT_KEY = "caezen.projectSort";
+  let sortMode = (() => {
+    try { const v = localStorage.getItem(SORT_KEY); return CZSort.MODES.includes(v) ? v : "recent"; } catch (e) { return "recent"; }
+  })();
+  function setSortMode(mode) {
+    sortMode = mode;
+    try { localStorage.setItem(SORT_KEY, mode); } catch (e) { /* not remembered */ }
+  }
+  // Collapse all folds every project that has sub-projects; Expand all opens them all.
+  function setFolds(collapse) {
+    collapsed.clear();
+    CZSort.foldState(data.projects, collapse).forEach((k) => collapsed.add(k));
+    saveCollapsed();
+    renderRail();
+  }
 
   const isApp = () => !!(window.pywebview && window.pywebview.api);
   const preview = (msg) => ({ ok: true, message: msg + " (preview: the app will do this)" });
@@ -32,6 +48,7 @@ const CZ = (() => {
       c.project = p.key; return { ok: true, message: `Moved “${c.title}” to ${p.name}`, data };
     },
     refresh: async () => isApp() ? window.pywebview.api.refresh() : sampleGit(window.CAEZEN_SNAPSHOT),
+    reorder: async (key, before) => isApp() ? window.pywebview.api.reorder_project(key, before || "") : preview("Moved project (preview: the app keeps the order)"),
     projectGit: async (p) => isApp() ? window.pywebview.api.project_git(p.key) : previewGit(p),
     openUrl: async (url) => isApp() ? window.pywebview.api.open_url(url) : preview(`Opening ${url} in your browser`),
   };
@@ -93,7 +110,8 @@ const CZ = (() => {
   const proj = (key) => data.projects.find((p) => p.key === key) || data.projects.find((p) => p.misc);
   const byKey = (key) => data.projects.find((p) => p.key === key);
   const isHidden = (p) => !!(p && p.hidden);
-  const childrenOf = (p) => (p.children || []).map(byKey).filter((c) => c && !c.misc);
+  const latestOf = (p) => subChats(p.key)[0]?.mtime || 0;
+  const childrenOf = (p) => CZSort.sortSiblings((p.children || []).map(byKey).filter((c) => c && !c.misc), sortMode, latestOf);
   const subtreeKeys = (key) => {
     const p = byKey(key);
     return [key, ...(p ? p.children || [] : []).flatMap(subtreeKeys)];
@@ -119,12 +137,11 @@ const CZ = (() => {
     list.flatMap((p) => [{ ...p, level }, ...flatten(childrenOf(p).filter(shown), shown, level + 1)]);
   // Top-level projects for the two Home sections, plus Misc. Sections count each whole subtree.
   function ordered() {
-    const latest = (p) => subChats(p.key)[0]?.mtime || 0;
     const shown = data.projects.filter((p) => !p.hidden);
     const roots = shown.filter((p) => !p.misc && !p.parent);
     return {
-      act: roots.filter((p) => p.total_chats).sort((a, b) => latest(b) - latest(a)),
-      idle: roots.filter((p) => !p.total_chats),
+      act: CZSort.sortSiblings(roots.filter((p) => p.total_chats), sortMode, latestOf),
+      idle: CZSort.sortSiblings(roots.filter((p) => !p.total_chats), sortMode, latestOf),
       misc: shown.filter((p) => p.misc),
     };
   }
@@ -148,7 +165,7 @@ const CZ = (() => {
       const caret = kids.length
         ? `<button class="caret" type="button" data-toggle="${p.key}" aria-expanded="${open}" aria-label="${open ? "Fold" : "Unfold"} ${esc(p.name)}">${open ? "▾" : "▸"}</button>`
         : `<span class="caret-sp" aria-hidden="true"></span>`;
-      const row = `<div class="trow" style="--d:${Math.min(depth, 5)}">${caret}<button class="ritem${p.total_chats ? "" : " idle"}" type="button" data-view="${p.key}" style="--c:${p.color}" aria-current="${view === p.key}"><span class="dot"></span><span class="nm">${esc(p.name)}</span><span class="ct">${p.total_chats || ""}</span></button></div>`;
+      const row = `<div class="trow" style="--d:${Math.min(depth, 5)}"${CZRail.rowAttrs(p, sortMode)}>${caret}<button class="ritem${p.total_chats ? "" : " idle"}" type="button" data-view="${p.key}" style="--c:${p.color}" aria-current="${view === p.key}"><span class="dot"></span><span class="nm">${esc(p.name)}</span><span class="ct">${p.total_chats || ""}</span></button>${CZRail.moreBtn(p, sortMode)}</div>`;
       return row + (kids.length && open ? treeRows(kids, shown, depth + 1) : "");
     }).join("");
   }
@@ -159,7 +176,7 @@ const CZ = (() => {
     const notHidden = (c) => !c.hidden;
     $("rail").innerHTML =
       `<button class="ritem" type="button" data-view="home" aria-current="${view === "home"}" style="--c:var(--brand)"><span class="dot"></span><span class="nm">Home</span><span class="ct">${data.chats.filter((c) => !c.archived).length}</span></button>` +
-      `<h3>PROJECTS</h3>${treeRows(act, notHidden)}` +
+      `<h3>PROJECTS</h3>${CZRail.toolbar(sortMode)}${treeRows(act, notHidden)}` +
       `<button class="ritem ritem-add" type="button" data-add-project>＋ Add project</button>` +
       (idle.length ? `<h3>NO CHATS YET</h3>${treeRows(idle, notHidden)}` : "") +
       `<h3>EVERYTHING ELSE</h3>${treeRows(misc, notHidden)}` +
@@ -244,7 +261,7 @@ const CZ = (() => {
     const pinned = shown.filter((c) => c.pinned);
     const recent = shown.filter((c) => !c.pinned).slice(0, 3);
     const { act, idle, misc } = ordered();
-    const tiles = [...act, ...misc, ...idle].map((p) => {
+    const tiles = [...act, ...idle, ...misc].map((p) => {
       const cs = subChats(p.key).filter(matches);
       if (query && !cs.length) return "";
       const kids = childrenOf(p).filter((c) => !c.hidden);
@@ -387,6 +404,8 @@ const CZ = (() => {
     if (b.dataset.folder) { run(api.folder(proj(b.dataset.folder))); return; }
     if (b.dataset.openurl) { run(api.openUrl(b.dataset.openurl)); return; }
     if (b.dataset.rail === "archived") { archivedOpen = !archivedOpen; renderRail(); return; }
+    if (b.dataset.fold) { setFolds(b.dataset.fold === "collapse"); return; }
+    if (b.dataset.projmenu) { CZRail.projectMenu(b, b.dataset.projmenu); return; }
     if (b.hasAttribute("data-add-project")) { CZ.projects.openAdd(); return; }
     if (b.dataset.edit) { CZ.projects.openEdit(proj(b.dataset.edit)); return; }
     if (b.dataset.subadd) { CZ.projects.openAdd({ parent: b.dataset.subadd }); return; }
@@ -425,7 +444,7 @@ const CZ = (() => {
   else start();
 
   return {
-    $, esc, ago, api, isApp, toast, run, render, load, pill, pinGlyph, moreBtn, moveChat,
+    $, esc, ago, api, isApp, toast, run, render, load, pill, pinGlyph, moreBtn, moveChat, showMenu, setSortMode,
     getData: () => data,
     setData: (d) => { data = d; },
     getView: () => view,

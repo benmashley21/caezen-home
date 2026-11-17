@@ -417,6 +417,15 @@ def test_set_archived_round_trips_and_misc_is_refused(pm):
     assert "Misc can't be archived" in refused["message"]
 
 
+def test_reorder_project_moves_among_siblings_and_refuses_misc_and_other_parents(pm):
+    moved = pm.api.reorder_project("work1", "alphaapp")
+    assert moved["ok"] is True
+    assert [p["key"] for p in moved["data"]["projects"]][:2] == ["work1", "alphaapp"]
+
+    refused = pm.api.reorder_project("misc", "alphaapp")
+    assert refused["ok"] is False and "Misc" in refused["message"]
+
+
 def test_choose_folder_returns_the_picked_path_and_starts_at_the_given_folder(pm):
     result = pm.api.choose_folder(str(pm.tmp / "Apps"))
 

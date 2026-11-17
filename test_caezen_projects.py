@@ -372,3 +372,97 @@ def test_archiving_a_parent_leaves_its_sub_projects_own_flags_alone(env):
 
     assert next(r for r in read(path) if r["key"] == "grp")["archived"] is True
     assert next(r for r in read(path) if r["key"] == "zeta").get("archived", False) is False
+
+
+# ----- reorder: order among siblings only -----
+
+def _tree_rows(tmp: Path) -> list:
+    """a, a1 and a2 (sub-projects of a), a1x under a1, b, c, then Misc. Only the order is ever changed below."""
+    def row(key, parent="", **extra):
+        base = {"key": key, "name": key.upper(), "path": str(tmp / "Apps" / key), "color": "#0062cc", "keywords": []}
+        if parent:
+            base["parent"] = parent
+        return {**base, **extra}
+    return [row("a", archived=False), row("a1", "a"), row("a1x", "a1"), row("a2", "a"),
+            row("b"), row("c"), {"key": "misc", "name": "Misc", "path": str(tmp / "Misc"), "color": "#8a94a6",
+                                 "keywords": [], "misc": True}]
+
+
+@pytest.fixture
+def tree(tmp_path):
+    path = tmp_path / "projects.json"
+    path.write_text(json.dumps(_tree_rows(tmp_path), indent=2), encoding="utf-8")
+    return path, ProjectStore(path)
+
+
+def _fields_without_order(path: Path) -> dict:
+    return {r["key"]: {k: v for k, v in r.items()} for r in read(path)}
+
+
+def test_reorder_moves_a_top_level_project_before_another_and_changes_nothing_else(tree):
+    path, store = tree
+    before = _fields_without_order(path)
+    store.reorder("c", "a")
+    assert keys(path) == ["c", "a", "a1", "a1x", "a2", "b", "misc"]
+    assert _fields_without_order(path) == before  # same rows: parents, paths and fields untouched
+
+
+def test_reorder_with_no_target_moves_a_project_to_the_end_of_its_siblings(tree):
+    path, store = tree
+    store.reorder("a", None)
+    assert keys(path) == ["b", "c", "a", "a1", "a1x", "a2", "misc"]
+
+
+def test_reorder_carries_a_projects_whole_subtree(tree):
+    path, store = tree
+    store.reorder("a", "c")
+    assert keys(path) == ["b", "a", "a1", "a1x", "a2", "c", "misc"]
+    assert parent_of(path, "a1x") == "a1" and parent_of(path, "a1") == "a"
+
+
+def test_reorder_among_sub_projects_keeps_them_under_their_parent(tree):
+    path, store = tree
+    store.reorder("a2", "a1")
+    assert keys(path) == ["a", "a2", "a1", "a1x", "b", "c", "misc"]
+    assert parent_of(path, "a2") == "a" and parent_of(path, "a1") == "a"
+
+
+def test_reorder_a_sub_project_to_the_end_of_its_parents_children(tree):
+    path, store = tree
+    store.reorder("a1", None)  # a1 carries a1x with it, so the end is after a2
+    assert keys(path) == ["a", "a2", "a1", "a1x", "b", "c", "misc"]
+
+
+def test_dropping_onto_the_same_row_changes_nothing(tree):
+    path, store = tree
+    before = read(path)
+    store.reorder("b", "b")
+    assert read(path) == before
+
+
+def test_misc_is_never_reordered(tree):
+    path, store = tree
+    before = read(path)
+    with pytest.raises(ProjectError, match="Misc"):
+        store.reorder("misc", "a")
+    assert read(path) == before
+
+
+def test_reordering_across_parents_is_refused_and_leaves_the_file_alone(tree):
+    path, store = tree
+    before = read(path)
+    with pytest.raises(ProjectError, match="Edit"):
+        store.reorder("a1", "b")  # a1 sits under a, b is top level
+    with pytest.raises(ProjectError, match="Edit"):
+        store.reorder("b", "a1")  # and the other way round
+    with pytest.raises(ProjectError, match="Edit"):
+        store.reorder("a2", "misc")
+    assert read(path) == before
+
+
+def test_reordering_an_unknown_project_or_onto_one_is_refused(tree):
+    path, store = tree
+    with pytest.raises(ProjectError, match="Couldn't find"):
+        store.reorder("nope", "a")
+    with pytest.raises(ProjectError, match="Couldn't find"):
+        store.reorder("a", "nope")

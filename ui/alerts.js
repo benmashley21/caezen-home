@@ -107,8 +107,8 @@ const CZAlerts = (() => {
   function init() {
     const wrap = document.createElement("span");
     wrap.className = "gearwrap";
-    wrap.innerHTML = `<button class="btn ghost gear" id="gear" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gpop" aria-label="Alert settings" title="Alert settings">⚙</button>
-      <div class="upop gpop" id="gpop" role="dialog" aria-label="Alert settings" hidden>${gearHtml()}</div>`;
+    wrap.innerHTML = `<button class="btn ghost gear" id="gear" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gpop" aria-label="Settings" title="Settings">⚙</button>
+      <div class="upop gpop" id="gpop" role="dialog" aria-label="Settings" hidden>${gearHtml()}</div>`;
     $("refresh").before(wrap);
     $("gear").addEventListener("click", () => openGear($("gpop").hidden));
     $("gpop").addEventListener("change", (e) => {

@@ -120,6 +120,12 @@ def test_missing_folder_runs_nothing(tmp_path):
     assert fake.calls == []
 
 
+def test_an_empty_folder_is_a_group_and_never_the_current_directory(tmp_path):
+    fake = FakeProcess(repo_answers(tmp_path))  # would answer for the cwd if it were asked
+    assert inspect("", fake.which, fake.run) == {"is_repo": False}
+    assert fake.calls == []
+
+
 def test_git_not_installed(tmp_path):
     fake = FakeProcess(repo_answers(tmp_path), git_present=False)
     assert inspect(str(tmp_path), fake.which, fake.run) == {"is_repo": False}

@@ -10,10 +10,13 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+import pytest
+
 import caezen_data
 from caezen_data import (
     PROJECTS_EXAMPLE,
     Chat,
+    ConfigError,
     Live,
     Project,
     Snapshot,
@@ -289,3 +292,73 @@ def test_ensure_data_dir_never_overwrites_an_existing_projects_json(tmp_path):
 def test_log_file_is_written_to_the_data_dir():
     from caezen_win import LOG_PATH
     assert LOG_PATH == caezen_data.DATA_DIR / "caezen_app.log"
+
+
+# ---------- sub-projects, groups and the deepest folder ----------
+
+def write_rows(tmp: Path, rows: list) -> Path:
+    path = tmp / "projects.json"
+    path.write_text(json.dumps(rows, indent=2), encoding="utf-8")
+    return path
+
+
+def raw_row(key, name, path=None, parent=None, misc=False) -> dict:
+    row = {"key": key, "name": name, "color": "#0062cc", "keywords": []}
+    if path is not None:
+        row["path"] = path
+    if parent:
+        row["parent"] = parent
+    if misc:
+        row["misc"] = True
+    return row
+
+
+def test_old_format_rows_load_unchanged_with_no_parent(tmp_path):
+    folder = str(tmp_path / "AlphaApp")
+    rows = [raw_row("alphaapp", "AlphaApp", folder, misc=False),
+            raw_row("misc", "Misc", str(tmp_path / "Misc"), misc=True)]
+    projects = load_projects(write_rows(tmp_path, rows))
+    assert [(p.key, p.parent, p.path, p.is_group) for p in projects] == [
+        ("alphaapp", "", folder, False), ("misc", "", str(tmp_path / "Misc"), False)]
+
+
+def test_a_row_without_a_path_loads_as_a_group(tmp_path):
+    rows = [raw_row("grp", "GRP"), raw_row("misc", "Misc", str(tmp_path / "Misc"), misc=True)]
+    grp = load_projects(write_rows(tmp_path, rows))[0]
+    assert grp.path == "" and grp.is_group is True
+
+
+def test_parent_is_read_from_the_row(tmp_path):
+    rows = [raw_row("grp", "GRP"), raw_row("zeta", "ZETA", str(tmp_path / "ZETA"), parent="grp"),
+            raw_row("misc", "Misc", str(tmp_path / "Misc"), misc=True)]
+    assert load_projects(write_rows(tmp_path, rows))[1].parent == "grp"
+
+
+@pytest.mark.parametrize("rows", [
+    lambda t: [raw_row("a", "A", str(t / "A"), parent="ghost"), raw_row("misc", "Misc", str(t / "M"), misc=True)],
+    lambda t: [raw_row("a", "A", str(t / "A"), parent="b"), raw_row("b", "B", str(t / "B"), parent="a"),
+               raw_row("misc", "Misc", str(t / "M"), misc=True)],
+    lambda t: [raw_row("a", "A", str(t / "A")), raw_row("misc", "Misc", str(t / "M"), parent="a", misc=True)],
+])
+def test_a_broken_parent_in_projects_json_is_a_config_error(tmp_path, rows):
+    with pytest.raises(ConfigError):
+        load_projects(write_rows(tmp_path, rows(tmp_path)))
+
+
+def test_chat_goes_to_the_deepest_folder_that_contains_its_cwd(tmp_path):
+    apps = tmp_path / "Apps"
+    wlm = Project("wlm", "WLM", str(apps / "WLM"), "#c9a24a")
+    delta = Project("delta", "DELTA", str(apps / "WLM" / "DELTA"), "#3d8bfd", parent="wlm")
+    misc = Project("misc", "Misc", str(tmp_path / "Misc"), "#8a94a6", misc=True)
+    projects = [wlm, delta, misc]  # the parent is listed first, so list order alone would pick it
+    deep = chat("1", "unrelated", 0, apps / "WLM" / "DELTA" / "src")
+    shallow = chat("2", "unrelated", 0, apps / "WLM" / "notes")
+    assert assign_project(deep, projects, {}).key == "delta"
+    assert assign_project(shallow, projects, {}).key == "wlm"
+
+
+def test_a_group_never_claims_chats_by_folder(tmp_path):
+    grp = Project("grp", "GRP", "", "#5b96ad")
+    misc = Project("misc", "Misc", str(tmp_path / "Misc"), "#8a94a6", misc=True)
+    c = chat("1", "unrelated", 0, tmp_path)
+    assert assign_project(c, [grp, misc], {}).key == "misc"

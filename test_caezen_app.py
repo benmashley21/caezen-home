@@ -95,7 +95,8 @@ def test_get_data_has_the_ui_shape_with_assignment_and_session_keyed_live(h):
     assert chat_by_id(data, "c3")["project"] == "misc"
     assert set(chat_by_id(data, "c1")) == {"id", "title", "mtime", "msgs", "cwd", "project"}
     assert set(data["projects"][0]) == {"key", "name", "path", "color", "sub", "misc", "keywords", "archived",
-                                        "memory_count", "has_claude_md", "git"}
+                                        "memory_count", "has_claude_md", "git", "parent", "children", "depth",
+                                        "is_group", "hidden", "total_chats", "total_memory"}
     assert data["projects"][0]["keywords"] == ["alphaapp"]
     assert data["live"] == {"c1": {"id": "abcd1234", "status": "busy"}}
     json.dumps(data)  # must be JSON-serialisable for pywebview

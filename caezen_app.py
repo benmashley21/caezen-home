@@ -21,6 +21,7 @@ from caezen_app_git import GitActions
 from caezen_app_health import HealthActions
 from caezen_app_projects import ProjectActions
 from caezen_app_search import SearchActions
+from caezen_app_startup import StartupActions
 from caezen_app_tasks import TaskActions
 from caezen_app_usage import UsageActions
 from caezen_chats import ChatError, chat_rows, load_state
@@ -47,6 +48,7 @@ from caezen_model_mix import ModelMix
 from caezen_notify import ToastNotifier
 from caezen_projects import APPS_ROOT, CLAUDE_CONFIG, ProjectError, ProjectStore
 from caezen_projects import suggestions as find_suggestions
+from caezen_startup import Startup, default_paths
 from caezen_sync import default_sync
 from caezen_tasks import GROUP_MESSAGE
 from caezen_term import TermManager
@@ -113,8 +115,8 @@ def _project_json(p: Project) -> dict:
     }
 
 
-class Api(GitActions, HealthActions, SearchActions, ProjectActions, UsageActions, ChatActions, AlertActions,
-          TaskActions):
+class Api(GitActions, HealthActions, SearchActions, StartupActions, ProjectActions, UsageActions, ChatActions,
+          AlertActions, TaskActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
@@ -122,7 +124,7 @@ class Api(GitActions, HealthActions, SearchActions, ProjectActions, UsageActions
                  memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None,
                  move_roots=None, usage_monitor: UsageMonitor = None, mix: ModelMix = None,
                  chat_state_path: Path = CHAT_STATE_FILE, claude_run=subprocess.run, sync=None,
-                 health: HealthCache = None):
+                 health: HealthCache = None, startup: Startup = None):
         self._snapshot_loader = snapshot_loader
         self._sync = sync  # caezen_sync.CaezenSync: shares the data with the claude-memory copy; None in tests
         self._projects_loader = projects_loader
@@ -149,6 +151,7 @@ class Api(GitActions, HealthActions, SearchActions, ProjectActions, UsageActions
         self._focused_session = None  # the terminal tab in front, as reported by the page
         self._health = health or HealthCache(which=lambda name: None)  # default: no git or gh runs
         self._health.auto_fetch = self._git_fetch_on
+        self._startup = startup or Startup()  # the Startup shortcut; a session with none cannot change it
 
     # ----- data -----
 
@@ -462,7 +465,7 @@ def main() -> int:
         log.exception("terminal server did not start; terminal tabs will be unavailable")
         term_server = None
     api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server,
-              git=GitCache(), health=HealthCache(), sync=sync)
+              git=GitCache(), health=HealthCache(), startup=Startup(*default_paths()), sync=sync)
     api._start_usage_polling()  # underscore: not published to the page
     api._start_alerts(ToastNotifier(ICON_PATH).show)  # the 30 s job poll and the usage toasts
     window = webview.create_window(

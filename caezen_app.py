@@ -296,8 +296,12 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         """(claude args, folder, title, attached) for a chat: attach if it is live, else resume."""
         _, snap = self._current()
         chat = next((c for c in snap.chats if c.id == chat_id), None)
-        if chat is None:
-            raise ActionError("Couldn't find that chat. Try Refresh.")
+        if chat is None:  # a live background chat with no chat row: its job record is enough to attach it
+            job = snap.jobs.get(chat_id)
+            if job is None or not job.running or not SAFE_ID.match(job.short_id):
+                raise ActionError("Couldn't find that chat. Try Refresh.")
+            cwd = job.cwd if _isdir(job.cwd) else str(Path.home())
+            return ["attach", job.short_id], cwd, job.name.strip() or f"Background chat {job.short_id}", True
         live = snap.live.get(chat.id)
         if live is not None and live.short_id:
             if not SAFE_ID.match(live.short_id):

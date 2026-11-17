@@ -34,6 +34,11 @@ class UsageEvent:
     utilization: float
 
 
+def job_label(job: Job) -> str:
+    """The name a background chat shows under when no chat row gives one: its job name, else its short id."""
+    return job.name.strip() or f"Background chat {job.short_id}"
+
+
 def phase(job: Job) -> str:
     """What a background record means now: working, needs_input, done, failed or stopped."""
     if job.state == "failed":
@@ -83,13 +88,13 @@ class NeedsBoard:
         for sid, current in phases.items():
             if current == "needs_input":
                 at = self._items.get(sid, {}).get("at", now)
-                self._items[sid] = {"kind": "needs_input", "title": titles.get(sid, "Chat"), "at": at}
+                self._items[sid] = {"kind": "needs_input", "title": titles.get(sid, "Background chat"), "at": at}
         for sid in [s for s, item in self._items.items() if item["kind"] == "needs_input"
                     and phases.get(s) != "needs_input"]:
             del self._items[sid]
         for event in events:
             if event.kind in ("finished", "failed"):
-                self._items[event.sid] = {"kind": event.kind, "title": titles.get(event.sid, "Chat"), "at": now}
+                self._items[event.sid] = {"kind": event.kind, "title": titles.get(event.sid, "Background chat"), "at": now}
         for sid in [s for s, item in self._items.items() if item["kind"] != "needs_input"
                     and now - item["at"] > DAY_SECONDS * 1000]:
             del self._items[sid]
@@ -198,6 +203,8 @@ class Alerts:
         if err:
             return
         titles = self._titles()
+        for sid, job in jobs.items():  # a background chat with no chat row is still named by its job
+            titles.setdefault(sid, job_label(job))
         focused = self._focused_chat()
         with self._lock:
             now = self._now()
@@ -211,7 +218,7 @@ class Alerts:
             if not settings[switch]:
                 continue
             verb = {"needs_input": "needs you", "finished": "finished", "failed": "failed"}[event.kind]
-            self._notify(f"Caezen Home · {titles.get(event.sid, 'Chat')} {verb}", "")
+            self._notify(f"Caezen Home · {titles[event.sid]} {verb}", "")
 
     def _tick_usage(self) -> None:
         windows = self._usage_windows()

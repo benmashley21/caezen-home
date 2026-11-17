@@ -6,6 +6,8 @@ no request is sent.
 import json
 from datetime import datetime, timezone
 
+import pytest
+
 from caezen_app import Api
 from caezen_data import Snapshot
 from caezen_model_mix import ModelMix
@@ -93,7 +95,8 @@ def test_model_mix_for_the_session_window_starts_where_the_five_hour_window_bega
     assert data["window"]["start"] == int(datetime(2026, 11, 17, 14, 30, tzinfo=timezone.utc).timestamp() * 1000) - 5 * HOUR
     assert data["window"]["end"] == NOW
     assert data["total_tokens"] == 100
-    assert data["models"] == [{"name": "Sonnet 5.5", "percent": 100.0, "tokens": 100, "messages": 1, "cache_read": 999}]
+    assert data["models"] == [{"name": "Sonnet 5.5", "tokens": 100, "tokens_percent": 100.0, "weighted": pytest.approx(619.9 / 1e6),
+                               "weighted_percent": 100.0, "messages": 1, "cache_read": 999, "estimated_price": False}]
 
 
 def test_model_mix_for_the_30_day_window_uses_the_plain_span(tmp_path):

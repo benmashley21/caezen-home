@@ -87,6 +87,14 @@ def apply_window_icon(title: str = WINDOW_TITLE, icon: Path = ICON_PATH) -> bool
     return bool(small or big)
 
 
+def tell_move_in_progress() -> None:
+    """A native message box: the window is closing, so the page has no time to show a toast."""
+    if sys.platform != "win32":
+        return
+    ctypes.windll.user32.MessageBoxW(
+        None, "A project move is still running. Caezen Home stays open until it finishes.", WINDOW_TITLE, 0x30)
+
+
 def _on_shown(window) -> None:
     try:
         log.info("window icon set: %s", apply_window_icon())

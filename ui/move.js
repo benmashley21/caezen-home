@@ -18,6 +18,8 @@
   };
 
   let current = null; // {key, parent, resolve, done} while the dialog is open
+  let busy = false;   // a move is running: Escape and Cancel do nothing until it has finished
+  let interrupted = []; // moves that were still running when the app last stopped, until dismissed
 
   const nameOf = (key) => (CZ.getData().projects.find((p) => p.key === key) || {}).name || key;
 
@@ -64,7 +66,13 @@
     $("mv-go").disabled = true;
     $("mv-cancel").disabled = true;
     $("mv-go").innerHTML = `<span class="spin" aria-hidden="true"></span>Moving…`;
-    const r = await api.apply(c.key, c.parent);
+    busy = true;
+    let r;
+    try {
+      r = await api.apply(c.key, c.parent);
+    } finally {
+      busy = false;
+    }
     if (current !== c) return;
     $("mv-go").textContent = "Move";
     $("mv-cancel").disabled = false;
@@ -101,7 +109,52 @@
     replan();
   });
 
+  // ----- an interrupted move from an earlier run: a banner until the user dismisses it -----
+
+  function interruptedText(m) {
+    const steps = (m.steps || []).map((s) => s.detail).filter(Boolean);
+    return `Caezen Home stopped part-way through moving ${nameOf(m.key)}, and nothing was put back automatically. ` +
+      `Your originals are in ${m.folder}. Open manifest.json there: it lists each step in order` +
+      (steps.length ? ` (${steps.join("; ")})` : "") +
+      `. Check the folders it names, move any that were moved back by hand, then press Dismiss.`;
+  }
+
+  function showInterrupted() {
+    const host = $("interrupted");
+    host.innerHTML = interrupted.map((m, i) => `<div class="banner" style="--c:var(--bad)">
+      <span>${esc(interruptedText(m))}</span><span class="grow"></span>
+      <button class="btn sm" type="button" data-dismiss="${i}">Dismiss</button></div>`).join("");
+    host.hidden = interrupted.length === 0;
+  }
+
+  async function dismissInterrupted(i) {
+    const m = interrupted[i];
+    if (!m) return;
+    const r = await window.pywebview.api.dismiss_interrupted_move(m.folder);
+    if (r && r.ok) {
+      interrupted = interrupted.filter((x) => x !== m);
+      showInterrupted();
+    } else {
+      CZ.toast((r && r.message) || "Couldn't dismiss that move.");
+    }
+  }
+
+  function checkInterrupted() {
+    if (!CZ.isApp()) return;
+    window.pywebview.api.interrupted_moves().then((r) => {
+      interrupted = (r && r.ok && r.data) || [];
+      showInterrupted();
+    }).catch(() => {});
+  }
+
   $("mv-go").addEventListener("click", go);
   $("mv-cancel").addEventListener("click", () => finish({ ok: false }));
+  dlg.addEventListener("cancel", (e) => { if (busy) e.preventDefault(); }); // Escape does nothing mid-move
   dlg.addEventListener("close", () => finish({ ok: false })); // Escape closes it the same as Cancel
+  $("interrupted").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-dismiss]");
+    if (b) dismissInterrupted(Number(b.dataset.dismiss));
+  });
+  if (CZ.isApp()) checkInterrupted();
+  else window.addEventListener("pywebviewready", checkInterrupted);
 })();

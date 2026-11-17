@@ -51,7 +51,7 @@ from caezen_term_server import TermServer
 from caezen_tree import tree_fields
 from caezen_usage import UsageMonitor
 from caezen_win import (
-    ICON_PATH, WINDOW_TITLE, _on_loaded, _on_shown, claim_single_instance,
+    ICON_PATH, WINDOW_TITLE, _on_loaded, _on_shown, claim_single_instance, tell_move_in_progress,
     set_app_user_model_id, setup_logging, window_background,
 )
 
@@ -81,6 +81,14 @@ def _tab_title(title: str) -> str:
     # wt.exe reads ';' as a command separator, so it never reaches the command line.
     clean = " ".join(title.replace(";", "").split())
     return clean if len(clean) <= TAB_TITLE_MAX else clean[: TAB_TITLE_MAX - 1] + "…"
+
+
+def _close_allowed(api: "Api") -> bool:
+    """False while a project move runs: the window stays open and says why, because a move cannot stop half-way."""
+    if not api.move_in_flight():
+        return True
+    tell_move_in_progress()
+    return False
 
 
 def _ok(message: str) -> dict:
@@ -456,6 +464,7 @@ def main() -> int:
     api._folder_picker = lambda start: window.create_file_dialog(webview.FOLDER_DIALOG, directory=start)
     window.events.loaded += lambda: _on_loaded(window)
     window.events.shown += lambda: _on_shown(window)
+    window.events.closing += lambda: _close_allowed(api)  # a False return keeps the window open
     try:
         webview.start(gui="edgechromium", icon=str(ICON_PATH))
     except Exception:

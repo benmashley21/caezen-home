@@ -23,8 +23,8 @@ class UsageActions:
         self._usage.start()
 
     def _usage_refresh(self) -> dict:
-        self._usage.refresh()
-        return self._usage.snapshot()
+        notice = self._usage.refresh(manual=True)  # "" when it asked; else why it did not (the page shows it as a toast)
+        return {**self._usage.snapshot(), "notice": notice}
 
     def _model_mix(self, window_key: str) -> dict:
         if window_key not in WINDOWS:

@@ -193,3 +193,14 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .mdim { color: var(--ink-3) }
 .mfile + .mfile { margin-top: 0 }
 .mpath { color: var(--ink-3); font-size: 12px; padding: 10px 14px 0 }
+
+/* Git: repo line on project tiles, Repository row in the project header */
+.repo { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 8px 14px 0; color: var(--ink-3); font-size: 12px }
+.repo span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.repo svg { flex: none }
+.repo-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; width: 100%; font-size: 13px }
+.repo-k { color: var(--ink-3); font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase }
+.repo-row svg { color: var(--ink-2) }
+.repo-row .mlink { font-weight: 600 }
+.repo-row .btn { margin-left: auto }
+.chip-s { font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 99px; color: var(--ink-2); background: var(--surface-2); border: 1px solid var(--line); white-space: nowrap }

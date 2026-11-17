@@ -29,6 +29,7 @@ from caezen_data import (
     load_snapshot,
     save_overrides,
 )
+from caezen_git import GitCache, open_web_link, project_git_reply
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_projects import APPS_ROOT, CLAUDE_CONFIG, ProjectError, ProjectStore, is_git_repo
 from caezen_projects import suggestions as find_suggestions
@@ -98,7 +99,7 @@ class Api:
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
                  terms: TermManager = None, term_server=None, claude_path: str = None,
-                 memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None):
+                 memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None):
         self._snapshot_loader = snapshot_loader
         self._projects_loader = projects_loader
         self._assign_path = assign_path
@@ -114,6 +115,7 @@ class Api:
         self._loaded = None  # (projects, snapshot) from the last successful load
         self._memory_root = memory_root  # ~/.claude/projects; tests point it at a temp folder
         self._home = home_dir  # None means the real home folder
+        self._git, self._browser = git or GitCache(which=lambda name: None), browser  # default: no git runs
 
     # ----- data -----
 
@@ -121,7 +123,7 @@ class Api:
         return self._data_or_failure(self._current)
 
     def refresh(self) -> dict:
-        return self._data_or_failure(self._reload)
+        return self._git.refresh(lambda: self._data_or_failure(self._reload), lambda: self._data_or_failure(self._current))
 
     def _current(self):
         with self._lock:
@@ -169,7 +171,7 @@ class Api:
         ]
         live = {sid: {"id": s.short_id, "status": s.status} for sid, s in snap.live.items()}
         return {
-            "projects": [{**_project_json(p), **self._memory_stats(p)} for p in projects],
+            "projects": [{**_project_json(p), **self._memory_stats(p), "git": self._git.peek(p.path)} for p in projects],
             "chats": chats,
             "live": live,
             "suggestions": find_suggestions(self._apps_root, projects),
@@ -189,6 +191,12 @@ class Api:
 
     def open_memory_folder(self, key: str) -> dict:
         return self._guarded(self._open_memory_folder, key)
+
+    def project_git(self, key: str) -> dict:
+        return self._guarded(lambda: project_git_reply(self._git, self._project(key)))
+
+    def open_url(self, url: str) -> dict:
+        return self._guarded(open_web_link, url, self._browser)
 
     # ----- actions -----
 
@@ -470,7 +478,7 @@ def main() -> int:
     except Exception:
         log.exception("terminal server did not start; terminal tabs will be unavailable")
         term_server = None
-    api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server)
+    api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server, git=GitCache())
     window = webview.create_window(
         WINDOW_TITLE, UI_PATH.as_uri(), js_api=api,
         width=1200, height=800, min_size=(760, 520), resizable=True,

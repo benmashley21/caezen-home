@@ -13,7 +13,7 @@ const CZ = (() => {
   const isApp = () => !!(window.pywebview && window.pywebview.api);
   const preview = (msg) => ({ ok: true, message: msg + " (preview: the app will do this)" });
   const api = {
-    get: async () => isApp() ? window.pywebview.api.get_data() : window.CAEZEN_SNAPSHOT,
+    get: async () => isApp() ? window.pywebview.api.get_data() : sampleGit(window.CAEZEN_SNAPSHOT),
     open: async (c) => isApp() ? window.pywebview.api.open_chat(c.id) : preview(`Opening “${c.title}” in a Windows Terminal tab`),
     newChat: async (p) => isApp() ? window.pywebview.api.new_chat(p.key) : preview(`Starting a new ${p.name} chat in ${p.path}`),
     folder: async (p) => isApp() ? window.pywebview.api.open_folder(p.key) : preview(`Opening ${p.path} in Explorer`),
@@ -21,8 +21,15 @@ const CZ = (() => {
       if (isApp()) return window.pywebview.api.move_chat(c.id, p.key);
       c.project = p.key; return { ok: true, message: `Moved “${c.title}” to ${p.name}`, data };
     },
-    refresh: async () => isApp() ? window.pywebview.api.refresh() : window.CAEZEN_SNAPSHOT,
+    refresh: async () => isApp() ? window.pywebview.api.refresh() : sampleGit(window.CAEZEN_SNAPSHOT),
+    projectGit: async (p) => isApp() ? window.pywebview.api.project_git(p.key) : previewGit(p),
+    openUrl: async (url) => isApp() ? window.pywebview.api.open_url(url) : preview(`Opening ${url} in your browser`),
   };
+
+  // Preview only: sample repo facts, so the Git lines show without the app.
+  const SAMPLE_GIT = { is_repo: true, toplevel: "(preview)", branch: "main", host: "github.com", owner: "benmashley21", repo: "sample-repo", web_url: "https://github.com/benmashley21/sample-repo", visibility: "PRIVATE", remote_display: "https://github.com/benmashley21/sample-repo.git" };
+  const sampleGit = (d) => { (d && d.projects || []).forEach((p) => { if (!p.misc && !p.git) p.git = SAMPLE_GIT; }); return d; };
+  const previewGit = (p) => ({ ok: true, message: "", git: p.misc ? { is_repo: false } : SAMPLE_GIT });
 
   function ago(ms) {
     const m = Math.max(0, (data.now - ms) / 60000);
@@ -75,6 +82,44 @@ const CZ = (() => {
     return `<li><span class="t" title="${esc(c.title)}">${esc(c.title)}</span>${pill(c)}<span class="w">${ago(c.mtime)}</span><button class="btn sm" type="button" data-open="${c.id}">Open</button></li>`;
   }
 
+  // Git facts. A tile shows its repo in one dim line; the project header has a Repository row with actions.
+  const GH_MARK = `<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true" focusable="false" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>`;
+  const repoName = (g) => `${g.host === "github.com" ? "" : `${esc(g.host)} · `}${esc(g.owner)} / ${esc(g.repo)}`;
+  const repoChip = (text) => `<span class="chip-s">${text}</span>`;
+  const openLabel = (g) => g.host === "github.com" ? "Open on GitHub" : g.host === "dev.azure.com" ? "Open in Azure DevOps" : `Open on ${esc(g.host)}`;
+
+  function repoTag(git) {
+    if (!git || !git.is_repo || !git.owner) return "";
+    return `<div class="repo" title="${esc(git.remote_display || "")}">${git.host === "github.com" ? GH_MARK : ""}<span>${repoName(git)}</span>${git.visibility === "PRIVATE" ? repoChip("private") : ""}</div>`;
+  }
+
+  function repoRow(git) {
+    const head = `<span class="repo-k">Repository</span>`;
+    if (!git || git.pending) return `<div class="repo-row">${head}<span class="note">Checking Git…</span></div>`;
+    if (!git.is_repo) return `<div class="repo-row">${head}<span class="note">Not a Git repository</span></div>`;
+    const branch = git.branch ? repoChip(esc(git.branch)) : "";
+    if (!git.owner) return `<div class="repo-row">${head}<span class="note">No remote</span>${branch}</div>`;
+    const link = esc(git.web_url || "");
+    const name = git.web_url ? `<button class="mlink" type="button" data-openurl="${link}">${repoName(git)}</button>` : `<span>${repoName(git)}</span>`;
+    const open = git.web_url ? `<button class="btn sm" type="button" data-openurl="${link}">${openLabel(git)}</button>` : "";
+    return `<div class="repo-row">${head}${git.host === "github.com" ? GH_MARK : ""}${name}${branch}${git.visibility === "PRIVATE" ? repoChip("private") : ""}${open}</div>`;
+  }
+
+  // The project page asks for its Git facts when it opens, so they are fresh. Until they arrive it uses the tile's copy.
+  const gitPage = { key: null, seq: 0, git: null };
+  function gitFor(p) {
+    if (gitPage.key !== p.key) {
+      const id = ++gitPage.seq;
+      Object.assign(gitPage, { key: p.key, git: null });
+      api.projectGit(p).then((r) => {
+        if (id !== gitPage.seq || !r || !r.ok) return;
+        gitPage.git = r.git;
+        render();
+      }, () => {});
+    }
+    return gitPage.git || p.git;
+  }
+
   function renderSuggestions() {
     const found = data.suggestions || [];
     if (!found.length) return "";
@@ -96,6 +141,7 @@ const CZ = (() => {
       if (query && !cs.length) return "";
       return `<article class="ptile" style="--c:${p.color}">
         <header><span class="dot"></span><button class="name" type="button" data-view="${p.key}">${esc(p.name)}</button><span class="meta">${cs.length ? `${cs.length} chat${cs.length > 1 ? "s" : ""}` : "No chats yet"}${p.memory_count ? ` · ${p.memory_count} ${p.memory_count === 1 ? "memory" : "memories"}` : ""}</span></header>
+        ${repoTag(p.git)}
         ${cs.length ? `<ul>${cs.slice(0, 3).map(chatLi).join("")}</ul>` : `<div class="empty">${p.misc ? "Laptop jobs and ad-hoc work land here." : "Start the first chat for this project."}</div>`}
         <footer><button class="btn sm primary" type="button" data-new="${p.key}">＋ New chat</button><button class="btn sm ghost" type="button" data-folder="${p.key}">Open folder</button>${cs.length > 3 ? `<button class="btn sm ghost" type="button" data-view="${p.key}">All ${cs.length} →</button>` : ""}</footer>
       </article>`;
@@ -131,7 +177,7 @@ const CZ = (() => {
       <div class="phead" style="--c:${p.color}"><span class="dot"></span><h2>${esc(p.name)}</h2><span class="grow"></span>
         <button class="btn" type="button" data-edit="${p.key}">Edit</button>${archiveBtn}
         <button class="btn" type="button" data-folder="${p.key}">Open folder</button><button class="btn primary" type="button" data-new="${p.key}">＋ New chat</button>
-        <div class="path">${esc(p.path)}</div></div>
+        <div class="path">${esc(p.path)}</div>${repoRow(gitFor(p))}</div>
       ${tabs}
       ${projTab === "memory" ? CZ.memory.html(p) : chatList}`;
   }
@@ -185,6 +231,7 @@ const CZ = (() => {
     if (b.dataset.open) { const c = data.chats.find((x) => x.id === b.dataset.open); if (c) openChat(c); return; }
     if (b.dataset.new) { openNew(proj(b.dataset.new)); return; }
     if (b.dataset.folder) { run(api.folder(proj(b.dataset.folder))); return; }
+    if (b.dataset.openurl) { run(api.openUrl(b.dataset.openurl)); return; }
     if (b.dataset.move) {
       const c = data.chats.find((x) => x.id === b.dataset.move);
       showMenu(b, "Move to project", data.projects.filter((p) => p.key !== c.project && !p.archived), (p) => run(api.move(c, p)).then(render));
@@ -209,7 +256,7 @@ const CZ = (() => {
   $("q").addEventListener("input", (e) => { query = e.target.value.trim().toLowerCase(); render(); });
 
   async function load(isRefresh) {
-    if (isRefresh) CZ.memory.reset();
+    if (isRefresh) { CZ.memory.reset(); gitPage.key = null; }
     try {
       const d = await (isRefresh ? api.refresh() : api.get());
       if (d) { data = d; if (!data.now) data.now = Date.now(); }

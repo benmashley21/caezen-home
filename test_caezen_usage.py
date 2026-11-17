@@ -5,17 +5,19 @@ SENTINEL stands in for a real token and must never reach a snapshot, a log line 
 """
 import json
 import logging
+import threading
 import time
 import urllib.error
 import urllib.request
 from datetime import datetime, timezone
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
 
 import caezen_usage
 from caezen_usage import (
-    SIGN_IN_MESSAGE, SignInNeeded, UsageMonitor, UsageUnavailable, fetch_usage, format_resets_in,
-    label_for, parse_windows, read_access_token,
+    EXPIRED_MESSAGE, SIGN_IN_MESSAGE, SignInNeeded, UsageMonitor, UsageUnavailable, fetch_usage,
+    format_resets_in, label_for, parse_windows, read_access_token,
 )
 
 SENTINEL = "test-oauth-token-SENTINEL-do-not-leak"
@@ -142,6 +144,13 @@ def test_a_missing_or_empty_sign_in_says_sign_in_and_never_echoes_the_file(tmp_p
 
 # ----- calling the endpoint -----
 
+class _Opener:
+    """Stands in for the opener fetch_usage builds: .open(req, timeout=...) calls fn(req, timeout)."""
+
+    def __init__(self, fn):
+        self.open = fn
+
+
 class _Reply:
     status = 200
 
@@ -166,7 +175,7 @@ def test_fetch_sends_the_bearer_token_beta_header_and_user_agent(monkeypatch):
         seen["headers"] = {k.lower(): v for k, v in req.header_items()}
         return _Reply(b'{"five_hour": {"utilization": 1}}')
 
-    monkeypatch.setattr(caezen_usage.urllib.request, "urlopen", fake_urlopen)
+    monkeypatch.setattr(caezen_usage, "_OPENER", _Opener(fake_urlopen))
     status, body = fetch_usage(SENTINEL)
     assert status == 200 and body == {"five_hour": {"utilization": 1}}
     assert seen["url"] == "https://api.anthropic.com/api/oauth/usage"
@@ -179,7 +188,7 @@ def test_fetch_returns_the_status_of_a_refused_request_without_raising(monkeypat
     def refuse(req, timeout):
         raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
 
-    monkeypatch.setattr(caezen_usage.urllib.request, "urlopen", refuse)
+    monkeypatch.setattr(caezen_usage, "_OPENER", _Opener(refuse))
     assert fetch_usage(SENTINEL) == (401, None)
 
 
@@ -187,7 +196,7 @@ def test_a_network_failure_becomes_unavailable_with_the_reason(monkeypatch):
     def offline(req, timeout):
         raise urllib.error.URLError("timed out")
 
-    monkeypatch.setattr(caezen_usage.urllib.request, "urlopen", offline)
+    monkeypatch.setattr(caezen_usage, "_OPENER", _Opener(offline))
     with pytest.raises(UsageUnavailable) as info:
         fetch_usage(SENTINEL)
     assert str(info.value) == "timed out"
@@ -379,3 +388,72 @@ def test_order_is_session_week_opus_sonnet_then_model_bars_then_other_windows():
     assert [w["key"] for w in found] == [
         "five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet",
         "model:fable", "model:haiku", "seven_day_oauth_apps"]
+
+
+def test_a_redirect_is_refused_so_the_bearer_token_never_goes_to_the_new_address(monkeypatch):
+    seen = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.path, self.headers.get("Authorization")))
+            if self.path == "/usage":
+                self.send_response(302)
+                self.send_header("Location", f"http://127.0.0.1:{self.server.server_address[1]}/elsewhere")
+                self.end_headers()
+            else:
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(b"{}")
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        monkeypatch.setattr(caezen_usage, "USAGE_URL", f"http://127.0.0.1:{server.server_address[1]}/usage")
+        with pytest.raises(UsageUnavailable) as info:
+            fetch_usage(SENTINEL)
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert str(info.value) == "unexpected redirect"
+    assert [path for path, _ in seen] == ["/usage"]  # the redirected address was never asked
+    assert seen[0][1] == f"Bearer {SENTINEL}"
+
+
+def test_a_3xx_without_a_location_is_also_an_unexpected_redirect(monkeypatch):
+    def moved(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 304, "Not Modified", {}, None)
+
+    monkeypatch.setattr(caezen_usage, "_OPENER", _Opener(moved))
+    with pytest.raises(UsageUnavailable) as info:
+        fetch_usage(SENTINEL)
+    assert str(info.value) == "unexpected redirect"
+
+
+# ----- an expired sign-in is not sent to the endpoint -----
+
+def test_an_expired_access_token_says_to_open_claude_code_and_never_calls_the_endpoint(tmp_path):
+    creds = tmp_path / ".credentials.json"
+    creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": SENTINEL, "expiresAt": NOW - 1000}}), encoding="utf-8")
+    fetch = fake_fetch((200, payload()))
+    m = UsageMonitor(read_token=lambda: read_access_token(creds, now_ms=NOW), fetch=fetch, now_ms=lambda: NOW)
+    m.refresh()
+    snap = m.snapshot()
+    assert snap["message"] == EXPIRED_MESSAGE == "Claude Code needs to refresh its sign-in — open Claude Code"
+    assert snap["ok"] is False
+    assert fetch.used == []  # no request was made
+
+
+def test_a_token_that_has_not_expired_is_used_as_before(tmp_path):
+    creds = tmp_path / ".credentials.json"
+    creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": SENTINEL, "expiresAt": NOW + 60_000}}), encoding="utf-8")
+    assert read_access_token(creds, now_ms=NOW) == SENTINEL
+
+
+def test_a_token_without_an_expiry_time_is_used_as_before(tmp_path):
+    creds = tmp_path / ".credentials.json"
+    creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": SENTINEL}}), encoding="utf-8")
+    assert read_access_token(creds, now_ms=NOW) == SENTINEL

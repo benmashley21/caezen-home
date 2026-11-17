@@ -24,6 +24,7 @@ USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
 POLL_SECONDS = 60
 TIMEOUT_SECONDS = 15
 SIGN_IN_MESSAGE = "Sign in to Claude Code to see usage"
+EXPIRED_MESSAGE = "Claude Code needs to refresh its sign-in — open Claude Code"
 LABELS = {
     "five_hour": "Session (5h)",
     "seven_day": "Week (all models)",
@@ -41,11 +42,25 @@ class SignInNeeded(Exception):
     """No usable Claude Code sign-in. The message is user-facing and never holds a token."""
 
 
+class SignInExpired(SignInNeeded):
+    """The access token's expiry has passed. Claude Code refreshes it when it runs, so the app waits for that."""
+
+
 class UsageUnavailable(Exception):
     """The endpoint gave no usable answer. The message is user-facing and never holds a token."""
 
 
-def read_access_token(path=CREDENTIALS) -> str:
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Refuses every redirect, so the bearer token is only ever sent to the usage address itself."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise UsageUnavailable("unexpected redirect")
+
+
+_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def read_access_token(path=CREDENTIALS, now_ms=None) -> str:
     try:
         data = json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -54,6 +69,10 @@ def read_access_token(path=CREDENTIALS) -> str:
     token = oauth.get("accessToken") if isinstance(oauth, dict) else None
     if not isinstance(token, str) or not token:
         raise SignInNeeded(SIGN_IN_MESSAGE)
+    expires = oauth.get("expiresAt")  # epoch milliseconds, as Claude Code writes it
+    now = now_ms if now_ms is not None else time.time() * 1000
+    if _usable(expires) and expires <= now:
+        raise SignInExpired(EXPIRED_MESSAGE)
     return token
 
 
@@ -65,9 +84,11 @@ def fetch_usage(token: str, timeout: float = TIMEOUT_SECONDS) -> tuple:
         "User-Agent": "caezen-home",
     })
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with _OPENER.open(req, timeout=timeout) as resp:
             status, raw = resp.status, resp.read()
     except urllib.error.HTTPError as exc:
+        if 300 <= exc.code < 400:
+            raise UsageUnavailable("unexpected redirect") from None
         return exc.code, None
     except (urllib.error.URLError, OSError) as exc:  # URLError and socket timeouts are both OSErrors
         reason = getattr(exc, "reason", None) or exc
@@ -215,8 +236,8 @@ class UsageMonitor:
             tokens = []  # every token read this time, so a message can be scrubbed of them
             try:
                 windows = self._poll(tokens)
-            except SignInNeeded:
-                self._record("signin", SIGN_IN_MESSAGE, good=None)
+            except SignInNeeded as exc:
+                self._record("signin", str(exc), good=None)
             except UsageUnavailable as exc:
                 message = _redact(str(exc), tokens) or "unexpected reply"
                 log.warning("usage unavailable: %s", message)

@@ -221,6 +221,15 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .trow .ritem { flex: 1 1 auto; width: auto; min-width: 0 }
 .caret, .caret-sp { flex: none; width: 18px; height: 26px; border: 0; background: transparent; color: var(--ink-3); padding: 0; border-radius: 6px; font-size: 12px }
 .caret:hover { background: var(--hover); color: var(--ink) }
+.sortbar { display: flex; align-items: center; gap: 6px; padding: 0 10px 6px }
+.sortbar select { flex: 1; min-width: 0; font: inherit; font-size: 12px; color: var(--ink); background: var(--surface-2); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px }
+.icon-btn { all: unset; cursor: pointer; flex: none; width: 26px; height: 26px; line-height: 26px; text-align: center; border-radius: 6px; color: var(--ink-2); font-size: 15px }
+.icon-btn:hover { background: var(--hover); color: var(--ink) }
+.icon-btn:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px }
+.trow[draggable="true"] .ritem { cursor: grab }
+.trow.drop-ok { box-shadow: inset 0 2px 0 var(--brand) }
+.trow.drop-no { cursor: not-allowed; box-shadow: inset 0 2px 0 var(--bad) }
+.trow.drop-no .ritem { cursor: not-allowed }
 .crumbs { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; font-size: 13px; color: var(--ink-3); margin: 0 0 12px }
 .crumbs .sep { color: var(--ink-3) }
 .crumb { all: unset; cursor: pointer; color: var(--ink-2) }
@@ -252,7 +261,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .ureset { color: #9fb0d0; font-size: 11px }
 .ustate { color: #9fb0d0; font-size: 12px; font-style: italic }
 .upop { position: absolute; top: calc(100% + 8px); left: 0; z-index: 25; width: min(380px, calc(100vw - 32px)); background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 16px 40px rgba(10, 20, 40, .35); padding: 14px; display: flex; flex-direction: column; gap: 12px; font-size: 13px; font-style: normal }
-.useg { display: flex; gap: 3px; padding: 3px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px }
+.useg { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px }
 .useg button { all: unset; cursor: pointer; flex: 1; text-align: center; padding: 6px 8px; border-radius: 7px; color: var(--ink-2); font-weight: 500; font-size: 12px; white-space: nowrap }
 .useg button[aria-checked="true"] { background: var(--brand); color: var(--brand-ink) }
 .useg button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px }
@@ -261,6 +270,11 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .umval { color: var(--ink-2); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums }
 .umtrack { grid-column: 1 / -1; height: 8px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--line); overflow: hidden }
 .umfill { height: 100%; background: var(--brand); border-radius: 99px }
+.umsub { grid-column: 1 / -1; color: var(--ink-3); font-size: 12px; margin-top: -2px; font-variant-numeric: tabular-nums }
+.umest { color: var(--ink-3); font-size: 11px; font-weight: 400; margin-left: 4px }
+.uhint { color: #9fb0d0; font-size: 11px; white-space: nowrap; font-variant-numeric: tabular-nums }
+.upill.more { color: #9fb0d0 }
+@media (max-width: 1100px) { .uhint { display: none } }
 .ufoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ink-3); font-size: 12px }
 .ubtn-ref { all: unset; cursor: pointer; color: var(--brand); font-weight: 600; white-space: nowrap; padding: 4px 6px; border-radius: 6px }
 .ubtn-ref:hover { background: var(--hover) }

@@ -32,6 +32,9 @@ class ProjectActions:
     def set_archived(self, key: str, archived: bool) -> dict:
         return self._guarded(self._set_archived, key, archived)
 
+    def reorder_project(self, key: str, before_key: str = "") -> dict:
+        return self._guarded(self._reorder_project, key, before_key)
+
     def choose_folder(self, start_path: str = "") -> dict:
         return self._guarded(self._choose_folder, start_path)
 
@@ -87,6 +90,12 @@ class ProjectActions:
             self._reload_projects()
         verb = "Archived" if row["archived"] else "Unarchived"
         return self._changed(f"{verb} {row['name']}")
+
+    def _reorder_project(self, key, before_key) -> dict:
+        with self._lock:
+            self._require_store().reorder(key, before_key or None)
+            self._reload_projects()
+        return self._changed("")  # the order changes on screen; no toast
 
     def _choose_folder(self, start_path) -> dict:
         if self._folder_picker is None:

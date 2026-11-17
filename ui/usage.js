@@ -8,11 +8,23 @@
   const MIN = 60000;
   const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
   const SHORT = { five_hour: "Session", seven_day: "Week", seven_day_opus: "Week · Opus", seven_day_sonnet: "Week · Sonnet" };
-  const WINDOWS = [["session", "Session window"], ["week", "This week"], ["30d", "30 days"]];
-  const state = { snap: null, win: "session", mix: null, mixSeq: 0, lastPoll: 0 };
+  const WINDOWS = [["today", "Today"], ["session", "Session window"], ["week", "This week"], ["30d", "30 days"]];
+  const METRICS = [["share", "Share of allowance (est.)"], ["raw", "Raw tokens"]];
+  const METRIC_KEY = "caezen.usageMetric";
+  const MAX_PILLS = 4;  // banner limits; Session and Week always show, and any bar at 70% or more
+  const FOOTNOTE = "Estimated: each model's tokens weighted by its API price. Anthropic doesn't publish the exact subscription weighting.";
+  const state = { snap: null, win: "session", metric: loadMetric(), mix: null, today: null, mixSeq: 0, lastPoll: 0 };
 
   // The app calls Python; the preview answers with sample numbers.
   const call = (name, args, sample) => (CZ.isApp() ? window.pywebview.api[name](...args) : Promise.resolve(sample()));
+
+  // The choice is remembered per viewer; a browser that refuses storage just gets the default.
+  function loadMetric() {
+    try { return localStorage.getItem(METRIC_KEY) === "raw" ? "raw" : "share"; } catch (e) { return "share"; }
+  }
+  function saveMetric(metric) {
+    try { localStorage.setItem(METRIC_KEY, metric); } catch (e) { /* not remembered */ }
+  }
 
   function sampleUsage() {
     const now = Date.now();
@@ -22,16 +34,17 @@
         { key: "five_hour", label: "Session (5h)", utilization: 18, resets_at: new Date(now + 185 * MIN).toISOString() },
         { key: "seven_day", label: "Week (all models)", utilization: 9, resets_at: new Date(now + 4380 * MIN).toISOString() },
         { key: "seven_day_sonnet", label: "Week · Sonnet", utilization: 4.5, resets_at: new Date(now + 4380 * MIN).toISOString() },
+        { key: "model:fable", label: "Week · Fable", utilization: 93, resets_at: new Date(now + 4380 * MIN).toISOString() },
       ],
     };
   }
   function sampleMix() {
     const models = [
-      { name: "Opus 5.5", percent: 58.2, tokens: 2310000, messages: 96, cache_read: 40100000 },
-      { name: "Sonnet 5.5", percent: 31.4, tokens: 1246000, messages: 210, cache_read: 9000000 },
-      { name: "Haiku 5.5", percent: 10.4, tokens: 412000, messages: 300, cache_read: 1000000 },
+      { name: "Opus 5.5", tokens: 2310000, tokens_percent: 58.2, weighted: 1.12, weighted_percent: 81.4, messages: 96, cache_read: 40100000, estimated_price: false },
+      { name: "Sonnet 5.5", tokens: 1246000, tokens_percent: 31.4, weighted: 0.19, weighted_percent: 13.8, messages: 210, cache_read: 9000000, estimated_price: false },
+      { name: "Haiku 5.5", tokens: 412000, tokens_percent: 10.4, weighted: 0.07, weighted_percent: 4.8, messages: 300, cache_read: 1000000, estimated_price: false },
     ];
-    return { ok: true, message: "", window: null, models, total_tokens: models.reduce((n, m) => n + m.tokens, 0) };
+    return { ok: true, message: "", window: null, models, total_tokens: models.reduce((n, m) => n + m.tokens, 0), total_weighted: 1.38 };
   }
 
   const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
@@ -58,6 +71,10 @@
     return pct >= 70 ? "warn" : "week";
   }
 
+  // A model's share under the chosen measure: its share of tokens, or of the price-weighted tokens.
+  const share = (r, metric) => (metric === "raw" ? r.tokens_percent : r.weighted_percent);
+  const byShare = (mix, metric) => mix.models.slice().sort((a, b) => share(b, metric) - share(a, metric));
+
   function pill(key, w, now) {
     const label = SHORT[key] || (w && w.label) || key;
     if (!w) return `<span class="upill"><span class="ulabel">${esc(label)}</span><span class="ubar"><span class="ufill week" style="width:0"></span></span><span class="upct">–</span></span>`;
@@ -72,37 +89,63 @@
       (at ? `<span class="ureset">${clock} (${left})</span>` : "") + `</span>`;
   }
 
+  // Session and Week always show, then any bar at 70% or more. Other bars (Opus, Sonnet, per-model) fill what is left
+  // of MAX_PILLS in the order sent; the rest sit behind a "+n" pill that opens the popover.
+  function bannerPills(s, now) {
+    const byKey = Object.fromEntries(s.windows.map((w) => [w.key, w]));
+    const core = ["five_hour", "seven_day"].map((k) => pill(k, byKey[k], now));
+    const extras = s.windows.filter((w) => w.key === "seven_day_opus" || w.key === "seven_day_sonnet" || w.key.startsWith("model:"));
+    const hot = extras.filter((w) => w.utilization >= 70);
+    const cool = extras.filter((w) => w.utilization < 70);
+    const room = Math.max(0, MAX_PILLS - 2 - hot.length);
+    const shown = new Set([...hot, ...cool.slice(0, room)]);
+    const pills = extras.filter((w) => shown.has(w)).map((w) => pill(w.key, w, now));
+    const hidden = extras.length - shown.size;
+    if (hidden) pills.push(`<span class="upill more" title="${hidden} more limits: open the usage popover">+${hidden}</span>`);
+    return core.concat(pills);
+  }
+
+  function todayHint() {
+    const t = state.today;
+    if (!t || !t.ok || !t.models.length) return "";
+    const top = byShare(t, state.metric)[0];
+    return `<span class="uhint">Today: ${esc(top.name)} ${share(top, state.metric).toFixed(1)}%</span>`;
+  }
+
   function renderBanner() {
     const btn = $("ubtn");
     const s = state.snap;
     const now = Date.now();
     if (!s) { btn.innerHTML = `<span class="ustate">Checking usage…</span>`; return; }
-    const byKey = Object.fromEntries(s.windows.map((w) => [w.key, w]));
-    const extra = s.windows.filter((w) => w.key === "seven_day_opus" || w.key === "seven_day_sonnet");
     const stale = s.status !== "ok";
-    const shown = ["five_hour", "seven_day"].map((k) => pill(k, byKey[k], now))
-      .concat(extra.map((w) => pill(w.key, w, now)));
     const stateText = s.status === "signin" ? "Sign in to Claude Code to see usage"
       : s.status === "unavailable" ? "Usage unavailable" : s.status === "checking" ? "Checking usage…" : "";
     const tag = stateText ? `<span class="ustate" title="${esc(s.message || stateText)}">${esc(stateText)}</span>` : "";
     const updated = s.updated_at ? `Usage updated ${ago(s.updated_at, now)}` : "";
     btn.title = [s.message, updated, "Click for model usage"].filter(Boolean).join(" · ");
-    btn.innerHTML = `<span class="uwrap${stale ? " dim" : ""}">${shown.join("")}</span>${tag}`;
+    btn.innerHTML = `<span class="uwrap${stale ? " dim" : ""}">${bannerPills(s, now).join("")}</span>${tag}${todayHint()}`;
   }
 
   function renderMix() {
     const box = $("umodels");
     const m = state.mix;
     if (!m) return;
+    const metric = state.metric;
     if (!m.ok) { box.innerHTML = `<p class="note">${esc(m.message || "Couldn't read the transcripts.")}</p>`; return; }
     if (!m.models.length) { box.innerHTML = `<p class="note">No model usage in this window.</p>`; $("ucache").textContent = ""; return; }
-    box.innerHTML = m.models.map((r) => `<div class="umrow">
-        <span class="mname" title="${esc(r.name)}">${esc(r.name)}</span>
-        <span class="umval">${r.percent.toFixed(1)}% · ${tokens(r.tokens)} tokens · ${r.messages} msgs</span>
-        <div class="umtrack" role="img" aria-label="${esc(r.name)} ${r.percent.toFixed(1)} percent"><div class="umfill" style="width:${r.percent}%"></div></div>
-      </div>`).join("");
-    const cache = m.models.reduce((n, r) => n + r.cache_read, 0);
-    $("ucache").textContent = `${tokens(m.total_tokens)} tokens counted · cache reads: ${tokens(cache)} (not counted)`;
+    box.innerHTML = byShare(m, metric).map((r) => {
+      const pct = share(r, metric).toFixed(1);
+      const value = metric === "raw" ? `${pct}% · ${tokens(r.tokens)} tokens` : `${pct}% · weight ${tokens(r.weighted * 1e6)}`;
+      const est = metric === "share" && r.estimated_price ? ` <span class="umest" title="No list price for this model id; priced by its family">est. price</span>` : "";
+      return `<div class="umrow">
+        <span class="mname" title="${esc(r.name)}">${esc(r.name)}${est}</span>
+        <span class="umval">${value}</span>
+        <div class="umtrack" role="img" aria-label="${esc(r.name)} ${pct} percent"><div class="umfill" style="width:${pct}%"></div></div>
+        <span class="umsub">${tokens(r.tokens)} tokens · ${r.messages} msgs · cache reads ${tokens(r.cache_read)}</span>
+      </div>`;
+    }).join("");
+    $("ucache").textContent = metric === "share" ? FOOTNOTE
+      : `${tokens(m.total_tokens)} tokens counted · cache reads: ${tokens(m.models.reduce((n, r) => n + r.cache_read, 0))} (not counted)`;
   }
 
   async function loadMix() {
@@ -116,6 +159,15 @@
     } catch (e) {
       if (seq === state.mixSeq) $("umodels").innerHTML = `<p class="note">Couldn't read the transcripts.</p>`;
     }
+  }
+
+  // The banner's one-line hint: today's top model. Read once a minute, and not at all when the page is narrow.
+  async function loadToday() {
+    try {
+      const r = await call("model_mix", ["today"], sampleMix);
+      state.today = r;
+      renderBanner();
+    } catch (e) { /* the hint stays as it was */ }
   }
 
   // Asks for the reading: refresh=true also makes Python poll the endpoint now.
@@ -136,6 +188,8 @@
   function buildPopover() {
     $("upop").innerHTML = `<div class="useg" role="radiogroup" aria-label="Usage window">` +
       WINDOWS.map(([key, text]) => `<button type="button" role="radio" data-uwin="${key}" aria-checked="${state.win === key}">${text}</button>`).join("") +
+      `</div><div class="useg" role="radiogroup" aria-label="Measure">` +
+      METRICS.map(([key, text]) => `<button type="button" role="radio" data-umetric="${key}" aria-checked="${state.metric === key}">${text}</button>`).join("") +
       `</div><div class="umodels" id="umodels" aria-live="polite"></div>` +
       `<div class="ufoot"><span id="ucache"></span><button class="ubtn-ref" id="urefresh" type="button">↻ Refresh</button></div>`;
   }
@@ -149,6 +203,15 @@
       loadMix();
       return;
     }
+    const measure = e.target.closest("[data-umetric]");
+    if (measure) {
+      state.metric = measure.dataset.umetric;
+      saveMetric(state.metric);
+      $("upop").querySelectorAll("[data-umetric]").forEach((b) => b.setAttribute("aria-checked", String(b === measure)));
+      renderMix();
+      renderBanner();
+      return;
+    }
     if (e.target.closest("#urefresh")) poll(true).then(loadMix);
   });
   document.addEventListener("click", (e) => { if (!e.target.closest("#usage")) setOpen(false); });
@@ -160,8 +223,10 @@
     buildPopover();
     renderBanner();
     poll(false);
+    loadToday();
     setInterval(() => poll(false), 30000);
     setInterval(renderBanner, MIN);  // countdowns and the "updated" age move on every minute
+    setInterval(loadToday, MIN);
   };
   if (CZ.isApp() || window.CAEZEN_SNAPSHOT) start();
   else window.addEventListener("pywebviewready", start);

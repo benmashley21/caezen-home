@@ -9,6 +9,7 @@ UsageMonitor holds the last reading. A poll that fails keeps the last good windo
 import json
 import logging
 import math
+import re
 import threading
 import time
 import urllib.error
@@ -29,7 +30,9 @@ LABELS = {
     "seven_day_opus": "Week · Opus",
     "seven_day_sonnet": "Week · Sonnet",
 }
-ORDER = {key: i for i, key in enumerate(LABELS)}  # the known windows lead, in this order; others follow as sent
+ORDER = {key: i for i, key in enumerate(LABELS)}  # the known windows lead, in this order
+MODEL_SCOPED = "model_scoped"  # per-model weekly limits: a list, or an object keyed by model id
+MODEL_PREFIX = "model:"
 AUTH_REFUSED = (401, 403)
 _KEEP = object()  # _record's "leave the last good reading alone" marker
 
@@ -110,25 +113,79 @@ def format_resets_in(seconds) -> str:
     return f"{days}d {hours}h"
 
 
-def parse_windows(payload) -> list:
-    """The windows in a usage reply: [{key, label, utilization (0-100), resets_at (ISO or None)}]."""
-    if not isinstance(payload, dict):
-        return []
-    found = []
-    for key, value in payload.items():
-        util = value.get("utilization") if isinstance(value, dict) else None
-        if isinstance(util, bool) or not isinstance(util, (int, float)) or not math.isfinite(util):
-            continue
-        when = value.get("resets_at")
-        found.append({"key": str(key), "utilization": float(util),
-                      "resets_at": when if parse_iso_ms(when) is not None else None})
+def _scaled(found: list) -> list:
+    """Rounds each utilization to one decimal. A group that reads as fractions (0-1) is taken as a fraction."""
     if found and all(w["utilization"] <= 1.0 for w in found) and any(w["utilization"] > 0 for w in found):
-        for w in found:  # a fraction, not a percentage
+        for w in found:
             w["utilization"] = w["utilization"] * 100
     for w in found:
         w["utilization"] = round(w["utilization"], 1)
-        w["label"] = label_for(w["key"])
-    found.sort(key=lambda w: ORDER.get(w["key"], len(ORDER)))  # stable: unknown windows keep their order
+    return found
+
+
+def _usable(util) -> bool:
+    return not isinstance(util, bool) and isinstance(util, (int, float)) and math.isfinite(util)
+
+
+def _named_windows(payload: dict) -> list:
+    found = []
+    for key, value in payload.items():
+        if key == MODEL_SCOPED:
+            continue
+        util = value.get("utilization") if isinstance(value, dict) else None
+        if not _usable(util):
+            continue
+        when = value.get("resets_at")
+        found.append({"key": str(key), "utilization": float(util),
+                      "resets_at": when if parse_iso_ms(when) is not None else None,
+                      "label": label_for(str(key))})
+    return found
+
+
+def _slug(name: str) -> str:
+    return re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")
+
+
+def _model_windows(scoped) -> list:
+    """One window per model in model_scoped. Entries without a utilization or a display name are skipped."""
+    if isinstance(scoped, dict):
+        items = list(scoped.values())
+    elif isinstance(scoped, list):
+        items = scoped
+    else:
+        return []
+    found, seen = [], set()
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        name, util = item.get("display_name"), item.get("utilization")
+        if not isinstance(name, str) or not name.strip() or not _usable(util):
+            continue
+        slug = _slug(name)
+        if not slug or slug in seen:  # a name with no letters or digits, or a repeat: the first one wins
+            continue
+        seen.add(slug)
+        when = item.get("resets_at")
+        found.append({"key": MODEL_PREFIX + slug, "label": f"Week · {name.strip()}",
+                      "utilization": float(util), "resets_at": when if parse_iso_ms(when) is not None else None})
+    return found
+
+
+def _rank(key: str) -> int:
+    if key in ORDER:
+        return ORDER[key]
+    return len(ORDER) if key.startswith(MODEL_PREFIX) else len(ORDER) + 1  # model bars, then other windows
+
+
+def parse_windows(payload) -> list:
+    """The windows in a usage reply: [{key, label, utilization (0-100), resets_at (ISO or None)}].
+
+    Named windows come first in a fixed order, then one window per model in model_scoped, then any other window.
+    """
+    if not isinstance(payload, dict):
+        return []
+    found = _scaled(_named_windows(payload)) + _scaled(_model_windows(payload.get(MODEL_SCOPED)))
+    found.sort(key=lambda w: _rank(w["key"]))  # stable: unknown windows keep their order
     return found
 
 

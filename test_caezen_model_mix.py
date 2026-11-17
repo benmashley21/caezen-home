@@ -4,14 +4,14 @@ Transcripts are real files in a temp folder. The scan's line reader is wrapped t
 the incremental behaviour is checked.
 """
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
 import caezen_model_mix
 from caezen_memory import encode
-from caezen_model_mix import ModelMix, friendly_name, window_bounds
+from caezen_model_mix import WINDOWS, ModelMix, friendly_name, window_bounds
 from caezen_move_paths import long_path, make_dirs
 
 HOUR = 3_600_000
@@ -106,7 +106,7 @@ def test_tokens_are_counted_per_model_without_cache_reads_and_duplicates_once(sh
     assert (opus["tokens"], opus["messages"], opus["cache_read"]) == (35, 1, 100)
     assert (sonnet["tokens"], sonnet["messages"], sonnet["cache_read"]) == (14, 2, 10)  # m2 and the subagent's m3
     assert summary["total_tokens"] == 49
-    assert opus["percent"] == pytest.approx(71.4) and sonnet["percent"] == pytest.approx(28.6)
+    assert opus["tokens_percent"] == pytest.approx(71.4) and sonnet["tokens_percent"] == pytest.approx(28.6)
     assert [m["name"] for m in summary["models"]] == ["Opus 5.5", "Sonnet 5.5"]  # largest first
 
 
@@ -167,7 +167,7 @@ def test_the_cache_is_reused_by_a_new_instance_with_no_rereading(short_tmp, coun
     again = ModelMix(root, cache, lambda: T0 + HOUR).summary(T0 - HOUR, T0 + HOUR)
     assert counted == []
     assert again["total_tokens"] == 49
-    assert json.loads(cache.read_text(encoding="utf-8"))["version"] == 1
+    assert json.loads(cache.read_text(encoding="utf-8"))["version"] == 2
 
 
 def test_a_damaged_cache_is_replaced_and_the_scan_still_answers(short_tmp):
@@ -192,7 +192,7 @@ def test_buckets_older_than_thirty_five_days_are_dropped_from_the_cache(short_tm
 
 def test_a_missing_projects_folder_gives_an_empty_mix(short_tmp):
     summary = ModelMix(short_tmp / "absent", short_tmp / "cache.json", lambda: T0).summary(T0 - HOUR, T0 + HOUR)
-    assert summary == {"models": [], "total_tokens": 0}
+    assert summary == {"models": [], "total_tokens": 0, "total_weighted": 0.0}
 
 
 def test_a_transcript_in_a_path_longer_than_260_characters_is_read(short_tmp):
@@ -203,3 +203,103 @@ def test_a_transcript_in_a_path_longer_than_260_characters_is_read(short_tmp):
     assert len(str(folder / "session.jsonl")) > 260  # the plain path is past MAX_PATH; only the long form opens it
     summary = ModelMix(root, short_tmp / "cache.json", lambda: T0 + HOUR).summary(T0 - HOUR, T0 + HOUR)
     assert summary["total_tokens"] == 35
+
+
+# ----- price weighting -----
+
+def test_each_model_row_carries_tokens_weight_and_both_shares(short_tmp):
+    root = short_tmp / "projects"
+    _sample_tree(root)
+    summary = ModelMix(root, short_tmp / "cache.json", lambda: T0 + HOUR).summary(T0 - HOUR, T0 + HOUR)
+    opus = model_row(summary, "Opus 5.5")
+    # opus-5-5: 10 in x $4, 20 out x $20, 5 cache write x $5, 100 cache read x $0.20, per 1M
+    assert opus["weighted"] == pytest.approx(485 / 1e6)
+    assert opus["weighted_percent"] == pytest.approx(86.1, abs=0.05)
+    assert opus["estimated_price"] is False
+    sonnet = model_row(summary, "Sonnet 5.5")  # m2 29.5 + m3 49 (both at sonnet-5-5)
+    assert sonnet["weighted"] == pytest.approx(78.5 / 1e6)
+    assert sonnet["weighted_percent"] == pytest.approx(13.9, abs=0.05)
+    assert summary["total_weighted"] == pytest.approx(563.5 / 1e6)
+
+
+def test_haiku_heavy_tokens_carry_far_less_weight_than_opus(short_tmp):
+    root = short_tmp / "projects"
+    write(root / "proj" / "s.jsonl",
+          line(T0, "h1", model="claude-haiku-5-5", inp=300_000, out=0, cc=0, cr=0)   # 0.03 USD-equivalent
+          + line(T0 + 60_000, "o1", model=OPUS, inp=100_000, out=0, cc=0, cr=0))     # 0.40 USD-equivalent
+    summary = ModelMix(root, short_tmp / "cache.json", lambda: T0 + HOUR).summary(T0 - HOUR, T0 + HOUR)
+    haiku = model_row(summary, "Haiku 5.5")
+    opus = model_row(summary, "Opus 5.5")
+    assert haiku["tokens_percent"] == pytest.approx(75.0) and opus["tokens_percent"] == pytest.approx(25.0)
+    assert haiku["weighted_percent"] == pytest.approx(7.0, abs=0.05)
+    assert opus["weighted_percent"] == pytest.approx(93.0, abs=0.05)
+
+
+def test_a_model_with_an_estimated_price_is_flagged_on_its_row(short_tmp):
+    root = short_tmp / "projects"
+    write(root / "proj" / "s.jsonl", line(T0, "x1", model="claude-opus-9-1", inp=10, out=0, cc=0, cr=0))
+    summary = ModelMix(root, short_tmp / "cache.json", lambda: T0 + HOUR).summary(T0 - HOUR, T0 + HOUR)
+    assert model_row(summary, "Opus 9.1")["estimated_price"] is True
+
+
+# ----- cache shape -----
+
+def test_the_cache_keeps_the_four_token_types_apart_per_minute(short_tmp):
+    root = short_tmp / "projects"
+    _sample_tree(root)
+    cache = short_tmp / "cache.json"
+    ModelMix(root, cache, lambda: T0 + HOUR).summary(T0 - HOUR, T0 + HOUR)
+    saved = json.loads(cache.read_text(encoding="utf-8"))
+    minute = saved["minutes"][str(T0)]
+    assert minute[OPUS] == [10, 20, 5, 100, 1]  # input, output, cache write, cache read, messages
+
+
+def test_a_version_one_cache_is_rebuilt_not_read(short_tmp):
+    root = short_tmp / "projects"
+    _sample_tree(root)
+    cache = short_tmp / "cache.json"
+    stale = {"version": 1, "files": {}, "seen": {}, "minutes": {str(T0): {OPUS: [999, 0, 1]}}}
+    cache.write_text(json.dumps(stale), encoding="utf-8")
+    summary = ModelMix(root, cache, lambda: T0 + HOUR).summary(T0 - HOUR, T0 + HOUR)
+    assert model_row(summary, "Opus 5.5")["tokens"] == 35  # the 999 from the old shape is gone
+
+
+# ----- Today -----
+
+TZ_PLUS_ONE = timezone(timedelta(hours=1))
+
+
+def _local(y, mo, d, h, mi, tz):
+    return int(datetime(y, mo, d, h, mi, tzinfo=tz).timestamp() * 1000)
+
+
+def test_today_starts_at_local_midnight_and_ends_now():
+    now = _local(2026, 11, 17, 10, 30, TZ_PLUS_ONE)
+    start, end, label = window_bounds("today", now, [], tz=TZ_PLUS_ONE)
+    assert (start, end, label) == (_local(2026, 11, 17, 0, 0, TZ_PLUS_ONE), now, "Today")
+
+
+def test_today_just_after_midnight_starts_at_that_midnight_not_yesterday():
+    now = _local(2026, 11, 17, 0, 1, TZ_PLUS_ONE)
+    assert window_bounds("today", now, [], tz=TZ_PLUS_ONE)[0] == _local(2026, 11, 17, 0, 0, TZ_PLUS_ONE)
+
+
+def test_today_ignores_the_usage_windows():
+    now = _local(2026, 11, 17, 10, 30, TZ_PLUS_ONE)
+    windows = [{"key": "five_hour", "resets_at": iso(now + HOUR)}]
+    assert window_bounds("today", now, windows, tz=TZ_PLUS_ONE)[0] == _local(2026, 11, 17, 0, 0, TZ_PLUS_ONE)
+
+
+def test_today_is_the_first_window_key():
+    assert list(WINDOWS)[0] == "today"
+
+
+def test_today_counts_only_messages_from_local_midnight_on(short_tmp):
+    root = short_tmp / "projects"
+    just_before = _local(2026, 11, 16, 23, 59, TZ_PLUS_ONE)
+    just_after = _local(2026, 11, 17, 0, 0, TZ_PLUS_ONE)
+    write(root / "proj" / "s.jsonl", line(just_before, "yesterday") + line(just_after, "today"))
+    now = _local(2026, 11, 17, 10, 0, TZ_PLUS_ONE)
+    start, end, _ = window_bounds("today", now, [], tz=TZ_PLUS_ONE)
+    summary = ModelMix(root, short_tmp / "cache.json", lambda: now).summary(start, end)
+    assert model_row(summary, "Opus 5.5")["messages"] == 1

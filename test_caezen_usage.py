@@ -304,3 +304,78 @@ def test_start_polls_on_a_background_thread_and_stop_ends_it():
         time.sleep(0.01)
     m.stop()
     assert len(fetch.used) >= 3
+
+
+# ----- model-scoped limits (model_scoped in the usage reply) -----
+
+def _named(**windows):
+    return {k: {"utilization": v, "resets_at": "2026-11-22T13:00:00Z"} for k, v in windows.items()}
+
+
+def test_a_model_scoped_list_becomes_a_week_window_per_model():
+    found = parse_windows({**_named(seven_day=9), "model_scoped": [
+        {"display_name": "Fable", "utilization": 93, "resets_at": "2026-11-22T13:00:00Z"}]})
+    fable = next(w for w in found if w["key"] == "model:fable")
+    assert fable == {"key": "model:fable", "label": "Week · Fable", "utilization": 93.0,
+                     "resets_at": "2026-11-22T13:00:00Z"}
+
+
+def test_a_model_scoped_object_keyed_by_id_reads_the_same_way():
+    found = parse_windows({"model_scoped": {
+        "claude-fable-5": {"display_name": "Fable", "utilization": 40},
+        "claude-x": {"display_name": "Other", "utilization": 5}}})
+    assert [(w["key"], w["utilization"]) for w in found] == [("model:fable", 40.0), ("model:other", 5.0)]
+
+
+@pytest.mark.parametrize("scoped", [None, "", 7, [], {}])
+def test_an_empty_or_odd_model_scoped_adds_nothing(scoped):
+    assert parse_windows({**_named(seven_day=9), "model_scoped": scoped}) == parse_windows(_named(seven_day=9))
+
+
+def test_model_entries_without_a_usable_utilization_or_display_name_are_skipped():
+    found = parse_windows({"model_scoped": [
+        None,
+        "Fable",
+        {"display_name": "NoUtil"},
+        {"display_name": "Null", "utilization": None},
+        {"display_name": "Bool", "utilization": True},
+        {"display_name": "Nan", "utilization": float("nan")},
+        {"utilization": 50},
+        {"display_name": "   ", "utilization": 50},
+        {"display_name": "!!!", "utilization": 50},
+        {"display_name": "Good", "utilization": 10},
+    ]})
+    assert [w["key"] for w in found] == ["model:good"]
+
+
+def test_model_entries_scale_a_fraction_on_their_own_group():
+    found = parse_windows({**_named(five_hour=18), "model_scoped": [
+        {"display_name": "Fable", "utilization": 0.5}, {"display_name": "Opus", "utilization": 0}]})
+    values = {w["key"]: w["utilization"] for w in found}
+    assert values == {"five_hour": 18.0, "model:fable": 50.0, "model:opus": 0.0}
+
+
+def test_a_duplicate_display_name_keeps_the_first_entry():
+    found = parse_windows({"model_scoped": [
+        {"display_name": "Fable", "utilization": 10}, {"display_name": "fable", "utilization": 90}]})
+    assert [(w["key"], w["utilization"]) for w in found] == [("model:fable", 10.0)]
+
+
+def test_the_slug_is_lower_case_with_dashes_and_the_label_keeps_the_name():
+    found = parse_windows({"model_scoped": [{"display_name": "Fable 5.2 (Max)", "utilization": 12}]})
+    assert found[0]["key"] == "model:fable-5-2-max"
+    assert found[0]["label"] == "Week · Fable 5.2 (Max)"
+
+
+def test_order_is_session_week_opus_sonnet_then_model_bars_then_other_windows():
+    found = parse_windows({
+        "seven_day_oauth_apps": {"utilization": 1},
+        "seven_day_sonnet": {"utilization": 4},
+        "model_scoped": [{"display_name": "Fable", "utilization": 93}, {"display_name": "Haiku", "utilization": 2}],
+        "seven_day": {"utilization": 9},
+        "seven_day_opus": {"utilization": 8},
+        "five_hour": {"utilization": 18},
+    })
+    assert [w["key"] for w in found] == [
+        "five_hour", "seven_day", "seven_day_opus", "seven_day_sonnet",
+        "model:fable", "model:haiku", "seven_day_oauth_apps"]

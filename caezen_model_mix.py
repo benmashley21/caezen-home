@@ -1,9 +1,10 @@
 """Model mix for the usage popover: each model's share of Claude Code tokens over a window.
 
 Reads every .jsonl under ~/.claude/projects, subagent folders included. Each file is read from where the last scan
-stopped, so a scan reads only new bytes. Counts are kept per minute and per model in a cache file in the data folder.
-A message is counted once, however many times its line is written (streaming repeats it). Cache reads are reported
-apart: they are not part of the share.
+stopped, so a scan reads only new bytes. Counts are kept per minute and per model in a cache file in the data folder,
+with the four token types apart (input, output, cache write, cache read) so the price weighting can be worked out.
+A message is counted once, however many times its line is written (streaming repeats it). Cache reads are not part of
+the token share; they only count in the price weighting.
 
 Minute granularity: a window includes every minute from the one its start falls in, up to but not including its end.
 """
@@ -12,18 +13,22 @@ import os
 import re
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
 
 from caezen_data import DAY_MS, DATA_DIR
 from caezen_move_paths import long_path
+from caezen_prices import price_for, weighted_value
 from caezen_usage import parse_iso_ms
 
 CACHE_FILE = DATA_DIR / "model-usage-cache.json"
+CACHE_VERSION = 2  # 2: minute slots hold input, output, cache write, cache read, messages (version 1 held three)
 KEEP_MS = 35 * DAY_MS  # the longest window is 30 days; a little more keeps the edge honest
 MINUTE_MS = 60_000
 HOUR_MS = 60 * MINUTE_MS
 # key -> (label, span, the usage window whose reset anchors the start, or None)
 WINDOWS = {
+    "today": ("Today", None, None),  # local midnight to now; the span is not fixed
     "session": ("This session window", 5 * HOUR_MS, "five_hour"),
     "week": ("This week", 7 * DAY_MS, "seven_day"),
     "30d": ("Last 30 days", 30 * DAY_MS, None),
@@ -43,9 +48,17 @@ def friendly_name(model: str) -> str:
     return model
 
 
-def window_bounds(key: str, now: int, usage_windows: list) -> tuple:
+def local_midnight(now: int, tz=None) -> int:
+    """Epoch ms of the most recent midnight at or before now, in tz (the machine's zone when None)."""
+    when = datetime.fromtimestamp(now / 1000, tz).replace(hour=0, minute=0, second=0, microsecond=0)
+    return int(when.timestamp() * 1000)
+
+
+def window_bounds(key: str, now: int, usage_windows: list, tz=None) -> tuple:
     """(start ms, end ms, label). The session and week windows start where Claude's own limit window began."""
     label, span, anchor = WINDOWS[key]
+    if key == "today":
+        return local_midnight(now, tz), now, label
     start = now - span
     for w in usage_windows:
         if anchor and w.get("key") == anchor:
@@ -82,11 +95,12 @@ def _take_line(raw: bytes, db: dict) -> None:
         if key in db["seen"]:
             return
         db["seen"][key] = when
-    tokens = _num(usage.get("input_tokens")) + _num(usage.get("output_tokens")) + _num(usage.get("cache_creation_input_tokens"))
-    slot = db["minutes"].setdefault(str(when // MINUTE_MS * MINUTE_MS), {}).setdefault(model, [0, 0, 0])
-    slot[0] += tokens
-    slot[1] += _num(usage.get("cache_read_input_tokens"))
-    slot[2] += 1
+    slot = db["minutes"].setdefault(str(when // MINUTE_MS * MINUTE_MS), {}).setdefault(model, [0, 0, 0, 0, 0])
+    slot[0] += _num(usage.get("input_tokens"))
+    slot[1] += _num(usage.get("output_tokens"))
+    slot[2] += _num(usage.get("cache_creation_input_tokens"))
+    slot[3] += _num(usage.get("cache_read_input_tokens"))
+    slot[4] += 1  # messages
 
 
 def _read_new(path: str, offset: int, db: dict) -> int:
@@ -122,22 +136,30 @@ def _prune(db: dict, horizon: int) -> None:
         del db["seen"][key]
 
 
+def _share(part: float, total: float) -> float:
+    return round(part * 100 / total, 1) if total else 0.0
+
+
 def _aggregate(minutes: dict, start: int, end: int) -> dict:
     lo = start // MINUTE_MS * MINUTE_MS
-    totals = {}  # friendly name -> [tokens, cache reads, messages]
+    totals = {}  # friendly name -> [tokens, cache reads, messages, weight, estimated price]
     for minute, models in minutes.items():
         if not lo <= int(minute) < end:
             continue
-        for model, (tokens, cache_read, messages) in models.items():
-            slot = totals.setdefault(friendly_name(model), [0, 0, 0])
-            slot[0] += tokens
+        for model, (inp, out, cache_write, cache_read, messages) in models.items():
+            slot = totals.setdefault(friendly_name(model), [0, 0, 0, 0.0, False])
+            slot[0] += inp + out + cache_write
             slot[1] += cache_read
             slot[2] += messages
+            slot[3] += weighted_value(model, inp, out, cache_write, cache_read)
+            slot[4] = slot[4] or price_for(model)[1]
     total = sum(t[0] for t in totals.values())
-    rows = [{"name": name, "percent": round(t[0] * 100 / total, 1) if total else 0.0, "tokens": t[0],
-             "messages": t[2], "cache_read": t[1]}
+    total_weight = sum(t[3] for t in totals.values())
+    rows = [{"name": name, "tokens": t[0], "tokens_percent": _share(t[0], total),
+             "weighted": t[3], "weighted_percent": _share(t[3], total_weight),
+             "messages": t[2], "cache_read": t[1], "estimated_price": t[4]}
             for name, t in sorted(totals.items(), key=lambda kv: -kv[1][0])]
-    return {"models": rows, "total_tokens": total}
+    return {"models": rows, "total_tokens": total, "total_weighted": total_weight}
 
 
 class ModelMix:
@@ -162,9 +184,9 @@ class ModelMix:
                 data = json.loads(self._cache.read_text(encoding="utf-8"))
             except (OSError, ValueError):
                 data = None
-            if not (isinstance(data, dict) and data.get("version") == 1
+            if not (isinstance(data, dict) and data.get("version") == CACHE_VERSION
                     and all(isinstance(data.get(k), dict) for k in ("files", "minutes", "seen"))):
-                data = {"version": 1, "files": {}, "minutes": {}, "seen": {}}
+                data = {"version": CACHE_VERSION, "files": {}, "minutes": {}, "seen": {}}
             self._db = data
         return self._db
 

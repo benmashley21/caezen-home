@@ -309,6 +309,41 @@ class ProjectStore:
             self._write(rows)
         return row
 
+    def reorder(self, key: str, before: str | None) -> None:
+        """Moves key among its siblings: before the sibling named, or to the end of them when before is None.
+
+        Only the order of rows changes. A project's parent and fields never do, and its sub-projects move with it.
+        Misc never moves, and nothing crosses into another parent: that is a move, through Edit → Inside.
+        """
+        before = before or None
+        with self._lock:
+            rows = self._read()
+            row = self._find(rows, key)
+            if row.get("misc"):
+                raise ProjectError("Misc stays last, so it can't be reordered.")
+            if before == key:
+                return
+            parent = str(row.get("parent") or "")
+            if before is not None:
+                target = self._find(rows, before)
+                if target.get("misc") or str(target.get("parent") or "") != parent:
+                    raise ProjectError("Reorder within the same level only. To move a project under another, use Edit → Inside.")
+            parents = _parents(rows)
+            block = descendants(parents, key) | {key}
+            moving = [r for r in rows if r["key"] in block]
+            rest = [r for r in rows if r["key"] not in block]
+            if before is not None:
+                at = next(i for i, r in enumerate(rest) if r["key"] == before)
+            else:
+                siblings = [r["key"] for r in rest if str(r.get("parent") or "") == parent and not r.get("misc")]
+                if not siblings:
+                    return  # no other siblings, so there is nowhere to move to
+                last = siblings[-1]
+                inside = descendants(parents, last) | {last}
+                at = max(i for i, r in enumerate(rest) if r["key"] in inside) + 1
+            rows[:] = rest[:at] + moving + rest[at:]
+            self._write(rows)
+
     # ----- file handling (callers hold the lock) -----
 
     def _git_for_init(self, path: str, create_folder, init_git):

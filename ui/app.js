@@ -197,6 +197,28 @@ const CZ = (() => {
   const repoChip = (text) => `<span class="chip-s">${text}</span>`;
   const openLabel = (g) => g.host === "github.com" ? "Open on GitHub" : g.host === "dev.azure.com" ? "Open in Azure DevOps" : `Open on ${esc(g.host)}`;
 
+  // Project health (caezen_health): uncommitted changes, ahead and behind the upstream, open pull requests.
+  // Shown as one line on a tile; the project page adds the pull requests with links.
+  function healthParts(h) {
+    if (!h || h.pending) return [];
+    const parts = [];
+    if (h.changes) parts.push(`● ${h.changes} change${h.changes === 1 ? "" : "s"}`);
+    if (h.ahead) parts.push(`↑${h.ahead}`);
+    if (h.behind) parts.push(`↓${h.behind}`);
+    if (h.prs && h.prs.length) parts.push(`${h.prs.length} PR${h.prs.length === 1 ? "" : "s"}`);
+    return parts;
+  }
+  const healthLine = (h) => { const parts = healthParts(h); return parts.length ? `<div class="health">${esc(parts.join(" · "))}</div>` : ""; };
+  function healthSection(h) {
+    if (!h || h.pending) return "";
+    const prs = h.prs || [];
+    const summary = healthParts(h).filter((t) => !/PR/.test(t)).join(" · ");
+    if (!summary && !prs.length) return "";
+    const list = prs.length ? `<ul class="prs">${prs.map((pr) => `<li><span>#${pr.number} ${esc(pr.title)}${pr.draft ? ` <span class="chip-s">draft</span>` : ""}</span>
+        <button class="btn sm" type="button" data-openurl="${esc(pr.url)}">Open on GitHub</button></li>`).join("")}</ul>` : "";
+    return `<div class="health-sect"><h4>Health</h4>${summary ? `<p class="note">${esc(summary)}</p>` : ""}${list}</div>`;
+  }
+
   function repoTag(git) {
     if (!git || !git.is_repo || !git.owner) return "";
     return `<div class="repo" title="${esc(git.remote_display || "")}">${git.host === "github.com" ? GH_MARK : ""}<span>${repoName(git)}</span>${git.visibility === "PRIVATE" ? repoChip("private") : ""}</div>`;
@@ -268,6 +290,7 @@ const CZ = (() => {
       return `<article class="ptile" style="--c:${p.color}">
         <header><span class="dot"></span><button class="name" type="button" data-view="${p.key}">${esc(p.name)}</button><span class="need-dot" data-dot="${p.key}" hidden></span><span class="meta">${cs.length ? `${cs.length} chat${cs.length > 1 ? "s" : ""}` : "No chats yet"}${p.memory_count ? ` · ${p.memory_count} ${p.memory_count === 1 ? "memory" : "memories"}` : ""}</span></header>
         ${repoTag(p.git)}
+        ${healthLine(p.health)}
         ${kids.length ? `<div class="kids">${kids.map((k) => `<button class="kid" type="button" data-view="${k.key}" style="--c:${k.color}"><span class="dot"></span>${esc(k.name)}</button>`).join("")}</div>` : ""}
         ${cs.length ? `<ul>${cs.slice(0, 3).map((c) => chatLi(c, p.key)).join("")}</ul>` : `<div class="empty">${emptyText(p)}</div>`}
         <footer>${p.is_group ? "" : `<button class="btn sm primary" type="button" data-new="${p.key}">＋ New chat</button><button class="btn sm ghost" type="button" data-folder="${p.key}">Open folder</button><button class="btn sm ghost" type="button" data-task-toggle="${p.key}">＋ Task</button>`}${cs.length > 3 ? `<button class="btn sm ghost" type="button" data-view="${p.key}">All ${cs.length} →</button>` : ""}</footer>
@@ -330,7 +353,7 @@ const CZ = (() => {
       : `<p class="note">${query ? `No chats match “${esc(query)}”.` : group ? "No chats yet. Start one in a sub-project, or add a folder in Edit." : "No chats yet. Use New chat to start one in this project's folder."}</p>`;
     const folderBtns = group ? "" : `<button class="btn" type="button" data-folder="${p.key}">Open folder</button><button class="btn primary" type="button" data-new="${p.key}">＋ New chat</button>`;
     const where = group ? `<div class="path">Group · add a folder in Edit to start chats here</div>`
-      : `<div class="path">${esc(p.path)}</div>${repoRow(gitFor(p))}`;
+      : `<div class="path">${esc(p.path)}</div>${repoRow(gitFor(p))}${healthSection(p.health)}`;
     $("main").innerHTML = `${crumbs(p)}${banner}
       <div class="phead" style="--c:${p.color}"><span class="dot"></span><h2>${esc(p.name)}</h2><span class="grow"></span>
         <button class="btn" type="button" data-edit="${p.key}">Edit</button>${subBtn}${archiveBtn}${folderBtns}

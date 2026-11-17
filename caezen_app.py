@@ -18,6 +18,7 @@ from pathlib import Path
 from caezen_app_alerts import AlertActions
 from caezen_app_chats import ChatActions
 from caezen_app_git import GitActions
+from caezen_app_health import HealthActions
 from caezen_app_projects import ProjectActions
 from caezen_app_tasks import TaskActions
 from caezen_app_usage import UsageActions
@@ -39,6 +40,7 @@ from caezen_data import (
     save_overrides,
 )
 from caezen_git import GitCache
+from caezen_health import HealthCache
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_model_mix import ModelMix
 from caezen_notify import ToastNotifier
@@ -110,14 +112,15 @@ def _project_json(p: Project) -> dict:
     }
 
 
-class Api(GitActions, ProjectActions, UsageActions, ChatActions, AlertActions, TaskActions):
+class Api(GitActions, HealthActions, ProjectActions, UsageActions, ChatActions, AlertActions, TaskActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
                  terms: TermManager = None, term_server=None, claude_path: str = None,
                  memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None,
                  move_roots=None, usage_monitor: UsageMonitor = None, mix: ModelMix = None,
-                 chat_state_path: Path = CHAT_STATE_FILE, claude_run=subprocess.run, sync=None):
+                 chat_state_path: Path = CHAT_STATE_FILE, claude_run=subprocess.run, sync=None,
+                 health: HealthCache = None):
         self._snapshot_loader = snapshot_loader
         self._sync = sync  # caezen_sync.CaezenSync: shares the data with the claude-memory copy; None in tests
         self._projects_loader = projects_loader
@@ -142,6 +145,8 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions, AlertActions, T
         self._mix = mix or ModelMix(memory_root, now_ms=now_ms)  # scans the transcripts only when asked
         self._alerts = None  # caezen_alerts.Alerts, once _start_alerts runs (main does; tests may not)
         self._focused_session = None  # the terminal tab in front, as reported by the page
+        self._health = health or HealthCache(which=lambda name: None)  # default: no git or gh runs
+        self._health.auto_fetch = self._git_fetch_on
 
     # ----- data -----
 
@@ -149,6 +154,7 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions, AlertActions, T
         return self._data_or_failure(self._current)
 
     def refresh(self) -> dict:
+        self._health.forget()
         return self._git.refresh(lambda: self._data_or_failure(self._reload), lambda: self._data_or_failure(self._current))
 
     def _current(self):
@@ -197,7 +203,8 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions, AlertActions, T
         tree = tree_fields(projects, Counter(c["project"] for c in chats if not c["archived"]),
                            {key: m["memory_count"] for key, m in memory.items()})
         return {
-            "projects": [{**_project_json(p), **memory[p.key], **tree[p.key], "git": self._git_facts(p)} for p in projects],
+            "projects": [{**_project_json(p), **memory[p.key], **tree[p.key], "git": self._git_facts(p),
+                          "health": self._health_facts(p)} for p in projects],
             "chats": chats,
             "live": live,
             "suggestions": find_suggestions(self._apps_root, projects),
@@ -453,7 +460,7 @@ def main() -> int:
         log.exception("terminal server did not start; terminal tabs will be unavailable")
         term_server = None
     api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server,
-              git=GitCache(), sync=sync)
+              git=GitCache(), health=HealthCache(), sync=sync)
     api._start_usage_polling()  # underscore: not published to the page
     api._start_alerts(ToastNotifier(ICON_PATH).show)  # the 30 s job poll and the usage toasts
     window = webview.create_window(

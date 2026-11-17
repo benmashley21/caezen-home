@@ -61,6 +61,7 @@ const CZAlerts = (() => {
     ["needs_input", "Notify when a chat needs me"],
     ["finished", "Notify when a chat finishes"],
     ["usage", "Usage alerts at 80% and 95%"],
+    ["git_fetch", "Fetch Git repos in the background every 15 min"],
   ];
 
   function gearHtml() {

@@ -7,8 +7,8 @@ raised as ChatError (caezen_chats), which Api._guarded turns into ok: false.
 import shutil
 
 from caezen_chats import (
-    ChatError, flags, iso_now, load_state, rm_argv, run_claude, safe_id, save_state, set_archived, set_pinned,
-    stop_argv,
+    TITLE_MAX, ChatError, clean_title, flags, iso_now, load_state, rm_argv, run_claude, safe_id, save_state,
+    set_archived, set_pinned, set_title, shown_title, stop_argv,
 )
 
 
@@ -25,6 +25,9 @@ class ChatActions:
     def remove_from_list(self, chat_id: str) -> dict:
         return self._guarded(self._remove_from_list, chat_id)
 
+    def rename_chat(self, chat_id: str, title: str) -> dict:
+        return self._guarded(self._rename_chat, chat_id, str(title or ""))
+
     # ----- pin and archive: only the state file changes -----
 
     def _pin_chat(self, chat_id: str, pinned: bool) -> dict:
@@ -40,6 +43,21 @@ class ChatActions:
         self._edit_chat_state(lambda state: set_archived(state, chat.id, archived, iso_now()))
         verb = "Archived" if archived else "Unarchived"
         return self._chat_changed(f"{verb} “{chat.title}”")
+
+    def _rename_chat(self, chat_id: str, title: str) -> dict:
+        """Only Caezen Home's name changes. Claude Code has no rename command, so Claude's own list keeps its name."""
+        chat, _ = self._known_chat(chat_id)
+        name = clean_title(title)
+        if len(name) > TITLE_MAX:
+            raise ChatError(f"A name can be at most {TITLE_MAX} characters.")
+        self._edit_chat_state(lambda state: set_title(state, chat.id, name))
+        message = f"Renamed to “{name}” in Caezen Home" if name else "Back to the chat's own name"
+        return self._chat_changed(message)
+
+    def _shown_title(self, chat) -> str:
+        """The name Caezen Home shows for a chat (its rename, or its own title)."""
+        state, _ = load_state(self._chat_state_path)
+        return shown_title(state, chat.id, chat.title)
 
     # ----- stop and remove: these call claude -----
 

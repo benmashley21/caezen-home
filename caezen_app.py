@@ -299,12 +299,12 @@ class Api(GitActions, HealthActions, SearchActions, ProjectActions, UsageActions
             if not SAFE_ID.match(live.short_id):
                 raise ActionError("That live session has an unexpected id, so it was not opened.")
             cwd = chat.cwd if _isdir(chat.cwd) else str(Path.home())
-            return ["attach", live.short_id], cwd, chat.title, True
+            return ["attach", live.short_id], cwd, self._shown_title(chat), True
         if not _isdir(chat.cwd):
             raise ActionError(f"Folder not found: {chat.cwd or '(unknown)'}")
         if not SAFE_ID.match(chat.id):
             raise ActionError("That chat has an unexpected id, so it was not opened.")
-        return ["--resume", chat.id], chat.cwd, chat.title, False
+        return ["--resume", chat.id], chat.cwd, self._shown_title(chat), False
 
     def _open_chat(self, chat_id: str) -> dict:
         args, cwd, title, _ = self._chat_target(chat_id)

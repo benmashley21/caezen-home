@@ -101,6 +101,19 @@
   </form>
 </dialog>
 
+<dialog class="pdlg" id="rndlg" aria-labelledby="rn-title">
+  <form id="rnform" method="dialog" novalidate>
+    <h3 id="rn-title">Rename chat</h3>
+    <label class="rn-label" for="rn-name">Name</label>
+    <input class="search rn-input" id="rn-name" type="text" maxlength="120" autocomplete="off">
+    <p class="note">Shown across Caezen Home, including search. Claude's ← list keeps its own name, because Claude Code
+      has no command to rename a chat. An empty name shows the chat's own title again.</p>
+    <div class="dlg-actions">
+      <button class="btn ghost" id="rn-cancel" type="submit" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" id="rn-save" type="submit" value="ok">Save</button>
+    </div>
+  </form>
+</dialog>
 <dialog class="pdlg" id="mvdlg" aria-labelledby="mv-title">
   <form id="mvform" method="dialog" novalidate>
     <h3 id="mv-title">Move project</h3>

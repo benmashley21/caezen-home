@@ -211,6 +211,43 @@ def test_closing_the_session_from_the_manager_tells_the_tab(server, tmp_path):
     assert run(attempt()) == (4000, {"exit": None})
 
 
+class SessionGoneAfterHandshake:
+    """Answers the handshake check with the real manager, then reports the session as gone (as close() does)."""
+
+    def __init__(self, real):
+        self._real = real
+        self._lookups = 0
+
+    def get(self, sid):
+        self._lookups += 1
+        return self._real.get(sid) if self._lookups == 1 else None
+
+    def __getattr__(self, name):
+        return getattr(self._real, name)
+
+
+def test_a_session_closed_between_the_handshake_and_the_handler_is_reported_as_ended(tmp_path):
+    spawner = FakeSpawner()
+    manager = TermManager(spawner=spawner)
+    session = open_session(manager, tmp_path)
+    srv = TermServer(SessionGoneAfterHandshake(manager), token=TOKEN)
+    srv.start()
+
+    async def attempt():
+        async with await connect_to(url(srv, session.id)) as ws:
+            try:
+                while True:
+                    await asyncio.wait_for(ws.recv(), 3)
+            except ConnectionClosed as closed:
+                return closed.rcvd.code, closed.rcvd.reason
+
+    try:
+        assert run(attempt()) == (4000, json.dumps({"exit": None}))
+    finally:
+        srv.stop()
+        manager.close_all()
+
+
 def test_stop_ends_the_server_thread(tmp_path):
     srv = TermServer(TermManager(spawner=FakeSpawner()), token=TOKEN)
     port = srv.start()

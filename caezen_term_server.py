@@ -100,8 +100,8 @@ class TermServer:
     async def _handle(self, ws) -> None:
         sid = urlsplit(ws.request.path).path.strip("/").split("/")[1]
         session = self._manager.get(sid)
-        if session is None:
-            await ws.close(4404, "no such session")
+        if session is None:  # closed after the handshake passed: the same end a subscriber gets from close()
+            await _close_for_exit(ws, None)
             return
         sub = Subscriber(asyncio.get_running_loop())
         replay = session.subscribe(sub)

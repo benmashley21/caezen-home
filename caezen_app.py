@@ -15,9 +15,11 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from caezen_app_alerts import AlertActions
 from caezen_app_chats import ChatActions
 from caezen_app_git import GitActions
 from caezen_app_projects import ProjectActions
+from caezen_app_tasks import TaskActions
 from caezen_app_usage import UsageActions
 from caezen_chats import ChatError, chat_rows, load_state
 from caezen_data import (
@@ -25,6 +27,7 @@ from caezen_data import (
     CHAT_STATE_FILE,
     CLAUDE_PROJECTS,
     APP_DIR,
+    DATA_DIR,
     PROJECTS_FILE,
     ConfigError,
     Project,
@@ -38,8 +41,11 @@ from caezen_data import (
 from caezen_git import GitCache
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_model_mix import ModelMix
+from caezen_notify import ToastNotifier
 from caezen_projects import APPS_ROOT, CLAUDE_CONFIG, ProjectError, ProjectStore
 from caezen_projects import suggestions as find_suggestions
+from caezen_sync import default_sync
+from caezen_tasks import GROUP_MESSAGE
 from caezen_term import TermManager
 from caezen_term_server import TermServer
 from caezen_tree import tree_fields
@@ -53,7 +59,6 @@ UI_PATH = APP_DIR / "ui" / "index.html"
 log = logging.getLogger("caezen_app")
 TAB_TITLE_MAX = 40
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
-GROUP_MESSAGE = "This group has no folder — add one in Edit"
 
 
 class LaunchError(Exception):
@@ -97,15 +102,16 @@ def _project_json(p: Project) -> dict:
     }
 
 
-class Api(GitActions, ProjectActions, UsageActions, ChatActions):
+class Api(GitActions, ProjectActions, UsageActions, ChatActions, AlertActions, TaskActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
                  terms: TermManager = None, term_server=None, claude_path: str = None,
                  memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None,
                  move_roots=None, usage_monitor: UsageMonitor = None, mix: ModelMix = None,
-                 chat_state_path: Path = CHAT_STATE_FILE, claude_run=subprocess.run):
+                 chat_state_path: Path = CHAT_STATE_FILE, claude_run=subprocess.run, sync=None):
         self._snapshot_loader = snapshot_loader
+        self._sync = sync  # caezen_sync.CaezenSync: shares the data with the claude-memory copy; None in tests
         self._projects_loader = projects_loader
         self._assign_path = assign_path
         self._chat_state_path = chat_state_path  # pinned and archived chats; tests point it at a temp file
@@ -126,6 +132,8 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions):
         self._move_roots_cfg = move_roots  # None means the real folders; tests point every root at temp folders
         self._usage = usage_monitor or UsageMonitor(now_ms=now_ms)  # reads Claude Code's sign-in only when polled
         self._mix = mix or ModelMix(memory_root, now_ms=now_ms)  # scans the transcripts only when asked
+        self._alerts = None  # caezen_alerts.Alerts, once _start_alerts runs (main does; tests may not)
+        self._focused_session = None  # the terminal tab in front, as reported by the page
 
     # ----- data -----
 
@@ -166,7 +174,7 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions):
 
     def _empty(self, message: str) -> dict:
         return {"ok": False, "message": message, "projects": [], "chats": [], "live": {},
-                "suggestions": [], "now": self._now()}
+                "suggestions": [], "needs": [], "now": self._now()}
 
     def _payload(self, projects: list, snap: Snapshot) -> dict:
         overrides, err = load_overrides(self._assign_path)
@@ -185,6 +193,7 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions):
             "chats": chats,
             "live": live,
             "suggestions": find_suggestions(self._apps_root, projects),
+            "needs": self._needs(),
             "now": self._now(),
         }
 
@@ -234,12 +243,23 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions):
     def _shutdown(self) -> None:  # underscore: pywebview would publish a public name to JS
         """Called when the window closes: ends every terminal and stops the socket server."""
         self._usage.stop()
+        if self._alerts is not None:
+            self._alerts.stop()
         if self._terms is not None:
             self._terms.close_all()
         if self._term_server is not None:
             self._term_server.stop()
 
     def _guarded(self, action, *args) -> dict:
+        result = self._run(action, *args)
+        if self._sync is not None and result.get("ok"):
+            try:
+                self._sync.export()  # every successful action may have saved one of the shared files
+            except Exception:
+                log.exception("could not share Caezen Home data")
+        return result
+
+    def _run(self, action, *args) -> dict:
         try:
             return action(*args)
         except (ProjectError, ActionError, ChatError) as exc:
@@ -409,6 +429,11 @@ def main() -> int:
     if not claim_single_instance():
         log.info("Caezen Home is already running; exiting")
         return 0
+    sync = default_sync(DATA_DIR)
+    try:
+        log.info("Caezen Home data sync: %s", sync.reconcile())  # newer copy wins; before anything reads the data
+    except Exception:
+        log.exception("Caezen Home data sync failed; using the local data")
     set_app_user_model_id()
     import webview  # imported here so the unit tests never load the GUI stack
 
@@ -419,8 +444,10 @@ def main() -> int:
     except Exception:
         log.exception("terminal server did not start; terminal tabs will be unavailable")
         term_server = None
-    api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server, git=GitCache())
+    api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server,
+              git=GitCache(), sync=sync)
     api._start_usage_polling()  # underscore: not published to the page
+    api._start_alerts(ToastNotifier(ICON_PATH).show)  # the 30 s job poll and the usage toasts
     window = webview.create_window(
         WINDOW_TITLE, UI_PATH.as_uri(), js_api=api,
         width=1200, height=800, min_size=(760, 520), resizable=True,

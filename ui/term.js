@@ -205,6 +205,7 @@
     if (!tab) return;
     const changed = active !== sid;
     active = sid;
+    reportFocus(sid);
     $("termwrap").hidden = false;
     $("shell").classList.add("term-mode");
     $("shell").classList.toggle("rail-show", !!railOpen[sid]);
@@ -221,8 +222,15 @@
     }
   }
 
+  // The tab in front is not toasted by the alerts; the app learns which one it is here.
+  function reportFocus(sid) {
+    try { if (window.pywebview && window.pywebview.api) window.pywebview.api.term_focus(sid || null); }
+    catch (e) { /* not in the app */ }
+  }
+
   function hide() {
     active = null;
+    reportFocus(null);
     $("termwrap").hidden = true;
     $("shell").classList.remove("term-mode", "rail-show");
     for (const t of tabs.values()) t.pane.hidden = true;

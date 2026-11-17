@@ -300,3 +300,28 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .dot-s { display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--c); margin-right: 8px; vertical-align: 0 }
 .rail-arch { margin-top: 12px; border-top: 1px solid var(--line); border-radius: 0; padding-top: 9px }
 .rail-arch .dot { background: var(--ink-3) }
+
+/* Alerts: the Needs you row, the red dots, the gear menu and the usage pulse (ui/alerts.js) */
+.needs { margin: 0 0 18px; padding: 12px 14px; border-radius: 12px; background: var(--surface); border: 1px solid #f0b8ad; box-shadow: 0 1px 0 rgba(214, 75, 60, .08) }
+.needs h4 { margin: 0 0 6px; font: 600 13px/1.2 "Space Grotesk", sans-serif; color: #b3392c }
+.needs ul { list-style: none; margin: 0; padding: 0 }
+.nrow { display: flex; align-items: center; gap: 10px; padding: 6px 0; font-size: 13px; border-top: 1px solid var(--line) }
+.nrow:first-child { border-top: 0 }
+.nrow .nt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.nrow .nk { color: var(--ink-3); font-size: 12px; flex: none }
+.nrow .ndot { width: 8px; height: 8px; border-radius: 50%; background: #d64b3c; flex: none }
+.nrow.finished .ndot { background: #3f9d6b }
+.need-dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #d64b3c; flex: none }
+.need-dot[hidden] { display: none }
+.gearwrap { position: relative; display: inline-flex }
+.gear { font-size: 16px; line-height: 1; padding: 6px 10px }
+.gpop { left: auto; right: 0; width: min(280px, calc(100vw - 32px)) }
+.gpop .tog { display: flex; align-items: center; gap: 8px; cursor: pointer }
+.gpop .note { margin: 0 }
+.ubtn.pulse { animation: upulse 1s ease-in-out 3 }
+@keyframes upulse { 50% { box-shadow: 0 0 0 6px rgba(214, 75, 60, .45) } }
+
+/* Quick task box (ui/tasks.js) */
+.taskbox { display: flex; gap: 8px; align-items: center; margin: 10px 0 0 }
+.taskbox[hidden] { display: none }
+.taskbox .inp { flex: 1; min-width: 0 }

@@ -140,11 +140,13 @@ def rm_argv(claude: str, short_id: str) -> list:
     return [claude, "rm", short_id]
 
 
-def run_claude(run, argv: list) -> tuple:
-    """Runs one claude command. Returns (ok, message); the message is the reason when it is not ok."""
+def run_claude(run, argv: list, cwd: str = None) -> tuple:
+    """Runs one claude command, in cwd when given. Returns (ok, message); the message is the reason when it is not ok."""
     verb = argv[1]
+    extra = {"cwd": cwd} if cwd else {}
     try:
-        proc = run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=CLAUDE_TIMEOUT)
+        proc = run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=CLAUDE_TIMEOUT,
+                   **extra)
     except subprocess.TimeoutExpired:
         return False, f"claude {verb} timed out"
     except (OSError, subprocess.SubprocessError) as exc:

@@ -6,7 +6,6 @@ tabs or Explorer with subprocess.Popen and do not wait for them.
 """
 import logging
 import re
-import secrets
 import shutil
 import subprocess
 import sys
@@ -33,12 +32,9 @@ from caezen_data import (
     CHAT_STATE_FILE,
     CLAUDE_PROJECTS,
     APP_DIR,
-    DATA_DIR,
-    PROJECTS_FILE,
     ConfigError,
     Project,
     Snapshot,
-    ensure_data_dir,
     load_overrides,
     load_projects,
     load_snapshot,
@@ -48,21 +44,15 @@ from caezen_git import GitCache
 from caezen_health import HealthCache
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_model_mix import ModelMix
-from caezen_notify import ToastNotifier
-from caezen_projects import APPS_ROOT, CLAUDE_CONFIG, ProjectError, ProjectStore
+from caezen_projects import APPS_ROOT, ProjectError, ProjectStore
 from caezen_projects import suggestions as find_suggestions
-from caezen_startup import Startup, default_paths
-from caezen_sync import default_sync
+from caezen_startup import Startup
 from caezen_tasks import GROUP_MESSAGE
 from caezen_term import TermManager
-from caezen_term_server import TermServer
 from caezen_tree import tree_fields
 from caezen_usage import UsageMonitor
 from caezen_usage_feed import default_feed
-from caezen_win import (
-    ICON_PATH, WINDOW_TITLE, _on_loaded, _on_shown, claim_single_instance, tell_move_in_progress,
-    set_app_user_model_id, setup_logging, window_background,
-)
+from caezen_win import tell_move_in_progress
 
 UI_PATH = APP_DIR / "ui" / "index.html"
 log = logging.getLogger("caezen_app")
@@ -128,7 +118,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
                  memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None,
                  move_roots=None, usage_monitor: UsageMonitor = None, mix: ModelMix = None,
                  chat_state_path: Path = CHAT_STATE_FILE, claude_run=subprocess.run, sync=None,
-                 health: HealthCache = None, startup: Startup = None):
+                 health: HealthCache = None, startup: Startup = None, variant: str = ""):
         self._snapshot_loader = snapshot_loader
         self._sync = sync  # caezen_sync.CaezenSync: shares the data with the claude-memory copy; None in tests
         self._projects_loader = projects_loader
@@ -156,6 +146,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._health = health or HealthCache(which=lambda name: None)  # default: no git or gh runs
         self._health.auto_fetch = self._git_fetch_on
         self._startup = startup or Startup()  # the Startup shortcut; a session with none cannot change it
+        self._variant = variant  # "" for the main window; the page hides what a variant leaves out
 
     # ----- data -----
 
@@ -197,7 +188,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
 
     def _empty(self, message: str) -> dict:
         return {"ok": False, "message": message, "projects": [], "chats": [], "live": {},
-                "suggestions": [], "needs": [], "now": self._now()}
+                "suggestions": [], "needs": [], "now": self._now(), "variant": self._variant}
 
     def _payload(self, projects: list, snap: Snapshot) -> dict:
         overrides, err = load_overrides(self._assign_path)
@@ -219,6 +210,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             "suggestions": find_suggestions(self._apps_root, projects),
             "needs": self._needs(),
             "now": self._now(),
+            "variant": self._variant,
         }
 
     def _git_facts(self, p: Project) -> dict:
@@ -450,51 +442,6 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             raise LaunchError(f"Couldn't start {argv[0]}: {exc}") from exc
 
 
-def main() -> int:
-    ensure_data_dir()  # the log and projects.json live here, so it must exist first
-    setup_logging()
-    if not claim_single_instance():
-        log.info("Caezen Home is already running; exiting")
-        return 0
-    sync = default_sync(DATA_DIR)
-    try:
-        log.info("Caezen Home data sync: %s", sync.reconcile())  # newer copy wins; before anything reads the data
-    except Exception:
-        log.exception("Caezen Home data sync failed; using the local data")
-    set_app_user_model_id()
-    import webview  # imported here so the unit tests never load the GUI stack
-
-    terms = TermManager()
-    term_server = TermServer(terms, token=secrets.token_urlsafe(32))
-    try:
-        term_server.start()
-    except Exception:
-        log.exception("terminal server did not start; terminal tabs will be unavailable")
-        term_server = None
-    api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server,
-              git=GitCache(), health=HealthCache(), startup=Startup(*default_paths()), sync=sync)
-    api._trust_projects_at_start()  # underscore: not published to the page
-    api._start_usage_polling()  # underscore: not published to the page
-    api._start_alerts(ToastNotifier(ICON_PATH).show)  # the 30 s job poll and the usage toasts
-    window = webview.create_window(
-        WINDOW_TITLE, UI_PATH.as_uri(), js_api=api,
-        width=1200, height=800, min_size=(760, 520), resizable=True,
-        background_color=window_background(),
-    )
-    api._folder_picker = lambda start: window.create_file_dialog(webview.FOLDER_DIALOG, directory=start)
-    window.events.loaded += lambda: _on_loaded(window)
-    window.events.shown += lambda: _on_shown(window)
-    window.events.closing += lambda: _close_allowed(api)  # a False return keeps the window open
-    try:
-        webview.start(gui="edgechromium", icon=str(ICON_PATH))
-    except Exception:
-        log.exception("window stopped with an error")
-        return 1
-    finally:
-        api._shutdown()  # ends every terminal and the socket server
-    log.info("window closed")
-    return 0
-
-
 if __name__ == "__main__":
+    from caezen_main import main
     sys.exit(main())

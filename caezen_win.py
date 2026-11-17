@@ -40,23 +40,23 @@ def setup_logging(path: Path = LOG_PATH) -> None:
     sys.excepthook = lambda kind, value, tb: log.critical("uncaught", exc_info=(kind, value, tb))
 
 
-def claim_single_instance() -> bool:
-    """A named mutex: False when another Caezen Home window already exists."""
+def claim_single_instance(mutex_name: str = MUTEX_NAME) -> bool:
+    """A named mutex: False when another Caezen Home window (of the same variant) already exists."""
     global _mutex_handle
     if sys.platform != "win32":
         return True
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.CreateMutexW.restype = ctypes.c_void_p
-    _mutex_handle = kernel32.CreateMutexW(None, False, MUTEX_NAME)
+    _mutex_handle = kernel32.CreateMutexW(None, False, mutex_name)
     return ctypes.get_last_error() != ERROR_ALREADY_EXISTS
 
 
-def set_app_user_model_id() -> None:
+def set_app_user_model_id(app_id: str = APP_USER_MODEL_ID) -> None:
     """Must run before the window exists: groups the taskbar button with the stamped shortcut."""
     if sys.platform != "win32":
         return
     try:
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_USER_MODEL_ID)
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(app_id)
     except OSError as exc:
         log.warning("could not set the AppUserModelID: %s", exc)
 
@@ -95,9 +95,9 @@ def tell_move_in_progress() -> None:
         None, "A project move is still running. Caezen Home stays open until it finishes.", WINDOW_TITLE, 0x30)
 
 
-def _on_shown(window) -> None:
+def _on_shown(window, title: str = WINDOW_TITLE) -> None:
     try:
-        log.info("window icon set: %s", apply_window_icon())
+        log.info("window icon set: %s", apply_window_icon(title))
     except Exception:
         log.exception("could not set the window icon")
 

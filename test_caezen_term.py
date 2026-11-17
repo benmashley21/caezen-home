@@ -350,3 +350,24 @@ def test_shutdown_closes_every_terminal(tmp_path):
 
     assert all(p.terminated for p in spawner.procs)
     assert terms.list() == []
+
+
+# ----- sessions remember which chat or project they belong to -----
+
+
+def test_close_matching_closes_only_the_sessions_for_that_kind_and_id(tmp_path):
+    manager = TermManager(spawner=FakeSpawner())
+    mine = manager.start(kind="chat", title="A", argv=[CLAUDE], cwd=str(tmp_path), attached=True, ident="c1")
+    other = manager.start(kind="chat", title="B", argv=[CLAUDE], cwd=str(tmp_path), ident="c2")
+    project = manager.start(kind="new", title="C", argv=[CLAUDE], cwd=str(tmp_path), ident="c1")
+
+    closed = manager.close_matching("chat", "c1")
+
+    assert closed == 1
+    assert manager.get(mine.id) is None and manager.get(other.id) is other and manager.get(project.id) is project
+
+
+def test_close_matching_with_nothing_open_returns_zero(tmp_path):
+    manager = TermManager(spawner=FakeSpawner())
+
+    assert manager.close_matching("chat", "c1") == 0

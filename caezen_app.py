@@ -15,18 +15,20 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from caezen_app_chats import ChatActions
 from caezen_app_git import GitActions
 from caezen_app_projects import ProjectActions
 from caezen_app_usage import UsageActions
+from caezen_chats import ChatError, chat_rows, load_state
 from caezen_data import (
     ASSIGN_FILE,
+    CHAT_STATE_FILE,
     CLAUDE_PROJECTS,
     APP_DIR,
     PROJECTS_FILE,
     ConfigError,
     Project,
     Snapshot,
-    assign_project,
     ensure_data_dir,
     load_overrides,
     load_projects,
@@ -95,16 +97,19 @@ def _project_json(p: Project) -> dict:
     }
 
 
-class Api(GitActions, ProjectActions, UsageActions):
+class Api(GitActions, ProjectActions, UsageActions, ChatActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
                  terms: TermManager = None, term_server=None, claude_path: str = None,
                  memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None,
-                 move_roots=None, usage_monitor: UsageMonitor = None, mix: ModelMix = None):
+                 move_roots=None, usage_monitor: UsageMonitor = None, mix: ModelMix = None,
+                 chat_state_path: Path = CHAT_STATE_FILE, claude_run=subprocess.run):
         self._snapshot_loader = snapshot_loader
         self._projects_loader = projects_loader
         self._assign_path = assign_path
+        self._chat_state_path = chat_state_path  # pinned and archived chats; tests point it at a temp file
+        self._claude_run = claude_run  # runs `claude stop` and `claude rm`; tests pass a fake
         self._spawn = spawn
         self._now = now_ms
         self._store = store
@@ -167,16 +172,13 @@ class Api(GitActions, ProjectActions, UsageActions):
         overrides, err = load_overrides(self._assign_path)
         if err:
             log.warning("%s", err)
-        chats = [
-            {
-                "id": c.id, "title": c.title, "mtime": c.mtime, "msgs": c.msgs, "cwd": c.cwd,
-                "project": assign_project(c, projects, overrides).key,
-            }
-            for c in snap.chats
-        ]
+        state, state_err = load_state(self._chat_state_path)
+        if state_err:
+            log.warning("%s", state_err)
+        chats = chat_rows(snap.chats, projects, overrides, state, snap.jobs)
         live = {sid: {"id": s.short_id, "status": s.status} for sid, s in snap.live.items()}
         memory = {p.key: self._memory_stats(p) for p in projects}
-        tree = tree_fields(projects, Counter(c["project"] for c in chats),
+        tree = tree_fields(projects, Counter(c["project"] for c in chats if not c["archived"]),
                            {key: m["memory_count"] for key, m in memory.items()})
         return {
             "projects": [{**_project_json(p), **memory[p.key], **tree[p.key], "git": self._git_facts(p)} for p in projects],
@@ -240,7 +242,7 @@ class Api(GitActions, ProjectActions, UsageActions):
     def _guarded(self, action, *args) -> dict:
         try:
             return action(*args)
-        except (ProjectError, ActionError) as exc:
+        except (ProjectError, ActionError, ChatError) as exc:
             return _fail(str(exc))
         except LaunchError as exc:
             log.error("%s", exc)
@@ -292,7 +294,7 @@ class Api(GitActions, ProjectActions, UsageActions):
         if not claude:
             raise ActionError("claude was not found on PATH.")
         try:
-            session = self._terms.start(kind, title, [claude, *args], cwd, attached=attached)
+            session = self._terms.start(kind, title, [claude, *args], cwd, attached=attached, ident=ident)
         except Exception as exc:
             log.exception("could not start claude in a terminal")
             raise ActionError(f"Couldn't start Claude Code: {exc}") from exc

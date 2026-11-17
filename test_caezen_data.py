@@ -17,6 +17,7 @@ from caezen_data import (
     PROJECTS_EXAMPLE,
     Chat,
     ConfigError,
+    Job,
     Live,
     Project,
     Snapshot,
@@ -196,27 +197,53 @@ def test_load_chats_reports_missing_helper_failure():
     assert chats == [] and "boom" in err
 
 
-def test_load_live_keeps_background_sessions_only():
+def test_load_live_keeps_running_background_sessions_and_lists_every_background_record():
     rows = [
-        {"id": "540cfc33", "sessionId": "s1", "kind": "background", "status": "busy"},
-        {"id": "9fc45b77", "sessionId": "s2", "kind": "interactive", "status": "busy"},
+        {"id": "540cfc33", "sessionId": "s1", "kind": "background", "status": "busy", "state": "working"},
+        {"id": "9fc45b77", "sessionId": "s2", "kind": "interactive", "status": "busy", "state": "working"},
+        {"id": "ac389bdc", "sessionId": "s3", "kind": "background", "state": "done"},
+        {"id": "d4993754", "sessionId": "s4", "kind": "background", "status": "idle", "state": "done"},
+        {"id": "ab12cd34", "sessionId": "s5", "kind": "background", "status": "idle", "state": "blocked"},
     ]
 
     def fake(cmd, **kw):
-        assert cmd == ["claude", "agents", "--json"]
+        assert cmd == ["claude", "agents", "--json", "--all"]
         return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(rows), stderr="")
 
-    live, err = load_live(run=fake)
+    live, jobs, err = load_live(run=fake)
     assert err is None
-    assert live == {"s1": Live(short_id="540cfc33", status="busy")}
+    assert live == {"s1": Live(short_id="540cfc33", status="busy"),
+                    "s5": Live(short_id="ab12cd34", status="idle")}
+    assert jobs == {"s1": Job("540cfc33", "busy", "working"),
+                    "s3": Job("ac389bdc", "", "done"),
+                    "s4": Job("d4993754", "idle", "done"),
+                    "s5": Job("ab12cd34", "idle", "blocked")}
+    assert jobs["s1"].running and not jobs["s3"].running and not jobs["s4"].running
+
+
+def test_load_live_treats_stopped_or_failed_states_as_not_running():
+    rows = [
+        {"id": "aaaa1111", "sessionId": "s1", "kind": "background", "status": "busy", "state": "stopped"},
+        {"id": "bbbb2222", "sessionId": "s2", "kind": "background", "status": "idle", "state": "failed"},
+    ]
+
+    live, jobs, err = load_live(run=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(rows), ""))
+
+    assert live == {} and set(jobs) == {"s1", "s2"}
 
 
 def test_load_live_reports_missing_claude():
     def fake(cmd, **kw):
         raise FileNotFoundError(cmd[0])
 
-    live, err = load_live(run=fake)
-    assert live == {} and "claude" in err and "PATH" in err
+    live, jobs, err = load_live(run=fake)
+    assert live == {} and jobs == {} and "claude" in err and "PATH" in err
+
+
+def test_load_live_reports_a_bad_exit_without_raising():
+    live, jobs, err = load_live(run=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 2, "", "boom"))
+
+    assert live == {} and jobs == {} and err == "claude agents --json failed"
 
 
 def test_overrides_round_trip_and_bad_file_is_ignored(tmp_path):

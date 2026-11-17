@@ -153,7 +153,14 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .shell { position: relative }
 .shell.term-mode { grid-template-columns: minmax(0, 1fr) }
 .shell.term-mode .rail { display: none }
-.shell.term-mode.rail-show .rail { display: block; position: absolute; top: 0; bottom: 0; left: 0; width: 250px; z-index: 12; box-shadow: 0 12px 32px rgba(10, 20, 40, .3) }
+@media (max-width: 760px) {
+  .shell.term-mode.rail-show .rail { display: block; position: absolute; top: 0; bottom: 0; left: 0; width: 250px; z-index: 12; box-shadow: 0 12px 32px rgba(10, 20, 40, .3) }
+}
+/* Wider windows dock the project panel beside the terminal, which shrinks to make room (the fit follows) */
+@media (min-width: 761px) {
+  .shell.term-mode.rail-show { grid-template-columns: 250px minmax(0, 1fr) }
+  .shell.term-mode.rail-show .rail { display: block }
+}
 .term-wrap { position: relative; min-height: 0; min-width: 0; background: var(--term-bg) }
 .term-pane { position: absolute; inset: 0 }
 .term-host { position: absolute; inset: 10px 12px }
@@ -263,3 +270,19 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
   .ubar { width: 36px }
   .upop { left: auto; right: 0 }
 }
+
+/* Per-chat actions: pin glyph, the ⋯ menu button, Stopped/Done pill, the Archived chats page */
+.pin { color: var(--brand); flex: none; vertical-align: -1px; margin-right: 6px }
+.more { all: unset; cursor: pointer; flex: none; min-width: 28px; height: 26px; line-height: 26px; text-align: center; border-radius: 6px; color: var(--ink-3); font-size: 16px }
+.more:hover { background: var(--hover); color: var(--ink) }
+.more:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px }
+.card .act .more { margin-left: auto }
+.pill.stopped { color: var(--ink-2); background: var(--surface-2) }
+.menu .lbl { max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.menu .ritem { white-space: nowrap }
+.dimlink { all: unset; cursor: pointer; color: var(--ink-3); text-decoration: underline; font-size: 13px }
+.dimlink:hover { color: var(--ink-2) }
+.dimlink:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px }
+.dot-s { display: inline-block; width: 10px; height: 10px; border-radius: 3px; background: var(--c); margin-right: 8px; vertical-align: 0 }
+.rail-arch { margin-top: 12px; border-top: 1px solid var(--line); border-radius: 0; padding-top: 9px }
+.rail-arch .dot { background: var(--ink-3) }

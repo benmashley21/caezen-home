@@ -28,11 +28,12 @@ def default_spawner(argv, cwd=None, env=None, dimensions=DEFAULT_SIZE):
 
 
 class Session:
-    def __init__(self, sid: str, title: str, kind: str, proc, attached: bool):
+    def __init__(self, sid: str, title: str, kind: str, proc, attached: bool, ident: str = ""):
         self.id = sid
         self.title = title
         self.kind = kind
         self.attached = attached
+        self.ident = ident  # the chat id or project key this tab was opened for
         self.status = "running"
         self.exit_code = None
         self._proc = proc
@@ -106,9 +107,9 @@ class TermManager:
         self._sessions = {}
         self._lock = threading.Lock()
 
-    def start(self, kind: str, title: str, argv: list, cwd: str, attached: bool = False) -> Session:
+    def start(self, kind: str, title: str, argv: list, cwd: str, attached: bool = False, ident: str = "") -> Session:
         proc = self._spawner(argv, cwd=cwd, env=self._env, dimensions=DEFAULT_SIZE)
-        session = Session(uuid.uuid4().hex[:12], title, kind, proc, attached)
+        session = Session(uuid.uuid4().hex[:12], title, kind, proc, attached, ident)
         with self._lock:
             self._sessions[session.id] = session
         threading.Thread(target=self._read_loop, args=(session,), name=f"pty-{session.id}", daemon=True).start()
@@ -153,6 +154,14 @@ class TermManager:
             log.exception("could not terminate session %s", sid)
         session._finish(None)
         return True
+
+    def close_matching(self, kind: str, ident: str) -> int:
+        """Closes every session opened for this kind and chat id or project key. Returns how many were closed."""
+        with self._lock:
+            sids = [s.id for s in self._sessions.values() if s.kind == kind and s.ident == ident]
+        for sid in sids:
+            self.close(sid)
+        return len(sids)
 
     def close_all(self) -> None:
         for row in self.list():

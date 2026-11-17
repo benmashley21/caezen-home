@@ -66,6 +66,53 @@
     });
   }
 
+  // In-page confirm with one tick box. Resolves {ok, checked}; the box starts as check.checked says.
+  function confirmWithCheck(title, text, label, check) {
+    const d = $("cdlg");
+    const row = $("cdlg-check-row");
+    const box = $("cdlg-check");
+    $("cdlg-check-text").textContent = check.label;
+    box.checked = !!check.checked;
+    row.hidden = false;
+    $("cdlg-title").textContent = title;
+    $("cdlg-text").textContent = text;
+    $("cdlg-ok").textContent = label;
+    d.returnValue = "";
+    return new Promise((resolve) => {
+      d.addEventListener("close", () => {
+        row.hidden = true;
+        resolve({ ok: d.returnValue === "ok", checked: box.checked });
+      }, { once: true });
+      d.showModal();
+      $("cdlg-cancel").focus();
+    });
+  }
+
+  // Move to a project. In the app, a chat that started somewhere other than the project's folder asks whether its
+  // history moves there too (ticked by default for the home folder, a drive root or another profile). Groups, a chat
+  // already there, and the preview only assign the project, as before. assignOnly does that assignment.
+  async function moveTo(c, p, assignOnly) {
+    if (!CZ.isApp() || !p.path) return assignOnly();
+    const plan = await window.pywebview.api.plan_relocate_chat(c.id, p.key);
+    if (plan.noop) return assignOnly();
+    if (plan.stoppable) {  // a running chat holds its folder: offer the same Stop as the chat's menu, then move it again
+      const stop = await confirmAction("Stop this chat first?",
+        `“${c.title}” is running in the background. Stop it, then move it again.`, "Stop");
+      if (stop) CZ.run(papi.stop(c));
+      return;
+    }
+    if (!plan.ok) {
+      CZ.toast(`Moved to ${p.name}, but its history stayed where it was: ${plan.message}`);
+      return assignOnly();
+    }
+    const answer = await confirmWithCheck(`Move “${c.title}” to ${p.name}?`,
+      `It started in ${plan.from}. Moving its history means its next Open starts in ${p.name}’s folder.`,
+      "Move", { label: `Also move the chat into ${p.name}’s folder`, checked: plan.default });
+    if (!answer.ok) return;
+    if (answer.checked) return CZ.run(window.pywebview.api.relocate_chat(c.id, p.key));
+    return assignOnly();
+  }
+
   // In-page rename. Resolves the name typed (empty means the chat's own title), or null when cancelled.
   function askName(c) {
     const d = $("rndlg");
@@ -195,5 +242,5 @@
     items[next].focus();
   });
 
-  CZ.chats = { archivedPage, onArchived, openMenu, confirmAction };
+  CZ.chats = { archivedPage, onArchived, openMenu, confirmAction, moveTo };
 })();

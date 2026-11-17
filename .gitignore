@@ -7,3 +7,4 @@ preview*.svg
 .pytest_cache/
 /projects.json
 assign.json
+claude-theme/.claude-plugin/types/

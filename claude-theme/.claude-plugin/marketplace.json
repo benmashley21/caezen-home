@@ -1,0 +1,14 @@
+{
+  "name": "caezen-local",
+  "description": "Caezen plugins for Claude Code",
+  "owner": {
+    "name": "Caezen"
+  },
+  "plugins": [
+    {
+      "name": "caezen-theme",
+      "source": "./",
+      "description": "Caezen colour theme for the Claude desktop and mobile apps"
+    }
+  ]
+}

@@ -144,3 +144,15 @@ def test_a_run_is_quick(tmp_path):
     started = time.monotonic()
     run(json.dumps(PAYLOAD), tmp_path)
     assert time.monotonic() - started < 3.0  # interpreter start-up dominates; this only catches a heavy import
+
+
+def test_model_scoped_fraction_is_shown_as_a_percentage(tmp_path):
+    # Claude Code passes model_scoped utilization as a 0-1 fraction.
+    import json as _json, os as _os, subprocess as _sp, sys as _sys
+    payload = {"rate_limits": {"five_hour": {"used_percentage": 18}, "seven_day": {"used_percentage": 9},
+                               "model_scoped": [{"display_name": "Fable", "utilization": 0.63}]}}
+    script = _os.path.join(_os.path.dirname(__file__), "scripts", "statusline_feed.py")
+    env = dict(_os.environ, CAEZEN_HOME_DATA=str(tmp_path), NO_COLOR="1")
+    out = _sp.run([_sys.executable, script], input=_json.dumps(payload), capture_output=True, text=True, env=env, encoding="utf-8")
+    assert out.returncode == 0
+    assert "Fable 63%" in out.stdout

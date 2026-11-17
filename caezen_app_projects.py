@@ -9,6 +9,7 @@ from pathlib import Path
 from caezen_data import PROJECTS_FILE
 from caezen_move import apply_move, dismiss_interrupted, interrupted_moves, plan_move
 from caezen_move_roots import default_roots
+from caezen_move_stop import stop_and_wait
 from caezen_projects import ProjectError, ProjectStore, is_git_repo
 from caezen_projects import suggestions as find_suggestions
 
@@ -49,8 +50,8 @@ class ProjectActions:
     def plan_move(self, key: str, new_parent: str = "") -> dict:
         return self._guarded(lambda: plan_move(key, new_parent, self._move_roots()))
 
-    def apply_move(self, key: str, new_parent: str = "") -> dict:
-        return self._guarded(self._apply_move, key, new_parent)
+    def apply_move(self, key: str, new_parent: str = "", stop_chats: bool = False) -> dict:
+        return self._guarded(self._apply_move, key, new_parent, bool(stop_chats))
 
     def move_in_flight(self) -> bool:
         """True while a project move runs. The window does not close, and the move dialog does not cancel, meanwhile."""
@@ -63,11 +64,13 @@ class ProjectActions:
     def dismiss_interrupted_move(self, folder: str) -> dict:
         return self._guarded(self._dismiss_interrupted_move, folder)
 
-    def _apply_move(self, key, new_parent) -> dict:
+    def _apply_move(self, key, new_parent, stop_chats=False) -> dict:
         with self._lock:
             self._require_store()
             self._moving = True
             try:
+                if stop_chats:
+                    self._stop_chats_for_move(key, new_parent)
                 result = apply_move(key, new_parent, self._move_roots())
             finally:
                 self._moving = False
@@ -75,6 +78,16 @@ class ProjectActions:
         envelope = {"ok": result["ok"], "message": result["message"], "backup": result["backup"],
                     "warnings": result["warnings"], "data": self._data_or_failure(self._current)}
         return envelope
+
+    def _stop_chats_for_move(self, key, new_parent) -> None:
+        """Stops the running chats in the way, if they are the only thing in the way. Anything else is left for
+        apply_move to refuse, so no chat is stopped for a move that could not happen anyway."""
+        roots = self._move_roots()
+        plan = plan_move(key, new_parent, roots)
+        if not plan["stoppable"] or not plan["stop_only"]:
+            return
+        stop_and_wait(plan["stoppable"], self._claude_run, self._claude_or_fail(), roots, self._close_chat_terminals)
+        self._reload()  # the chat list now shows them as stopped
 
     def _dismiss_interrupted_move(self, folder: str) -> dict:
         """Only a folder directly inside the backup root can be marked; anything else is refused."""

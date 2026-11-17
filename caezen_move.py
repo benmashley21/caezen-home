@@ -91,7 +91,9 @@ def plan_move(key: str, new_parent: str, roots: MoveRoots = None, rows: list = N
     roots = roots or default_roots()
     rows = load_rows(roots.projects_file) if rows is None else rows
     plan = build_plan(rows, key, (new_parent or "").strip(), roots)
-    return {"ok": not plan.blockers, "steps": plan.steps, "warnings": plan.warnings, "blockers": plan.blockers}
+    stop_only = bool(plan.stoppable) and all(b in plan.running_blockers for b in plan.blockers)
+    return {"ok": not plan.blockers, "steps": plan.steps, "warnings": plan.warnings, "blockers": plan.blockers,
+            "stoppable": plan.stoppable, "stop_only": stop_only}
 
 
 def apply_move(key: str, new_parent: str, roots: MoveRoots) -> dict:

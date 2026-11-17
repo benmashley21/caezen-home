@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 import caezen_move_config as config
 import caezen_move_git as gitfix
 import caezen_move_history as history
+from caezen_chats import safe_id
 from caezen_data import Job
 from caezen_move_paths import clean, long_path, same_or_under, suffix_under
 from caezen_projects import ProjectError, clean_folder_name
@@ -29,6 +30,8 @@ class Plan:
     blockers: list = field(default_factory=list)
     warnings: list = field(default_factory=list)
     steps: list = field(default_factory=list)
+    stoppable: list = field(default_factory=list)      # {session, id, title} for each running chat that could be stopped
+    running_blockers: list = field(default_factory=list)  # the blocker messages that come from running chats
 
 
 def _path(row: dict) -> str:
@@ -174,9 +177,18 @@ def _check_folders(plan: Plan, byk: dict, roots) -> None:
         _check_running(plan, byk, roots)
 
 
-def _is_running(agent: dict) -> bool:
+def agent_running(agent: dict) -> bool:
     """The chat list's rule (Job.running): a background chat holds its folder while busy or idle and not finished."""
     return Job(str(agent.get("id") or ""), str(agent.get("status") or ""), str(agent.get("state") or "")).running
+
+
+def _offer_stop(plan: Plan, agent: dict) -> None:
+    """A running chat whose id is safe to pass to claude stop can be stopped from the move dialog."""
+    session, short = str(agent.get("sessionId") or ""), str(agent.get("id") or "")
+    if not session or not safe_id(short) or any(c["session"] == session for c in plan.stoppable):
+        return
+    title = str(agent.get("name") or "").strip() or "a background chat"
+    plan.stoppable.append({"session": session, "id": short, "title": title})
 
 
 def _check_running(plan: Plan, byk: dict, roots) -> None:
@@ -188,7 +200,7 @@ def _check_running(plan: Plan, byk: dict, roots) -> None:
     owners = {_path(r): r for r in byk.values() if _path(r)}
     for agent in agents:
         cwd = agent.get("cwd")
-        if not _is_running(agent) or not isinstance(cwd, str):
+        if not agent_running(agent) or not isinstance(cwd, str):
             continue
         for old, _ in plan.renames:
             if same_or_under(cwd, old):
@@ -197,6 +209,8 @@ def _check_running(plan: Plan, byk: dict, roots) -> None:
                 message = f"{name} is running there — stop it first"
                 if message not in plan.blockers:
                     plan.blockers.append(message)
+                    plan.running_blockers.append(message)
+                _offer_stop(plan, agent)
 
 
 def _steps(plan: Plan, byk: dict, roots) -> None:

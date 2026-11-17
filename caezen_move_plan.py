@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 import caezen_move_config as config
 import caezen_move_git as gitfix
 import caezen_move_history as history
+from caezen_data import Job
 from caezen_move_paths import clean, long_path, same_or_under, suffix_under
 from caezen_projects import ProjectError, clean_folder_name
 from caezen_tree import TreeError, check_parent, children_of
@@ -142,9 +143,14 @@ def _folder_moves(plan: Plan, rows: list, byk: dict, roots) -> None:
 
 
 def _check_folders(plan: Plan, byk: dict, roots) -> None:
+    # a folder can land inside a group folder or a folder that this same move creates or renames
+    planned = {new.lower() for _, new in plan.creates} | {new.lower() for _, new in plan.renames}
     for old, new in plan.renames:
         if not os.path.isdir(long_path(old)):
             plan.blockers.append(f"Folder not found: {old}")
+        parent = ntpath.dirname(new)
+        if not os.path.isdir(long_path(parent)) and parent.lower() not in planned:
+            plan.blockers.append(f"Location not found: {parent}")
         if os.path.lexists(long_path(new)):
             plan.blockers.append(f"A folder already exists at {new}, so nothing was moved")
         if same_or_under(new, old):
@@ -169,8 +175,8 @@ def _check_folders(plan: Plan, byk: dict, roots) -> None:
 
 
 def _is_running(agent: dict) -> bool:
-    """A background chat holds its folder while it is busy or working. Idle and done chats do not."""
-    return agent.get("status") == "busy" or agent.get("state") not in (None, "", "done")
+    """The chat list's rule (Job.running): a background chat holds its folder while busy or idle and not finished."""
+    return Job(str(agent.get("id") or ""), str(agent.get("status") or ""), str(agent.get("state") or "")).running
 
 
 def _check_running(plan: Plan, byk: dict, roots) -> None:

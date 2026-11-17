@@ -279,6 +279,21 @@ def test_gh_failure_keeps_the_rest_of_the_info(tmp_path):
     assert info["owner"] == "benmashley21" and info["branch"] == "main"
 
 
+def test_failed_visibility_is_asked_again_on_refresh_but_success_is_kept(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    fake = FakeProcess(repo_answers(tmp_path), gh=(1, "could not resolve"))
+    cache = make_cache(fake)
+    cache.get(str(tmp_path))
+    assert cache.get(str(tmp_path))["visibility"] is None
+    assert fake.gh_calls() == 2  # a failed lookup is not remembered
+    fake.gh = (0, "PRIVATE\n")
+    cache.refresh(lambda: None, lambda: None)
+    assert cache.get(str(tmp_path))["visibility"] == "PRIVATE"
+    assert cache.get(str(tmp_path))["visibility"] == "PRIVATE"
+    assert fake.gh_calls() == 3  # the answer that worked is kept for the session
+
+
 def test_gh_is_not_called_for_other_hosts(tmp_path):
     fake = FakeProcess(repo_answers(tmp_path, remote="https://dev.azure.com/example-org/ExampleProject/_git/example-repo"),
                        gh=(0, "PRIVATE\n"))

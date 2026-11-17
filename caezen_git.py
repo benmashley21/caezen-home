@@ -203,8 +203,9 @@ class GitCache:
             if key in self._vis:
                 return self._vis[key]
         value = visibility(owner, repo, self._which, self._run)
-        with self._lock:
-            self._vis[key] = value
+        if value is not None:  # a failed lookup is asked again on the next check or refresh
+            with self._lock:
+                self._vis[key] = value
         return value
 
 

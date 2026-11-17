@@ -29,7 +29,8 @@ from caezen_data import (
     load_snapshot,
     save_overrides,
 )
-from caezen_git import GitCache, open_web_link, project_git_reply
+from caezen_app_git import GitActions
+from caezen_git import GitCache
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_projects import APPS_ROOT, CLAUDE_CONFIG, ProjectError, ProjectStore, is_git_repo
 from caezen_projects import suggestions as find_suggestions
@@ -94,7 +95,7 @@ def _project_json(p: Project) -> dict:
     }
 
 
-class Api:
+class Api(GitActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
@@ -191,12 +192,6 @@ class Api:
 
     def open_memory_folder(self, key: str) -> dict:
         return self._guarded(self._open_memory_folder, key)
-
-    def project_git(self, key: str) -> dict:
-        return self._guarded(lambda: project_git_reply(self._git, self._project(key)))
-
-    def open_url(self, url: str) -> dict:
-        return self._guarded(open_web_link, url, self._browser)
 
     # ----- actions -----
 

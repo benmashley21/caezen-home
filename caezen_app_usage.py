@@ -9,7 +9,9 @@ from caezen_model_mix import WINDOWS, window_bounds
 
 class UsageActions:
     def usage(self) -> dict:
-        return self._usage.snapshot()
+        snap = self._usage.snapshot()
+        snap["alert_at"] = self._alerts.usage_alert_at() if self._alerts is not None else 0  # the page pulses on a change
+        return snap
 
     def usage_refresh(self) -> dict:
         return self._guarded(self._usage_refresh)

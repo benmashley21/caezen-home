@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from caezen_app_alerts import AlertActions
 from caezen_app_chats import ChatActions
 from caezen_app_git import GitActions
 from caezen_app_projects import ProjectActions
@@ -39,6 +40,7 @@ from caezen_data import (
 from caezen_git import GitCache
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_model_mix import ModelMix
+from caezen_notify import ToastNotifier
 from caezen_projects import APPS_ROOT, CLAUDE_CONFIG, ProjectError, ProjectStore
 from caezen_projects import suggestions as find_suggestions
 from caezen_sync import default_sync
@@ -99,7 +101,7 @@ def _project_json(p: Project) -> dict:
     }
 
 
-class Api(GitActions, ProjectActions, UsageActions, ChatActions):
+class Api(GitActions, ProjectActions, UsageActions, ChatActions, AlertActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
@@ -129,6 +131,8 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions):
         self._move_roots_cfg = move_roots  # None means the real folders; tests point every root at temp folders
         self._usage = usage_monitor or UsageMonitor(now_ms=now_ms)  # reads Claude Code's sign-in only when polled
         self._mix = mix or ModelMix(memory_root, now_ms=now_ms)  # scans the transcripts only when asked
+        self._alerts = None  # caezen_alerts.Alerts, once _start_alerts runs (main does; tests may not)
+        self._focused_session = None  # the terminal tab in front, as reported by the page
 
     # ----- data -----
 
@@ -169,7 +173,7 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions):
 
     def _empty(self, message: str) -> dict:
         return {"ok": False, "message": message, "projects": [], "chats": [], "live": {},
-                "suggestions": [], "now": self._now()}
+                "suggestions": [], "needs": [], "now": self._now()}
 
     def _payload(self, projects: list, snap: Snapshot) -> dict:
         overrides, err = load_overrides(self._assign_path)
@@ -188,6 +192,7 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions):
             "chats": chats,
             "live": live,
             "suggestions": find_suggestions(self._apps_root, projects),
+            "needs": self._needs(),
             "now": self._now(),
         }
 
@@ -237,6 +242,8 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions):
     def _shutdown(self) -> None:  # underscore: pywebview would publish a public name to JS
         """Called when the window closes: ends every terminal and stops the socket server."""
         self._usage.stop()
+        if self._alerts is not None:
+            self._alerts.stop()
         if self._terms is not None:
             self._terms.close_all()
         if self._term_server is not None:
@@ -439,6 +446,7 @@ def main() -> int:
     api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server,
               git=GitCache(), sync=sync)
     api._start_usage_polling()  # underscore: not published to the page
+    api._start_alerts(ToastNotifier(ICON_PATH).show)  # the 30 s job poll and the usage toasts
     window = webview.create_window(
         WINDOW_TITLE, UI_PATH.as_uri(), js_api=api,
         width=1200, height=800, min_size=(760, 520), resizable=True,

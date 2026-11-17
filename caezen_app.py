@@ -19,6 +19,7 @@ from caezen_app_alerts import AlertActions
 from caezen_app_chats import ChatActions
 from caezen_app_git import GitActions
 from caezen_app_health import HealthActions
+from caezen_app_memory_write import MemoryWriteActions
 from caezen_app_projects import ProjectActions
 from caezen_app_search import SearchActions
 from caezen_app_startup import StartupActions
@@ -115,8 +116,8 @@ def _project_json(p: Project) -> dict:
     }
 
 
-class Api(GitActions, HealthActions, SearchActions, StartupActions, ProjectActions, UsageActions, ChatActions,
-          AlertActions, TaskActions):
+class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
+          ChatActions, AlertActions, TaskActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,

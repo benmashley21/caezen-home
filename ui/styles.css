@@ -132,6 +132,7 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .hit-head .t { font-weight: 600 }
 .snip { margin: 6px 0 0; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere }
 .snip mark { background: #f5d76e55; color: var(--ink); border-radius: 3px; padding: 0 2px }
+.mactions { display: flex; gap: 6px; justify-content: flex-end; padding: 0 12px 10px }
 .rn-label { font-size: 13px; color: var(--ink-2) }
 .rn-input { width: 100%; box-sizing: border-box }
 .mv-stop { font-size: 13px; display: flex; flex-direction: column; gap: 6px }

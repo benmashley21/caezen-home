@@ -4,14 +4,17 @@ Add, edit, archive, folder choice and folder suggestions. Each change returns th
 envelope and fresh data, so the page never needs a second call. Uses Api's _guarded, _lock,
 _current, _data_or_failure and friends; it does not import caezen_app, which would be circular.
 """
+import logging
 from pathlib import Path
 
 from caezen_data import PROJECTS_FILE
 from caezen_move import apply_move, dismiss_interrupted, interrupted_moves, plan_move
 from caezen_move_roots import default_roots
 from caezen_move_stop import stop_and_wait
-from caezen_projects import ProjectError, ProjectStore, is_git_repo
+from caezen_projects import ProjectError, ProjectStore, ensure_trusted, is_git_repo, is_trusted
 from caezen_projects import suggestions as find_suggestions
+
+log = logging.getLogger("caezen_app")
 
 
 def _added_message(name: str, create_folder: bool, made_git: bool, group: bool) -> str:
@@ -151,6 +154,34 @@ class ProjectActions:
     def _suggestions(self) -> dict:
         projects, _ = self._current()
         return {"ok": True, "message": "", "data": find_suggestions(self._apps_root, projects)}
+
+    def _trusted(self, folder: str) -> str:
+        """The folder, after marking it trusted in Claude Code so a chat there does not ask. Never raises: a trust
+        that fails must not stop the chat from opening."""
+        config = self._store.claude_config if self._store is not None else None
+        if config is not None and folder:
+            try:
+                ensure_trusted(config, folder, self._home or Path.home())
+            except Exception:
+                log.exception("could not mark %s as trusted", folder)
+        return folder
+
+    def _trust_projects_at_start(self) -> None:
+        """Marks every project folder trusted, once per launch, and logs which ones it changed. Groups have no folder."""
+        config = self._store.claude_config if self._store is not None else None
+        if config is None:
+            return
+        changed = []
+        try:
+            projects = self._projects_loader()
+        except Exception:
+            log.exception("could not read projects to trust their folders")
+            return
+        for p in projects:
+            if p.path and not is_trusted(config, p.path) and ensure_trusted(config, p.path, self._home or Path.home()):
+                changed.append(p.name)
+        log.info("Claude folder trust at start: marked %d folder(s) trusted%s", len(changed),
+                 f": {', '.join(changed)}" if changed else "")
 
     def _require_store(self) -> ProjectStore:
         if self._store is None:

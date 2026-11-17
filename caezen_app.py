@@ -339,7 +339,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         if not claude:
             raise ActionError("claude was not found on PATH.")
         try:
-            session = self._terms.start(kind, title, [claude, *args], cwd, attached=attached, ident=ident)
+            session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident)
         except Exception as exc:
             log.exception("could not start claude in a terminal")
             raise ActionError(f"Couldn't start Claude Code: {exc}") from exc
@@ -438,7 +438,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             "wt.exe", "-w", "0", "nt", "--title", _tab_title(title), "--suppressApplicationTitle",
             "-d", cwd, "pwsh", "-NoLogo", "-NoExit", "-Command", command,
         ]
-        self._launch(argv, cwd=cwd)
+        self._launch(argv, cwd=self._trusted(cwd))
 
     def _launch(self, argv: list, cwd: str = None) -> None:
         log.info("launch %s", argv[0])
@@ -471,6 +471,7 @@ def main() -> int:
         term_server = None
     api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server,
               git=GitCache(), health=HealthCache(), startup=Startup(*default_paths()), sync=sync)
+    api._trust_projects_at_start()  # underscore: not published to the page
     api._start_usage_polling()  # underscore: not published to the page
     api._start_alerts(ToastNotifier(ICON_PATH).show)  # the 30 s job poll and the usage toasts
     window = webview.create_window(

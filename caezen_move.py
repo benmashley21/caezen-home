@@ -16,7 +16,7 @@ import caezen_move_config as config
 import caezen_move_git as gitfix
 import caezen_move_history as history
 from caezen_move_plan import build_plan
-from caezen_move_paths import Undo
+from caezen_move_paths import Undo, long_path
 from caezen_move_roots import MoveRoots, default_roots
 from caezen_projects import ProjectError
 from caezen_projects import _place  # the same placement rule ProjectStore.edit uses
@@ -92,7 +92,7 @@ def apply_move(key: str, new_parent: str, roots: MoveRoots) -> dict:
         return _result(False, "Nothing was moved: " + "; ".join(plan.blockers), warnings=plan.warnings, steps=plan.steps)
 
     stamp = roots.clock().strftime("%Y%m%d-%H%M%S")
-    journal = Journal(Path(roots.backup_root) / f"{stamp}-move-{key}", key, new_parent)
+    journal = Journal(_free_folder(Path(roots.backup_root), f"{stamp}-move-{key}"), key, new_parent)
     undo = Undo()
     warnings = list(plan.warnings)
     try:
@@ -120,6 +120,15 @@ def apply_move(key: str, new_parent: str, roots: MoveRoots) -> dict:
     return _result(True, message, backup=str(journal.folder), warnings=warnings, steps=plan.steps)
 
 
+def _free_folder(root: Path, name: str) -> Path:
+    """root/name, or name-2, name-3 and so on when an earlier move in the same second already took it."""
+    folder, number = root / name, 1
+    while os.path.lexists(long_path(folder)):
+        number += 1
+        folder = root / f"{name}-{number}"
+    return folder
+
+
 def _failure_message(exc, done: list, problems: list, folder: Path) -> str:
     if problems:
         return (f"The move failed: {exc}. Some steps could not be put back ({'; '.join(problems)}). "
@@ -131,7 +140,7 @@ def _preflight(plan, roots: MoveRoots) -> None:
     """Renames each folder to a probe name and back. Files open in an editor or terminal make the rename fail."""
     for old, _ in plan.renames:
         probe = old + PROBE_SUFFIX
-        if os.path.lexists(probe):
+        if os.path.lexists(long_path(probe)):
             raise MoveRefused(f"{probe} already exists, so nothing was moved")
         try:
             roots.rename(old, probe)
@@ -154,8 +163,8 @@ def _backup(plan, roots: MoveRoots, journal: Journal) -> None:
 
 def _execute(plan, rows: list, roots: MoveRoots, journal: Journal, undo: Undo, warnings: list) -> None:
     for _, new in plan.creates:
-        os.mkdir(new)
-        undo.add(f"remove the new group folder {new}", lambda p=new: os.rmdir(p), phase=2)
+        os.mkdir(long_path(new))
+        undo.add(f"remove the new group folder {new}", lambda p=new: os.rmdir(long_path(p)), phase=2)
         journal.step("create_folder", new)
     for old, new in plan.renames:
         roots.rename(old, new)

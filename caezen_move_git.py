@@ -4,10 +4,11 @@ A worktree records its path in the main repo, and its own .git file points back 
 folder breaks both, so after the rename `git worktree repair` rewrites them to the new paths. Both directions
 are recorded so a rollback can point them back at the old folder.
 """
+import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from caezen_move_paths import map_under, same_or_under
+from caezen_move_paths import long_path, map_under, same_or_under
 
 
 class GitRepairError(Exception):
@@ -23,7 +24,7 @@ class RepoWorktrees:
 
 def worktrees_under(roots, folder: str, warnings: list) -> list:
     """Linked worktrees of the repo at folder that live inside it. Nothing when folder is not a repo."""
-    if not (Path(folder) / ".git").exists():
+    if not os.path.exists(long_path(Path(folder) / ".git")):
         return []
     try:
         done = roots.git(["worktree", "list", "--porcelain"], folder)

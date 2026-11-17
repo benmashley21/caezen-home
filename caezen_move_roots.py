@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Callable
 
 from caezen_data import CLAUDE_PROJECTS, DATA_DIR, PROJECTS_FILE
+from caezen_move_paths import rename_path
 from caezen_projects import APPS_ROOT, CLAUDE_CONFIG, GIT_QUIET
 
 WT_SETTINGS = "Microsoft.WindowsTerminal_8wekyb3d8bbwe"
@@ -31,7 +32,7 @@ class MoveRoots:
     home: Path                 # the user's profile folder (%USERPROFILE%)
     running: Callable[[], list]          # rows of `claude agents --json`; raises if it cannot be read
     git: Callable[[list, str], object]   # git(args, cwd) -> CompletedProcess
-    rename: Callable[[str, str], None] = os.rename
+    rename: Callable[[str, str], None] = rename_path
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], datetime] = datetime.now
 

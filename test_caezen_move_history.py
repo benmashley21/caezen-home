@@ -11,10 +11,11 @@ import pytest
 
 from caezen_memory import encode
 from caezen_move_history import HistoryError, chat_count, conflicts, find_matches, migrate, rewrite_line
-from caezen_move_paths import Undo
+from caezen_move_paths import Undo, long_path
 
 OLD = r"C:\Work\Apps\ZETA_WORK1"
 NEW = r"C:\Work\Apps\GRP\ZETA_WORK1"
+LONG_NEW = "C:\\Work\\Apps\\" + "-".join(["Acorn Farms Horticulture"] * 8)  # encodes to a folder name past 260 characters
 
 
 def _jsonl(*objects) -> str:
@@ -125,3 +126,50 @@ def test_a_destination_with_the_same_file_is_a_conflict(short_tmp):
     with pytest.raises(HistoryError):
         migrate(match, [(OLD, NEW)], short_tmp / "backup", {}, Undo())
     assert (src / "session.jsonl").exists()
+
+
+def _text(path) -> str:
+    with open(long_path(path), encoding="utf-8") as fh:
+        return fh.read()
+
+
+def test_a_destination_past_260_characters_copies_rewrites_and_undoes_cleanly(short_tmp):
+    """LongPathsEnabled is 0 here, so every call on the new folder, its tool-results file and its memory junction
+    must use the extended-length form. Without it the copy fails with WinError 3."""
+    root = short_tmp / "projects"
+    src = root / encode(OLD)
+    (src / "subagents").mkdir(parents=True)
+    (src / "session.jsonl").write_text(_jsonl({"type": "user", "cwd": OLD, "text": "hi"}), encoding="utf-8")
+    (src / "subagents" / "agent.jsonl").write_text(_jsonl({"cwd": OLD + r"\sub"}), encoding="utf-8")
+    tool_results = src / "sess-1" / "tool-results"
+    tool_results.mkdir(parents=True)
+    (tool_results / ("hook-" + "x" * 120 + "-SessionStart.txt")).write_text("tool output", encoding="utf-8")
+    store = short_tmp / "store"
+    store.mkdir()
+    (store / "note.md").write_text("memory note", encoding="utf-8")
+    _junction(src / "memory", store)
+    original = (src / "session.jsonl").read_bytes()
+    deep_name = "hook-" + "x" * 120 + "-SessionStart.txt"
+
+    match = find_matches(root, [(OLD, LONG_NEW)])[0]
+    assert len(str(match.dst)) > 260
+    undo = Undo()
+    assert migrate(match, [(OLD, LONG_NEW)], short_tmp / "backup", {}, undo) == 1
+
+    dst = match.dst
+    assert json.loads(_text(dst / "session.jsonl").splitlines()[0])["cwd"] == LONG_NEW
+    assert json.loads(_text(dst / "subagents" / "agent.jsonl"))["cwd"] == LONG_NEW + r"\sub"
+    assert _text(dst / "sess-1" / "tool-results" / deep_name) == "tool output"
+    assert os.path.isjunction(long_path(dst / "memory"))
+    assert _text(dst / "memory" / "note.md") == "memory note"
+    assert not os.path.exists(long_path(src))
+    assert os.path.exists(long_path(short_tmp / "backup" / "history" / src.name / "session.jsonl"))
+
+    done, problems = undo.run()
+    assert problems == []
+    assert not os.path.exists(long_path(dst))
+    with open(long_path(src / "session.jsonl"), "rb") as fh:
+        assert fh.read() == original
+    assert _text(src / "sess-1" / "tool-results" / deep_name) == "tool output"
+    assert os.path.isjunction(src / "memory")
+    assert (store / "note.md").read_text(encoding="utf-8") == "memory note"

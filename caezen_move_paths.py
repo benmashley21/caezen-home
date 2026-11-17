@@ -3,8 +3,27 @@
 Paths compare case-insensitively with either slash. Junctions are recreated and removed, never followed, so
 a memory folder that links into a git repo is carried over as a link and never copied through.
 """
+import ntpath
 import os
 import subprocess
+from pathlib import Path
+
+MKLINK_LIMIT = 248  # below this, mklink is used; from here on the Windows API, since mklink cannot take a long path
+
+
+def long_path(path) -> str:
+    """The extended-length form of path on Windows (\\\\?\\ prefix, or \\\\?\\UNC\\ for a share), so Win32 calls accept
+    more than 260 characters. Normalised first, because the prefix turns off Windows' own normalising. Unchanged
+    elsewhere, and when already prefixed."""
+    text = str(path)
+    if os.name != "nt" or text.startswith("\\\\?\\"):
+        return text
+    if not ntpath.isabs(text):
+        text = ntpath.join(os.getcwd(), text)
+    full = ntpath.normpath(text)
+    if full.startswith("\\\\"):
+        return "\\\\?\\UNC\\" + full[2:]
+    return "\\\\?\\" + full
 
 
 def clean(path) -> str:
@@ -34,16 +53,37 @@ def norm_key(path) -> str:
     return clean(path).lower()
 
 
+def rename_path(src, dst) -> None:
+    os.rename(long_path(src), long_path(dst))
+
+
+def make_dirs(path) -> None:
+    """os.makedirs for the extended form: each missing level is made in turn, from the top down."""
+    path = Path(path)
+    missing = [p for p in [path, *path.parents] if not os.path.isdir(long_path(p))]
+    for p in reversed(missing):
+        os.mkdir(long_path(p))
+
+
 def junction_target(link) -> str:
-    target = os.readlink(link)
+    target = os.readlink(long_path(link))
     return target[4:] if target.startswith("\\\\?\\") else target
 
 
 def make_junction(link, target) -> None:
-    done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
-                          capture_output=True, text=True, check=False)
-    if done.returncode != 0:
-        raise OSError(f"could not link {link} to {target}: {(done.stderr or done.stdout).strip()}")
+    """A junction at link to target. mklink cannot take a path past 260 characters, so a long link goes through
+    the Windows API. The target stays a plain path: the API would double a prefixed one."""
+    if max(len(clean(link)), len(clean(target))) < MKLINK_LIMIT:
+        done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                              capture_output=True, text=True, check=False)
+        if done.returncode != 0:
+            raise OSError(f"could not link {link} to {target}: {(done.stderr or done.stdout).strip()}")
+        return
+    import _winapi  # Windows only; the long-path branch never runs elsewhere
+    try:
+        _winapi.CreateJunction(clean(target), long_path(link))
+    except OSError as exc:
+        raise OSError(f"could not link {link} to {target}: {exc}") from exc
 
 
 class Undo:

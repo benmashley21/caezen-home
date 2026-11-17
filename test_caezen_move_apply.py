@@ -234,6 +234,18 @@ def test_files_open_in_the_folder_refuse_the_move_and_change_nothing(world):
     assert not (world["data"] / "backups").exists()
 
 
+def test_two_moves_of_one_project_in_the_same_second_keep_both_backups(world):
+    """The clock is fixed, so both moves stamp the same backup name; the second gets a -2 suffix."""
+    first = apply_move("work1", "grp", world["roots"])
+    assert first["ok"], first["message"]
+    second = apply_move("work1", "", world["roots"])
+    assert second["ok"], second["message"]
+    assert Path(first["backup"]).name == "20261117-120000-move-work1"
+    assert Path(second["backup"]).name == "20261117-120000-move-work1-2"
+    assert json.loads((Path(first["backup"]) / "manifest.json").read_text(encoding="utf-8"))["status"] == "done"
+    assert json.loads((Path(second["backup"]) / "manifest.json").read_text(encoding="utf-8"))["status"] == "done"
+
+
 def test_a_blocked_plan_changes_nothing(world):
     before = _snapshot(world)
     result = apply_move("misc", "grp", world["roots"])

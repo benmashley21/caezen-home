@@ -11,7 +11,7 @@ from dataclasses import dataclass, field
 import caezen_move_config as config
 import caezen_move_git as gitfix
 import caezen_move_history as history
-from caezen_move_paths import clean, same_or_under, suffix_under
+from caezen_move_paths import clean, long_path, same_or_under, suffix_under
 from caezen_projects import ProjectError, clean_folder_name
 from caezen_tree import TreeError, check_parent, children_of
 
@@ -143,9 +143,9 @@ def _folder_moves(plan: Plan, rows: list, byk: dict, roots) -> None:
 
 def _check_folders(plan: Plan, byk: dict, roots) -> None:
     for old, new in plan.renames:
-        if not os.path.isdir(old):
+        if not os.path.isdir(long_path(old)):
             plan.blockers.append(f"Folder not found: {old}")
-        if os.path.lexists(new):
+        if os.path.lexists(long_path(new)):
             plan.blockers.append(f"A folder already exists at {new}, so nothing was moved")
         if same_or_under(new, old):
             plan.blockers.append(f"A folder can't be moved inside itself ({old})")
@@ -155,9 +155,9 @@ def _check_folders(plan: Plan, byk: dict, roots) -> None:
             if other.lower() != old.lower() and same_or_under(other, old):
                 plan.blockers.append(f"{old} holds {other}, which also moves, so move those folders separately")
     for _, new in plan.creates:
-        if not os.path.isdir(ntpath.dirname(new)):
+        if not os.path.isdir(long_path(ntpath.dirname(new))):
             plan.blockers.append(f"Location not found: {ntpath.dirname(new)}")
-        if os.path.lexists(new):
+        if os.path.lexists(long_path(new)):
             plan.blockers.append(f"A folder already exists at {new}, so nothing was moved")
     moving = {key for key, _, _ in plan.updates}
     for key, _, new in plan.updates:

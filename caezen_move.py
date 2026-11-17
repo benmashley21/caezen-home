@@ -23,10 +23,16 @@ from caezen_projects import _place  # the same placement rule ProjectStore.edit 
 
 log = logging.getLogger("caezen_move")
 PROBE_SUFFIX = ".caezen-move-check"
+ALREADY_THERE = "Already there — nothing to move"
+RUNNING, INTERRUPTED = "running", "interrupted"
 
 
 class MoveRefused(Exception):
     """The folder is in use, so the move stopped before anything changed. The message is user-facing."""
+
+
+class MoveStuck(RuntimeError):
+    """A folder was renamed to its probe name and could not be renamed back. The message tells the user what to do."""
 
 
 class Journal:
@@ -34,7 +40,7 @@ class Journal:
 
     def __init__(self, folder: Path, key: str, new_parent: str):
         self.folder = Path(folder)
-        self.record = {"key": key, "new_parent": new_parent, "status": "running", "backups": [], "steps": []}
+        self.record = {"key": key, "new_parent": new_parent, "status": RUNNING, "backups": [], "steps": []}
 
     def start(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=False)
@@ -55,10 +61,15 @@ class Journal:
         (self.folder / "manifest.json").write_text(json.dumps(self.record, indent=2, ensure_ascii=False), encoding="utf-8")
 
     def finish(self, status: str, summary: dict) -> None:
+        """Records the final status. A folder that never got made (the move stopped before its backup) is logged, not raised."""
         self.record["status"] = status
-        self.write()
-        (self.folder / "move_log.json").write_text(json.dumps({**summary, "status": status, "steps": self.record["steps"]},
-                                                              indent=2, ensure_ascii=False), encoding="utf-8")
+        try:
+            self.write()
+            (self.folder / "move_log.json").write_text(
+                json.dumps({**summary, "status": status, "steps": self.record["steps"]}, indent=2, ensure_ascii=False),
+                encoding="utf-8")
+        except OSError:
+            log.exception("the move's backup folder could not be updated: %s", self.folder)
 
 
 def load_rows(path) -> list:
@@ -90,6 +101,8 @@ def apply_move(key: str, new_parent: str, roots: MoveRoots) -> dict:
     name = next(r.get("name", key) for r in rows if r["key"] == key)
     if plan.blockers:
         return _result(False, "Nothing was moved: " + "; ".join(plan.blockers), warnings=plan.warnings, steps=plan.steps)
+    if not plan.steps:  # the parent is already this one: no folder, chat, config or projects.json line would change
+        return _result(True, ALREADY_THERE, warnings=plan.warnings)
 
     stamp = roots.clock().strftime("%Y%m%d-%H%M%S")
     journal = Journal(_free_folder(Path(roots.backup_root), f"{stamp}-move-{key}"), key, new_parent)
@@ -102,22 +115,51 @@ def apply_move(key: str, new_parent: str, roots: MoveRoots) -> dict:
         _execute(plan, rows, roots, journal, undo, warnings)
     except MoveRefused as exc:
         return _result(False, str(exc), warnings=warnings, steps=plan.steps)
-    except Exception as exc:
-        log.exception("move of %s failed; rolling back", key)
+    except BaseException as exc:  # an interrupt also rolls back, then goes on up
+        log.exception("move of %s stopped; rolling back", key)
         done, problems = undo.run()
         journal.finish("rolled back" if not problems else "rollback incomplete",
                        {"message": str(exc), "rolled_back": done, "problems": problems, "warnings": warnings})
+        folder = str(journal.folder) if journal.folder.is_dir() else ""
+        if isinstance(exc, MoveStuck):
+            return _result(False, str(exc), backup=folder, warnings=warnings, steps=plan.steps)
+        if not isinstance(exc, Exception):
+            raise
         return _result(False, _failure_message(exc, done, problems, journal.folder),
-                       backup=str(journal.folder), warnings=warnings, steps=plan.steps)
+                       backup=folder, warnings=warnings, steps=plan.steps)
 
     target = next((r.get("name", r["key"]) for r in rows if r["key"] == new_parent), "")
     where = f"inside {target}" if target else "to the top level"
     message = f"Moved {name} {where}"
-    try:
-        journal.finish("done", {"message": message, "warnings": warnings})
-    except OSError:
-        log.exception("the move worked, but its move log could not be written")
+    journal.finish("done", {"message": message, "warnings": warnings})
     return _result(True, message, backup=str(journal.folder), warnings=warnings, steps=plan.steps)
+
+
+def interrupted_moves(backup_root) -> list:
+    """Moves whose backup manifest still says running: Caezen Home was closed or crashed part-way through them."""
+    root = Path(backup_root)
+    if not root.is_dir():
+        return []
+    found = []
+    for folder in sorted(root.iterdir()):
+        try:
+            record = json.loads((folder / "manifest.json").read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if isinstance(record, dict) and record.get("status") == RUNNING:
+            steps = [s for s in record.get("steps", []) if isinstance(s, dict)]
+            found.append({"folder": str(folder), "key": str(record.get("key") or ""),
+                          "new_parent": str(record.get("new_parent") or ""), "steps": steps})
+    return found
+
+
+def dismiss_interrupted(folder) -> None:
+    """Marks an interrupted move as seen, so it is not offered again. The caller checks folder is a backup folder."""
+    manifest = Path(folder) / "manifest.json"
+    record = json.loads(manifest.read_text(encoding="utf-8"))
+    if record.get("status") == RUNNING:
+        record["status"] = INTERRUPTED
+        manifest.write_text(json.dumps(record, indent=2, ensure_ascii=False), encoding="utf-8")
 
 
 def _free_folder(root: Path, name: str) -> Path:
@@ -149,7 +191,7 @@ def _preflight(plan, roots: MoveRoots) -> None:
         try:
             roots.rename(probe, old)
         except OSError as exc:
-            raise RuntimeError(f"{probe} could not be renamed back to {old} ({exc}); rename it back by hand") from exc
+            raise MoveStuck(f"{probe} could not be renamed back to {old} ({exc}); rename it back by hand") from exc
 
 
 def _backup(plan, roots: MoveRoots, journal: Journal) -> None:

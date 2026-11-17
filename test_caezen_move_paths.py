@@ -48,3 +48,18 @@ def test_make_junction_links_a_short_and_a_long_path(short_tmp):
         assert fh.read() == "note"
     os.rmdir(long_path(long_link))
     assert not os.path.lexists(long_path(long_link))
+
+
+def test_a_short_junction_is_made_with_the_windows_api_and_never_by_running_mklink(short_tmp, monkeypatch):
+    import subprocess
+
+    def no_subprocess(*args, **kwargs):
+        raise AssertionError("mklink must not run: junctions always go through the Windows API")
+
+    monkeypatch.setattr(subprocess, "run", no_subprocess)
+    store = short_tmp / "store"
+    store.mkdir()
+    link = short_tmp / "link"
+    make_junction(link, store)
+    assert os.path.isjunction(link)
+    assert junction_target(link).lower() == str(store).lower()

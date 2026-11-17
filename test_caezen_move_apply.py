@@ -14,6 +14,7 @@ from pathlib import Path
 import pytest
 
 from caezen_memory import encode
+import caezen_move
 from caezen_move import apply_move
 from caezen_move_roots import MoveRoots
 import caezen_move_config as config
@@ -128,7 +129,7 @@ def world(short_tmp):
 def _snapshot(w):
     return {
         "projects": _sha(w["data"] / "projects.json"),
-        "claude_json": _sha(w["config"]),
+        "claude_json": json.loads(w["config"].read_text(encoding="utf-8")),  # parsed: undo edits keys, not bytes
         "memory": _sha(w["memory"]),
         "state1": _sha(w["jobs"] / "j1" / "state.json"),
         "wt": _sha(w["wt"]),
@@ -269,3 +270,188 @@ def test_the_api_plans_and_applies_through_the_bridge(world):
     assert done["ok"], done.get("message")
     assert (world["old"] / "AlphaApp").is_dir()
     assert done["data"]["projects"]
+
+
+def _with_rename(roots, rename):
+    return MoveRoots(**{**roots.__dict__, "rename": rename})
+
+
+def test_a_probe_that_cannot_be_renamed_back_gives_the_preflight_message_and_no_crash(world):
+    old = world["old"]
+    real_rename = os.rename
+
+    def cannot_come_back(src, dst):
+        if str(src).endswith(".caezen-move-check"):
+            raise PermissionError("in use")
+        real_rename(src, dst)
+
+    result = apply_move("work1", "grp", _with_rename(world["roots"], cannot_come_back))
+    assert result["ok"] is False
+    assert result["message"].startswith(str(old) + ".caezen-move-check")
+    assert "could not be renamed back to" in result["message"] and result["message"].endswith("rename it back by hand")
+    assert "Something went wrong" not in result["message"]
+    assert Path(str(old) + ".caezen-move-check").is_dir()  # the folder is left where the probe put it, for the user
+
+
+def test_a_journal_that_cannot_start_is_a_failed_move_with_a_message_not_a_crash(world, monkeypatch):
+    from caezen_move import Journal
+    old = world["old"]
+
+    def no_folder(self):
+        raise OSError(3, "The system cannot find the path specified")
+
+    monkeypatch.setattr(Journal, "start", no_folder)
+    result = apply_move("work1", "grp", world["roots"])
+    assert result["ok"] is False
+    assert result["message"].startswith("The move failed:")
+    assert "Something went wrong" not in result["message"]
+    assert old.is_dir()
+
+
+def test_an_interrupt_during_the_move_still_rolls_everything_back_and_is_raised_again(world, monkeypatch):
+    before = _snapshot(world)
+
+    def interrupted(*args, **kwargs):
+        raise KeyboardInterrupt()
+
+    monkeypatch.setattr(config, "update_background_chats", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        apply_move("work1", "grp", world["roots"])
+    assert world["old"].is_dir() and not (world["apps"] / "GRP" / "ZETA_WORK1").exists()
+    assert _snapshot(world) == before
+
+
+def test_moving_a_project_to_the_parent_it_already_has_is_a_no_op(world):
+    before = _snapshot(world)
+    result = apply_move("ai", "", world["roots"])
+    assert result == {"ok": True, "message": "Already there — nothing to move", "backup": "", "warnings": [],
+                      "steps": []}
+    assert not (world["data"] / "backups").exists()
+    assert _snapshot(world) == before
+
+
+def test_a_git_repair_undo_that_fails_is_reported_not_silent(world, monkeypatch):
+    old = world["old"]
+
+    def repair_that_only_fails_going_back(args, cwd):
+        if args[:2] == ["worktree", "repair"] and str(cwd).lower() == str(old).lower():
+            return subprocess.CompletedProcess(args, 1, stdout="", stderr="cannot repair")
+        return _git_runner(args, cwd)
+
+    def profile_write_fails(*args, **kwargs):
+        raise RuntimeError("profile write failed")
+
+    monkeypatch.setattr(config, "update_terminal_profiles", profile_write_fails)
+    roots = _with_rename(world["roots"], os.rename)
+    roots = MoveRoots(**{**roots.__dict__, "git": repair_that_only_fails_going_back})
+    result = apply_move("work1", "grp", roots)
+    assert result["ok"] is False
+    assert "could not be put back" in result["message"] and "point the worktrees" in result["message"]
+
+
+@pytest.mark.parametrize("failure", ["git_repair", "terminal_profile", "projects_json"])
+def test_a_failure_at_any_late_step_rolls_back_the_whole_move(world, monkeypatch, failure):
+    apps = world["apps"]
+    new = apps / "GRP" / "ZETA_WORK1"
+    before = _snapshot(world)
+    roots = world["roots"]
+    if failure == "git_repair":
+        def repair_fails_in_the_new_folder(args, cwd):
+            if args[:2] == ["worktree", "repair"] and str(cwd).lower() == str(new).lower():
+                return subprocess.CompletedProcess(args, 1, stdout="", stderr="repair refused")
+            return _git_runner(args, cwd)
+        roots = MoveRoots(**{**roots.__dict__, "git": repair_fails_in_the_new_folder})
+    elif failure == "terminal_profile":
+        def profile_write_fails(*args, **kwargs):
+            raise RuntimeError("profile write failed")
+        monkeypatch.setattr(config, "update_terminal_profiles", profile_write_fails)
+    else:
+        def rows_fail(*args, **kwargs):
+            raise RuntimeError("projects.json write failed")
+        monkeypatch.setattr(caezen_move, "rows_after", rows_fail)
+
+    result = apply_move("work1", "grp", roots)
+    assert result["ok"] is False
+    assert result["message"].startswith("The move failed:")
+    assert _snapshot(world) == before
+    assert world["old"].is_dir() and not new.exists()
+    assert not (world["history"].parent / encode(new)).exists()
+    listed = _git(world["old"], "worktree", "list", "--porcelain").stdout.replace("/", "\\")
+    assert str(world["old"] / ".claude" / "worktrees" / "x") in listed
+
+
+def test_the_interrupted_scan_finds_running_manifests_and_dismissing_marks_them_interrupted(short_tmp):
+    from caezen_move import dismiss_interrupted, interrupted_moves
+
+    backups = short_tmp / "backups"
+    running = backups / "20261117-120000-move-work1"
+    done = backups / "20261116-090000-move-ai"
+    running.mkdir(parents=True)
+    done.mkdir(parents=True)
+    (running / "manifest.json").write_text(json.dumps({
+        "key": "work1", "new_parent": "grp", "status": "running",
+        "steps": [{"kind": "move_folder", "detail": "old → new"}]}), encoding="utf-8")
+    (done / "manifest.json").write_text(json.dumps({"key": "ai", "status": "done", "steps": []}), encoding="utf-8")
+    found = interrupted_moves(backups)
+    assert [f["folder"] for f in found] == [str(running)]
+    assert found[0]["key"] == "work1" and found[0]["new_parent"] == "grp"
+    assert found[0]["steps"] == [{"kind": "move_folder", "detail": "old → new"}]
+
+    dismiss_interrupted(running)
+    assert interrupted_moves(backups) == []
+    assert json.loads((running / "manifest.json").read_text(encoding="utf-8"))["status"] == "interrupted"
+
+
+def test_a_missing_or_unreadable_backup_root_has_nothing_to_show(short_tmp):
+    from caezen_move import interrupted_moves
+
+    assert interrupted_moves(short_tmp / "nowhere") == []
+    broken = short_tmp / "backups" / "bad"
+    broken.mkdir(parents=True)
+    (broken / "manifest.json").write_text("{not json", encoding="utf-8")
+    assert interrupted_moves(short_tmp / "backups") == []
+
+
+def test_the_bridge_reports_a_move_in_flight_while_it_runs(world, monkeypatch):
+    from caezen_app import Api
+    from caezen_data import Snapshot, load_projects
+    from caezen_projects import ProjectStore
+    import caezen_app_projects
+
+    projects_file = world["data"] / "projects.json"
+    api = Api(store=ProjectStore(projects_file), move_roots=world["roots"],
+              projects_loader=lambda: load_projects(projects_file), snapshot_loader=Snapshot, home_dir=world["home"])
+    seen = []
+    real = caezen_app_projects.apply_move
+
+    def watching(*args, **kwargs):
+        seen.append(api.move_in_flight())
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(caezen_app_projects, "apply_move", watching)
+    assert api.move_in_flight() is False
+    assert api.apply_move("ai", "work1")["ok"]
+    assert seen == [True] and api.move_in_flight() is False
+
+
+def test_the_bridge_lists_an_interrupted_move_and_dismisses_only_a_backup_folder(world):
+    from caezen_app import Api
+    from caezen_data import Snapshot, load_projects
+    from caezen_projects import ProjectStore
+
+    projects_file = world["data"] / "projects.json"
+    api = Api(store=ProjectStore(projects_file), move_roots=world["roots"],
+              projects_loader=lambda: load_projects(projects_file), snapshot_loader=Snapshot, home_dir=world["home"])
+    backups = world["data"] / "backups"
+    stuck = backups / "20261117-120000-move-work1"
+    stuck.mkdir(parents=True)
+    (stuck / "manifest.json").write_text(json.dumps({"key": "work1", "new_parent": "grp", "status": "running",
+                                                     "steps": []}), encoding="utf-8")
+    listed = api.interrupted_moves()
+    assert listed["ok"] and [m["folder"] for m in listed["data"]] == [str(stuck)]
+
+    refused = api.dismiss_interrupted_move(str(world["home"] / "Documents"))
+    assert refused["ok"] is False
+    assert api.dismiss_interrupted_move(str(stuck))["ok"] is True
+    assert api.interrupted_moves()["data"] == []
+    assert json.loads((stuck / "manifest.json").read_text(encoding="utf-8"))["status"] == "interrupted"

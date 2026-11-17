@@ -14,13 +14,42 @@ from caezen_data import CLAUDE_PROJECTS
 INDEX_NAME = "MEMORY.md"
 MEMORY_DIR = "memory"
 BODY_MAX = 200 * 1024
-NOT_NAME_CHAR = re.compile(r"[^A-Za-z0-9]")
+NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
 FRONTMATTER = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
 BLOCK_MARKS = {">", "|", ">-", "|-"}
+NAME_MAX = 200  # Claude Code keeps a folder name at most this long, then adds a hash of the whole path
+BASE36 = "0123456789abcdefghijklmnopqrstuvwxyz"
+
+
+def _hash_suffix(path: str) -> str:
+    """Claude Code's 32-bit string hash over the path's UTF-16 code units, as base 36 of its absolute value."""
+    units = path.encode("utf-16-le", "surrogatepass")
+    h = 0
+    for i in range(0, len(units), 2):
+        h = (((h << 5) - h) + (units[i] | (units[i + 1] << 8))) & 0xFFFFFFFF
+    if h >= 0x80000000:
+        h -= 0x100000000  # signed, as the JavaScript | 0 leaves it
+    n, out = abs(h), ""
+    while True:
+        n, r = divmod(n, 36)
+        out = BASE36[r] + out
+        if n == 0:
+            return out
 
 
 def encode(path) -> str:
-    return NOT_NAME_CHAR.sub("-", str(Path(path)))
+    """The name Claude Code gives a project folder under ~/.claude/projects. Each UTF-16 code unit that is not a
+    letter or digit becomes '-'; a name over 200 characters is cut to 200 and given '-' and the path's hash."""
+    text = str(Path(path))
+    name = "".join(ch if ch in NAME_CHARS else "-" for ch in map(chr, _utf16_units(text)))
+    if len(name) <= NAME_MAX:
+        return name
+    return name[:NAME_MAX] + "-" + _hash_suffix(text)
+
+
+def _utf16_units(text: str):
+    units = text.encode("utf-16-le", "surrogatepass")
+    return [units[i] | (units[i + 1] << 8) for i in range(0, len(units), 2)]
 
 
 def _child_names(root) -> list:

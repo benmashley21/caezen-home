@@ -84,6 +84,20 @@ def test_moving_into_a_folderless_group_creates_its_folder_first(short_tmp, apps
     assert kinds.index("create_folder") < kinds.index("move_folder")
 
 
+def test_moving_into_a_project_whose_folder_is_missing_is_blocked(short_tmp, apps):
+    gone = apps / "Gone"  # the new parent's folder is recorded but not on disk
+    rows = [_misc(short_tmp), _row("gone", "Gone", str(gone)), _row("work1", "WORK1", str(apps / "ZETA_WORK1"))]
+    result = plan_move("work1", "gone", _roots(short_tmp, rows))
+    assert result["ok"] is False
+    assert any(b.startswith("Location not found:") and str(gone) in b for b in result["blockers"])
+
+
+def test_moving_into_a_group_whose_folder_is_created_by_this_move_is_not_blocked(short_tmp, apps):
+    rows = [_misc(short_tmp), _row("grp", "GRP"), _row("work1", "WORK1", str(apps / "ZETA_WORK1"))]
+    result = plan_move("work1", "grp", _roots(short_tmp, rows))
+    assert result["ok"] and result["blockers"] == []
+
+
 def test_group_inside_a_folder_project_creates_its_folder_inside_that_folder(short_tmp, apps):
     rows = [_misc(short_tmp), _row("zeta", "ZETA", str(apps / "ZETA")),
             _row("grp2", "GRP2", parent="zeta"), _row("work1", "WORK1", str(apps / "ZETA_WORK1"))]
@@ -152,10 +166,18 @@ def test_existing_target_folder_blocks(short_tmp, apps):
 
 def test_running_chat_in_the_folder_blocks(short_tmp, apps):
     cwd = str(apps / "ZETA_WORK1" / ".claude" / "worktrees" / "x")
-    running = lambda: [{"cwd": cwd, "state": "busy", "kind": "background"}]
+    running = lambda: [{"cwd": cwd, "status": "busy", "state": "working", "kind": "background"}]
     rows = [_misc(short_tmp), _row("grp", "GRP"), _row("work1", "WORK1 · Beta", str(apps / "ZETA_WORK1"))]
     result = plan_move("work1", "grp", _roots(short_tmp, rows, running))
     assert result["blockers"] == ["WORK1 · Beta is running there — stop it first"]
+
+
+def test_a_chat_with_no_status_is_finished_by_the_same_rule_the_chat_list_uses(short_tmp, apps):
+    # Job.running: only busy or idle, and not finished, holds a folder. A record with an empty status has finished.
+    cwd = str(apps / "ZETA_WORK1")
+    rows = [_misc(short_tmp), _row("grp", "GRP"), _row("work1", "WORK1", cwd)]
+    finished = lambda: [{"cwd": cwd, "status": "", "state": "working"}]
+    assert plan_move("work1", "grp", _roots(short_tmp, rows, finished))["blockers"] == []
 
 
 def test_finished_chat_does_not_block(short_tmp, apps):
@@ -165,14 +187,16 @@ def test_finished_chat_does_not_block(short_tmp, apps):
     assert result["blockers"] == []
 
 
-def test_idle_chat_with_no_state_does_not_block_but_a_busy_one_does(short_tmp, apps):
-    # claude agents reports status busy/idle and state working/done/null; a busy chat with a null state still runs
+def test_busy_or_idle_chat_with_no_state_blocks_and_a_finished_one_does_not(short_tmp, apps):
+    # Job.running: status busy or idle, and state not done/stopped/failed/exited. A null state is not finished.
     cwd = str(apps / "ZETA_WORK1")
     rows = [_misc(short_tmp), _row("grp", "GRP"), _row("work1", "WORK1", cwd)]
     idle = lambda: [{"cwd": cwd, "status": "idle", "state": None}]
     busy = lambda: [{"cwd": cwd, "status": "busy", "state": None}]
-    assert plan_move("work1", "grp", _roots(short_tmp, rows, idle))["blockers"] == []
+    done = lambda: [{"cwd": cwd, "status": "idle", "state": "done"}]
+    assert plan_move("work1", "grp", _roots(short_tmp, rows, idle))["blockers"] == ["WORK1 is running there — stop it first"]
     assert plan_move("work1", "grp", _roots(short_tmp, rows, busy))["blockers"] == ["WORK1 is running there — stop it first"]
+    assert plan_move("work1", "grp", _roots(short_tmp, rows, done))["blockers"] == []
 
 
 def test_failing_chat_check_blocks_rather_than_guessing(short_tmp, apps):

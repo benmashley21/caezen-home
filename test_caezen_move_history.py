@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 
 from caezen_memory import encode
-from caezen_move_history import HistoryError, chat_count, conflicts, find_matches, migrate, rewrite_line
+from caezen_move_history import HistoryError, HistoryMatch, chat_count, conflicts, find_matches, migrate, rewrite_line
 from caezen_move_paths import Undo, long_path
 
 OLD = r"C:\Work\Apps\ZETA_WORK1"
@@ -195,3 +195,65 @@ def test_a_destination_past_260_characters_copies_rewrites_and_undoes_cleanly(sh
     assert _text(src / "sess-1" / "tool-results" / deep_name) == "tool output"
     assert os.path.isjunction(src / "memory")
     assert (store / "note.md").read_text(encoding="utf-8") == "memory note"
+
+
+def test_a_copy_that_fails_midway_is_removed_by_undo_and_a_retry_is_not_blocked(short_tmp, monkeypatch):
+    import caezen_move_history as history
+
+    root, src, _ = _history(short_tmp)
+    match = find_matches(root, [(OLD, NEW)])[0]
+    real_copy = history._copy_jsonl
+
+    def disk_full_on_the_subagent_file(s, d, renames):
+        if s.name == "agent.jsonl":
+            with open(long_path(d), "wb") as fh:
+                fh.write(b'{"partial"')  # a torn line, left behind by the failed write
+            raise OSError(28, "disk full")
+        return real_copy(s, d, renames)
+
+    monkeypatch.setattr(history, "_copy_jsonl", disk_full_on_the_subagent_file)
+    undo = Undo()
+    with pytest.raises(OSError, match="disk full"):
+        migrate(match, [(OLD, NEW)], short_tmp / "backup", {}, undo)
+    done, problems = undo.run()
+    assert problems == []
+    assert not os.path.exists(long_path(match.dst))  # the new encoded folder is gone, partial file and all
+    assert conflicts(match) == []
+    assert src.is_dir() and (src / "subagents" / "agent.jsonl").exists()
+
+    monkeypatch.setattr(history, "_copy_jsonl", real_copy)
+    assert migrate(match, [(OLD, NEW)], short_tmp / "backup2", {}, Undo()) == 1
+    assert json.loads((match.dst / "session.jsonl").read_text(encoding="utf-8").splitlines()[0])["cwd"] == NEW
+
+
+def test_undo_removes_the_copy_only_when_the_original_history_is_put_back(short_tmp, monkeypatch):
+    import caezen_move_history as history
+
+    root, src, _ = _history(short_tmp)
+    match = find_matches(root, [(OLD, NEW)])[0]
+    undo = Undo()
+    migrate(match, [(OLD, NEW)], short_tmp / "backup", {}, undo)
+
+    def cannot_rename(a, b):
+        raise OSError("the folder is open")
+
+    monkeypatch.setattr(history, "rename_path", cannot_rename)
+    done, problems = undo.run()
+    assert problems and "put the original chat history back" in problems[0]
+    assert match.dst.is_dir()  # the copy stays, because the original is still in the backup
+
+
+def test_a_junction_whose_target_is_inside_a_moved_folder_points_at_the_new_place(short_tmp):
+    root = short_tmp / "projects"
+    src = root / encode(OLD)
+    src.mkdir(parents=True)
+    (src / "session.jsonl").write_text(_jsonl({"cwd": OLD}), encoding="utf-8")
+    moved_old = short_tmp / "moved"
+    (moved_old / "notes").mkdir(parents=True)
+    moved_new = short_tmp / "moved2"
+    _junction(src / "linked", moved_old / "notes")
+    os.rename(moved_old, moved_new)  # the move renames the folder before the history is migrated
+    match = HistoryMatch(src, root / encode(NEW), OLD, NEW)
+    migrate(match, [(str(moved_old), str(moved_new))], short_tmp / "backup", {}, Undo())
+    from caezen_move_paths import junction_target
+    assert junction_target(match.dst / "linked").lower() == str(moved_new / "notes").lower()

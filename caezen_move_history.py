@@ -158,23 +158,25 @@ def _copy_jsonl(src: Path, dst: Path, renames) -> None:
 
 
 def _copy_tree(src: Path, dst: Path, renames, created: list, sizes: dict) -> None:
+    """Copies src into dst. Each destination is recorded in created before it is written, so a copy that fails
+    part-way (a torn file included) is still removed by the undo."""
     for entry in os.scandir(long_path(src)):
         s, d = src / entry.name, dst / entry.name
         if os.path.isjunction(long_path(s)):
-            make_junction(d, junction_target(s))
             created.append(d)
+            make_junction(d, map_under(junction_target(s), renames))  # a target inside a moved folder moves with it
         elif entry.is_dir(follow_symlinks=False):
             if not os.path.exists(long_path(d)):
-                os.mkdir(long_path(d))
                 created.append(d)
+                os.mkdir(long_path(d))
             _copy_tree(s, d, renames, created, sizes)
         elif entry.name.endswith(".jsonl"):
-            _copy_jsonl(s, d, renames)
             created.append(d)
+            _copy_jsonl(s, d, renames)
             sizes[norm_key(s)] = (os.stat(long_path(s)).st_size, os.stat(long_path(d)).st_size, d)
         else:
-            shutil.copy2(long_path(s), long_path(d))
             created.append(d)
+            shutil.copy2(long_path(s), long_path(d))
 
 
 def _undo_created(created: list) -> None:
@@ -196,14 +198,23 @@ def migrate(match: HistoryMatch, renames, backup_dir, sizes: dict, undo) -> int:
     if clashes:
         raise HistoryError(f"Claude chat history for {match.new} already has {', '.join(clashes)}, so nothing was moved")
     created: list = []
-    undo.add(f"remove the copied chat history at {match.dst.name}", lambda: _undo_created(created))
+    kept = Path(backup_dir) / "history" / match.src.name
+    moved_aside = {"done": False}
+
+    def undo_history() -> None:
+        # The copy goes only after the original is back. If the put-back fails, the copy stays and the original
+        # is still in the backup folder, so nothing is lost.
+        if moved_aside["done"]:
+            rename_path(kept, match.src)
+        _undo_created(created)
+
+    undo.add(f"put the original chat history back at {match.src.name} and remove its copy", undo_history)
     if not os.path.exists(long_path(match.dst)):
-        os.mkdir(long_path(match.dst))
         created.append(match.dst)
+        os.mkdir(long_path(match.dst))
     _copy_tree(match.src, match.dst, renames, created, sizes)
     chats = chat_count(match)
-    kept = Path(backup_dir) / "history" / match.src.name
     make_dirs(kept.parent)
     rename_path(match.src, kept)
-    undo.add(f"put the original chat history back at {match.src.name}", lambda: rename_path(kept, match.src))
+    moved_aside["done"] = True
     return chats

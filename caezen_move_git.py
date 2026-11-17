@@ -57,6 +57,12 @@ def repair(roots, repo: RepoWorktrees, renames, undo) -> str:
         output.append((done.stdout or "") + (done.stderr or ""))
         if done.returncode != 0:
             raise GitRepairError(f"git worktree repair failed in {repo.new}: {(done.stderr or '').strip()}")
-    undo.add(f"point the worktrees of {repo.old} back at the old folder",
-             lambda: roots.git(["worktree", "repair", *repo.worktrees], repo.old), phase=3)
+    undo.add(f"point the worktrees of {repo.old} back at the old folder", lambda: _point_back(roots, repo), phase=3)
     return "".join(output).strip()
+
+
+def _point_back(roots, repo: RepoWorktrees) -> None:
+    """The undo for repair: git's own result is checked, so a worktree left pointing at the new folder is reported."""
+    done = roots.git(["worktree", "repair", *repo.worktrees], repo.old)
+    if done.returncode != 0:
+        raise GitRepairError(f"git worktree repair failed in {repo.old}: {(done.stderr or '').strip()}")

@@ -5,10 +5,7 @@ a memory folder that links into a git repo is carried over as a link and never c
 """
 import ntpath
 import os
-import subprocess
 from pathlib import Path
-
-MKLINK_LIMIT = 248  # below this, mklink is used; from here on the Windows API, since mklink cannot take a long path
 
 
 def long_path(path) -> str:
@@ -71,15 +68,9 @@ def junction_target(link) -> str:
 
 
 def make_junction(link, target) -> None:
-    """A junction at link to target. mklink cannot take a path past 260 characters, so a long link goes through
-    the Windows API. The target stays a plain path: the API would double a prefixed one."""
-    if max(len(clean(link)), len(clean(target))) < MKLINK_LIMIT:
-        done = subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)],
-                              capture_output=True, text=True, check=False)
-        if done.returncode != 0:
-            raise OSError(f"could not link {link} to {target}: {(done.stderr or done.stdout).strip()}")
-        return
-    import _winapi  # Windows only; the long-path branch never runs elsewhere
+    """A junction at link to target, always through the Windows API (never mklink, which cannot take a long path).
+    The target stays a plain path: the API would double a prefixed one."""
+    import _winapi  # Windows only; junctions are only made on Windows
     try:
         _winapi.CreateJunction(clean(target), long_path(link))
     except OSError as exc:

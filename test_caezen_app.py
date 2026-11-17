@@ -469,3 +469,15 @@ def test_apply_window_icon_is_false_when_no_window_has_that_title():
     from caezen_win import apply_window_icon
 
     assert apply_window_icon(title="No such Caezen window 4f1c") is False
+
+
+def test_closing_the_window_is_refused_while_a_move_runs_and_allowed_otherwise(monkeypatch):
+    import caezen_app
+
+    shown = []
+    monkeypatch.setattr(caezen_app, "tell_move_in_progress", lambda: shown.append(True))
+    api = Api()
+    assert caezen_app._close_allowed(api) is True
+    api._moving = True
+    assert caezen_app._close_allowed(api) is False
+    assert shown == [True]

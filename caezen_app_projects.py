@@ -7,7 +7,7 @@ _current, _data_or_failure and friends; it does not import caezen_app, which wou
 from pathlib import Path
 
 from caezen_data import PROJECTS_FILE
-from caezen_move import apply_move, plan_move
+from caezen_move import apply_move, dismiss_interrupted, interrupted_moves, plan_move
 from caezen_move_roots import default_roots
 from caezen_projects import ProjectError, ProjectStore, is_git_repo
 from caezen_projects import suggestions as find_suggestions
@@ -22,6 +22,8 @@ def _added_message(name: str, create_folder: bool, made_git: bool, group: bool) 
 
 
 class ProjectActions:
+    _moving = False  # set while apply_move runs; see move_in_flight
+
     def add_project(self, name: str, path: str, color: str, keywords,
                     create_folder: bool = False, init_git: bool = False, parent: str = "") -> dict:
         return self._guarded(self._add_project, name, path, color, keywords, create_folder, init_git, parent)
@@ -50,14 +52,38 @@ class ProjectActions:
     def apply_move(self, key: str, new_parent: str = "") -> dict:
         return self._guarded(self._apply_move, key, new_parent)
 
+    def move_in_flight(self) -> bool:
+        """True while a project move runs. The window does not close, and the move dialog does not cancel, meanwhile."""
+        return self._moving
+
+    def interrupted_moves(self) -> dict:
+        """Moves that were still running when Caezen Home last stopped, for the warning banner."""
+        return {"ok": True, "message": "", "data": interrupted_moves(self._move_roots().backup_root)}
+
+    def dismiss_interrupted_move(self, folder: str) -> dict:
+        return self._guarded(self._dismiss_interrupted_move, folder)
+
     def _apply_move(self, key, new_parent) -> dict:
         with self._lock:
             self._require_store()
-            result = apply_move(key, new_parent, self._move_roots())
+            self._moving = True
+            try:
+                result = apply_move(key, new_parent, self._move_roots())
+            finally:
+                self._moving = False
             self._reload_projects()
         envelope = {"ok": result["ok"], "message": result["message"], "backup": result["backup"],
                     "warnings": result["warnings"], "data": self._data_or_failure(self._current)}
         return envelope
+
+    def _dismiss_interrupted_move(self, folder: str) -> dict:
+        """Only a folder directly inside the backup root can be marked; anything else is refused."""
+        root = Path(self._move_roots().backup_root)
+        target = Path(str(folder or ""))
+        if target.parent != root or not (target / "manifest.json").is_file():
+            return {"ok": False, "message": "That isn't a move backup, so nothing was changed."}
+        dismiss_interrupted(target)
+        return {"ok": True, "message": ""}
 
     def _move_roots(self):
         if self._move_roots_cfg is not None:

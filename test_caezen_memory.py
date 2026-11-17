@@ -44,6 +44,51 @@ def test_encode_replaces_every_non_alphanumeric_character_with_a_dash():
     assert encode(r"C:\Users\Jane Smith\Documents\my.app") == "C--Users-Jane-Smith-Documents-my-app"
 
 
+def _java_hash_signed(text: str) -> int:
+    """Independent check of the history-name hash: 31*h + c over UTF-16 code units, wrapped to signed 32 bits."""
+    units = text.encode("utf-16-le", "surrogatepass")
+    h = 0
+    for i in range(0, len(units), 2):
+        h = (h * 31 + (units[i] | (units[i + 1] << 8))) % (1 << 32)
+    return h - (1 << 32) if h >= (1 << 31) else h
+
+
+def _to_base36(n: int) -> str:
+    digits, out = "0123456789abcdefghijklmnopqrstuvwxyz", ""
+    while True:
+        n, r = divmod(n, 36)
+        out = digits[r] + out
+        if n == 0:
+            return out
+
+
+def test_a_path_of_200_characters_or_fewer_keeps_its_plain_encoded_name():
+    path = "C:\\Users\\Jane Smith\\ExampleCloud\\" + "a" * 150
+    assert encode(path) == "C--Users-Jane-Smith-ExampleCloud-" + "a" * 150
+
+
+def test_a_long_path_is_cut_to_200_characters_and_given_a_base36_hash():
+    # Vector derived with Node from Claude Code's rule: k = path.replace(/[^a-zA-Z0-9]/g, "-"); when k is longer
+    # than 200, k.slice(0, 200) + "-" + Math.abs(hash).toString(36), with the hash taken over the original path.
+    path = "C:\\Work\\Apps\\" + "Acorn Farms Horticulture-" * 9 + "Client"
+    assert encode(path) == (
+        "C--Work-Apps-Acorn-Farms-Horticulture-Acorn-Farms-Horticulture-Acorn-Farms-Horticulture-Acorn-Farms-Horticulture-"
+        "Acorn-Farms-Horticulture-Acorn-Farms-Horticulture-Acorn-Farms-Horticulture-Acorn-Farms--7re9f8")
+
+
+def test_a_long_path_with_an_emoji_hashes_utf16_code_units_as_node_does():
+    # Node vector: the emoji is a surrogate pair, so it is two code units in the hash and two dashes in the name.
+    path = "C:\\Users\\Jane Smith\\" + "x" * 190 + "\\\u00dcn\u00efcode \U0001F600 " + "y" * 10
+    name = encode(path)
+    assert len(name) == 200 + len("-z84tkz")
+    assert name.endswith("-z84tkz")
+
+
+@pytest.mark.parametrize("text", ["C:\\Work\\" + "q" * 300, "\U0001F600" * 150, "\u00e9" * 260])
+def test_the_hash_suffix_matches_an_independent_32_bit_implementation(text):
+    assert encode(text).endswith("-" + _to_base36(abs(_java_hash_signed(text))))
+
+
 def test_encode_turns_underscores_into_dashes_too():
     path = r"C:\Users\Jane Smith\ExampleCloud\ExampleCloud - Documents\Studio\Apps\ZETA_WORK1_LogicApp"
     assert encode(path) == "C--Users-Jane-Smith-ExampleCloud-ExampleCloud---Documents-Studio-Apps-ZETA-WORK1-LogicApp"

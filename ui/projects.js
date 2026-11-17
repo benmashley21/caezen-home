@@ -93,7 +93,10 @@
   let infoSeq = 0;           // drops folder_info replies that arrive after a newer one
   let infoTimer = null;
   let locTouched = false;                     // the user chose or typed a location, so it stops following the parent
-  let editStart = { parent: "", path: "" };   // where the edited project was when its dialog opened
+
+  // The project as it is saved right now. A move is decided against this, not against where the dialog opened,
+  // so a save that failed after a move does not move the folder a second time.
+  const savedRow = (key) => CZ.getData().projects.find((p) => p.key === key) || {};
 
   const adding = () => editKey === null;
   const creating = () => adding() && (mode === "create" || mode === "group-folder");
@@ -224,7 +227,6 @@
 
   function openDialog(opts) {
     editKey = opts.key || null;
-    editStart = { parent: opts.parent || "", path: opts.path || "" };
     locTouched = false;
     $("pdlg-title").textContent = editKey ? "Edit project" : opts.parent ? "Add sub-project" : "Add project";
     $("pf-save").textContent = editKey ? "Save" : "Add project";
@@ -298,11 +300,14 @@
     const parent = $("pf-parent").value;
     const initGit = !$("pf-git-q").hidden && radioValue("pf-git") === "yes";
     let r, moved = null;
-    if (editKey && parent !== editStart.parent) {
+    const saved = editKey ? savedRow(editKey) : {};
+    if (editKey && parent !== (saved.parent || "")) {
       // Moving moves the folder on disk, so it is confirmed first; the other fields are saved once it has happened.
-      if (path !== editStart.path) return showError("Change the folder in its own save, after the move.", "pf-parent");
+      if (path !== (saved.path || "")) return showError("Change the folder in its own save, after the move.", "pf-parent");
       moved = await CZ.moveProject(editKey, parent);
       if (!moved.ok) return;
+      // The folder is now at its new path: the dialog shows that, so a failed save can be retried without moving again.
+      $("pf-path").value = savedRow(editKey).path || "";
       r = await papi.edit(editKey, { name, color: hex, keywords });
     } else {
       r = editKey

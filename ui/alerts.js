@@ -23,7 +23,7 @@ const CZAlerts = (() => {
         <span class="nt" title="${CZ.esc(r.title)}">${CZ.esc(r.title)}</span>
         <span class="nk">${LABEL[r.kind] || r.kind}</span>
         <button class="btn sm" type="button" data-need-open="${CZ.esc(r.sid)}">Open</button>
-        ${r.kind === "needs_input" ? "" : `<button class="btn sm ghost" type="button" data-need-dismiss="${CZ.esc(r.sid)}" aria-label="Dismiss ${CZ.esc(r.title)}">×</button>`}
+        ${r.kind === "needs_input" ? "" : `<button class="btn sm ghost" type="button" data-need-dismiss="${CZ.esc(r.sid)}" aria-label="Dismiss ${CZ.esc(r.title)}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>`}
       </li>`).join("");
     return `<section class="needs" id="needsRow" aria-label="Needs you"${rows.length ? "" : " hidden"}>
       <h4>Needs you</h4><ul>${items}</ul></section>`;
@@ -79,7 +79,8 @@ const CZAlerts = (() => {
 
   function gearHtml() {
     return TOGGLES.map(([key, text]) => `<label class="tog"><input type="checkbox" data-alert-set="${key}"> <span>${text}</span></label>`).join("") +
-      `<label class="tog"><input type="checkbox" data-startup-set> <span>Start Caezen Home when I sign in</span></label>` +
+      `<label class="tog" data-startup-row><input type="checkbox" data-startup-set> <span>Start Caezen Home when I sign in</span></label>` +
+      `<p class="note" data-variant-note hidden>Start with Windows is set by the main Caezen Home window.</p>` +
       `<p class="note">Saved on this computer only.</p>`;
   }
 
@@ -92,6 +93,10 @@ const CZAlerts = (() => {
     const s = (r && r.settings) || { needs_input: true, finished: true, usage: true };
     pop.querySelectorAll("[data-alert-set]").forEach((box) => { box.checked = !!s[box.dataset.alertSet]; });
     const st = await call("start_with_windows");
+    // A variant window leaves Start with Windows to the main window, so the toggle is replaced by a note.
+    const variant = !!CZ.getData().variant;
+    pop.querySelector("[data-startup-row]").hidden = variant;
+    pop.querySelector("[data-variant-note]").hidden = !variant;
     pop.querySelector("[data-startup-set]").checked = !!(st && st.enabled);
   }
 
@@ -120,9 +125,9 @@ const CZAlerts = (() => {
   function init() {
     const wrap = document.createElement("span");
     wrap.className = "gearwrap";
-    wrap.innerHTML = `<button class="btn ghost gear" id="gear" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gpop" aria-label="Settings" title="Settings">⚙</button>
+    wrap.innerHTML = `<button class="btn ghost gear" id="gear" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gpop" aria-label="Settings" title="Settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg></button>
       <div class="upop gpop" id="gpop" role="dialog" aria-label="Settings" hidden>${gearHtml()}</div>`;
-    $("refresh").before(wrap);
+    $("newchat").before(wrap);
     $("gear").addEventListener("click", () => openGear($("gpop").hidden));
     $("gpop").addEventListener("change", (e) => {
       const box = e.target.closest("[data-alert-set]");

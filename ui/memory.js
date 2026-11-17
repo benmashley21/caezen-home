@@ -165,7 +165,7 @@
   // ----- view -----
 
   const findNote = (files, slug) => files.findIndex((f) => f.slug === slug || f.name === slug);
-  const chevron = (open) => `<span class="chev" aria-hidden="true">${open ? "▾" : "▸"}</span>`;
+  const chevron = (open) => `<span class="chev" aria-hidden="true" style="transform:rotate(${open ? 90 : 0}deg)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-chev"/></svg></span>`;
   const instrLabel = (path) => (/\.claude[\\/]CLAUDE\.md$/i.test(path) ? ".claude/CLAUDE.md" : "CLAUDE.md");
 
   function noteCard(f, i, files) {
@@ -196,7 +196,7 @@
     ensure(p);
     const d = state.data;
     const folderBtn = d && d.ok && d.dir ? `<button class="btn sm" type="button" data-memfolder>Open memory folder</button>` : "";
-    const addBtn = d && d.ok ? `<button class="btn sm primary" type="button" data-memadd>＋ Add note</button>` : "";
+    const addBtn = d && d.ok ? `<button class="btn sm primary" type="button" data-memadd><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-plus"/></svg>Add note</button>` : "";
     const head = `<div class="mem-head"><span class="note">Claude writes these notes as you work. You can add, edit or delete them here.</span><span class="grow"></span>${addBtn}${folderBtn}</div>`;
     if (!d) return `<div class="mem">${head}<p class="note">Loading memory…</p></div>`;
     if (!d.ok) return `<div class="mem">${head}<p class="note">${esc(d.message || "Couldn't read memory.")}</p></div>`;

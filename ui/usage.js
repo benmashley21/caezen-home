@@ -12,7 +12,6 @@
   const WINDOWS = [["today", "Today"], ["session", "Session window"], ["week", "This week"], ["30d", "30 days"]];
   const METRICS = [["share", "Share of allowance (est.)"], ["raw", "Raw tokens"]];
   const METRIC_KEY = "caezen.usageMetric";
-  const MAX_PILLS = 4;  // banner limits; Session and Week always show, and any bar at 70% or more
   const FOOTNOTE = "Estimated: each model's tokens weighted by its API price. Anthropic doesn't publish the exact subscription weighting.";
   const state = { snap: null, win: "session", metric: loadMetric(), mix: null, today: null, mixSeq: 0, lastRequest: 0 };
   const FOCUS_REFRESH_MS = 2 * MIN;  // coming back to the window asks the endpoint only if the last request is this old
@@ -69,8 +68,8 @@
   // The limit's own colour, unless it is close to full: session goes red at 90, weekly also amber at 70.
   function fillClass(key, pct) {
     if (pct >= 90) return "hot";
-    if (key === "five_hour") return "session";
-    return pct >= 70 ? "warn" : "week";
+    if (pct >= 70) return "warn";
+    return key === "five_hour" ? "session" : "week";
   }
 
   // A model's share under the chosen measure: its share of tokens, or of the price-weighted tokens.
@@ -85,26 +84,19 @@
     const clock = at ? (key === "five_hour" && at.toDateString() === new Date(now).toDateString() ? hm(at) : `${DAYS[at.getDay()]} ${hm(at)}`) : "";
     const left = at ? countdown(at.getTime() - now) : "";
     const title = at ? `Resets ${at.toLocaleString()}` : "No reset time given";
-    return `<span class="upill" title="${esc(title)}"><span class="ulabel">${esc(label)}</span>` +
+    // The title bar shows the figure only; the reset time is in the tooltip and the popover.
+    return `<span class="upill" title="${esc(`${title}${left ? ` (${left})` : ""}${clock ? ` · ${clock}` : ""}`)}"><span class="ulabel">${esc(label)}</span>` +
       `<span class="ubar"><span class="ufill ${fillClass(key, pct)}" style="width:${pct}%"></span></span>` +
-      `<span class="upct">${Math.round(pct)}%</span>` +
-      (at ? `<span class="ureset">${clock} (${left})</span>` : "") + `</span>`;
+      `<span class="upct">${Math.round(pct)}%</span></span>`;
   }
 
-  // Session and Week always show, then any bar at 70% or more. Other bars (Opus, Sonnet, per-model) fill what is left
-  // of MAX_PILLS in the order sent; the rest sit behind a "+n" pill that opens the popover.
+  // Session and Week always show. A model bucket (Opus, Sonnet, per-model) joins them once it is at 50% or more;
+  // the popover lists every limit.
   function bannerPills(s, now) {
     const byKey = Object.fromEntries(s.windows.map((w) => [w.key, w]));
     const core = ["five_hour", "seven_day"].map((k) => pill(k, byKey[k], now));
     const extras = s.windows.filter((w) => w.key === "seven_day_opus" || w.key === "seven_day_sonnet" || w.key.startsWith("model:"));
-    const hot = extras.filter((w) => w.utilization >= 70);
-    const cool = extras.filter((w) => w.utilization < 70);
-    const room = Math.max(0, MAX_PILLS - 2 - hot.length);
-    const shown = new Set([...hot, ...cool.slice(0, room)]);
-    const pills = extras.filter((w) => shown.has(w)).map((w) => pill(w.key, w, now));
-    const hidden = extras.length - shown.size;
-    if (hidden) pills.push(`<span class="upill more" title="${hidden} more limits: open the usage popover">+${hidden}</span>`);
-    return core.concat(pills);
+    return core.concat(extras.filter((w) => w.utilization >= 50).map((w) => pill(w.key, w, now)));
   }
 
   function todayHint() {
@@ -200,7 +192,7 @@
       `</div><div class="useg" role="radiogroup" aria-label="Measure">` +
       METRICS.map(([key, text]) => `<button type="button" role="radio" data-umetric="${key}" aria-checked="${state.metric === key}">${text}</button>`).join("") +
       `</div><div class="umodels" id="umodels" aria-live="polite"></div>` +
-      `<div class="ufoot"><span id="ucache"></span><button class="ubtn-ref" id="urefresh" type="button">↻ Refresh</button></div>`;
+      `<div class="ufoot"><span id="ucache"></span><button class="ubtn-ref" id="urefresh" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg>Refresh</button></div>`;
   }
 
   $("ubtn").addEventListener("click", () => setOpen($("upop").hidden));

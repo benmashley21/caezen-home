@@ -199,10 +199,7 @@
       `<span class="sep" aria-hidden="true">›</span><span class="crumb cur" aria-current="page">Archived chats</span></nav>`;
     const body = groups.length ? groups.map(({ p, list }) => `
       <div class="sect"><h4><span class="dot-s" style="--c:${p.color}"></span>${esc(p.name)}</h4><span class="note">${list.length}</span></div>
-      <div class="list">${list.map((c) => `
-        <div class="row"><div style="min-width:0"><div class="t" title="${esc(c.title)}">${esc(c.title)}</div><div class="sub">${c.msgs} prompts</div></div>
-          <span class="pillcell">${CZ.pill(c)}</span><span class="w">${CZ.ago(c.mtime)}</span>
-          <span class="acts"><button class="btn sm" type="button" data-open="${c.id}">Open</button><button class="btn sm primary" type="button" data-chat-unarchive="${c.id}">Unarchive</button>${CZ.moreBtn(c)}</span></div>`).join("")}</div>`).join("")
+      <div class="rows">${list.map((c) => CZ.chatRow(c, true)).join("")}</div>`).join("")
       : `<p class="note">${only ? `No archived chats in ${esc(only.name)}.` : "No archived chats."} Archive a chat from its ⋯ menu to hide it from the lists.</p>`;
     return `${crumbs}
       <div class="phead"><h2>Archived chats</h2><span class="grow"></span><span class="note">Hidden from Home, counts and project lists. Unarchive to bring one back.</span></div>

@@ -43,8 +43,8 @@ def monitor(clock, fetch):
     return UsageMonitor(read_token=lambda: "tok", fetch=fetch, now_ms=clock)
 
 
-def test_the_background_poll_is_every_five_minutes():
-    assert caezen_usage.POLL_SECONDS == 300
+def test_the_background_poll_is_every_thirty_minutes():
+    assert caezen_usage.POLL_SECONDS == 1800
 
 
 def test_retry_after_takes_seconds_or_an_http_date_and_ignores_anything_else():
@@ -68,11 +68,11 @@ def test_failures_without_retry_after_back_off_two_four_eight_then_fifteen_minut
     assert waits == [120, 240, 480, 900, 900]
 
 
-def test_the_wait_between_polls_is_five_minutes_while_healthy():
+def test_the_wait_between_polls_is_thirty_minutes_while_healthy():
     clock = Clock()
     m = monitor(clock, scripted((200, OK_BODY)))
     m.refresh()
-    assert m.wait_seconds() == 300
+    assert m.wait_seconds() == caezen_usage.POLL_SECONDS
 
 
 def test_a_429_with_retry_after_waits_exactly_that_long():
@@ -90,7 +90,7 @@ def test_a_good_reply_after_failures_resets_the_backoff_and_the_wait():
     m.refresh()
     m.refresh()
     m.refresh()  # recovered
-    assert m.wait_seconds() == 300
+    assert m.wait_seconds() == caezen_usage.POLL_SECONDS
     m.refresh()  # the next failure starts again at two minutes
     assert m.wait_seconds() == 120
 

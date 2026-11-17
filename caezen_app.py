@@ -57,6 +57,7 @@ from caezen_term import TermManager
 from caezen_term_server import TermServer
 from caezen_tree import tree_fields
 from caezen_usage import UsageMonitor
+from caezen_usage_feed import default_feed
 from caezen_win import (
     ICON_PATH, WINDOW_TITLE, _on_loaded, _on_shown, claim_single_instance, tell_move_in_progress,
     set_app_user_model_id, setup_logging, window_background,
@@ -147,7 +148,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._home = home_dir  # None means the real home folder
         self._git, self._browser = git or GitCache(which=lambda name: None), browser  # default: no git runs
         self._move_roots_cfg = move_roots  # None means the real folders; tests point every root at temp folders
-        self._usage = usage_monitor or UsageMonitor(now_ms=now_ms)  # reads Claude Code's sign-in only when polled
+        self._usage = usage_monitor or UsageMonitor(now_ms=now_ms, feed=default_feed())  # reads Claude Code's sign-in only when polled
         self._mix = mix or ModelMix(memory_root, now_ms=now_ms)  # scans the transcripts only when asked
         self._alerts = None  # caezen_alerts.Alerts, once _start_alerts runs (main does; tests may not)
         self._focused_session = None  # the terminal tab in front, as reported by the page

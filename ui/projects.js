@@ -3,6 +3,7 @@
 (() => {
   const CZ = window.CZ;
   const $ = CZ.$;
+  const esc = CZ.esc;
   const PRESETS = ["#0062cc", "#5b96ad", "#3fa58a", "#3d8bfd", "#c9a24a", "#d2645a", "#b07cc6", "#8b7fe0", "#58a6a0", "#8a94a6"];
   const HEX = /^#[0-9a-f]{6}$/i;
   const DEFAULT_LOCATION = "C:\\Users\\Jane Smith\\ExampleCloud\\ExampleCloud - Documents\\Studio\\Apps"; // = APPS_ROOT in caezen_projects.py
@@ -22,20 +23,22 @@
 
   // ----- preview: the same rules as caezen_projects, applied to the in-memory snapshot -----
 
-  function previewAdd(name, path, color, keywords, createFolder, initGit) {
+  function previewAdd(name, path, color, keywords, createFolder, initGit, parent) {
     const d = CZ.getData();
-    if (d.projects.some((p) => norm(p.path) === norm(path))) {
-      return fail(`That folder already belongs to ${d.projects.find((p) => norm(p.path) === norm(path)).name}.`);
-    }
+    const clash = path && d.projects.find((p) => norm(p.path) === norm(path));
+    if (clash) return fail(`That folder already belongs to ${clash.name}.`);
+    if (parent && !d.projects.some((p) => p.key === parent)) return fail("Couldn't find that parent project. Try Refresh.");
     const taken = new Set(d.projects.map((p) => p.key));
     const stem = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project";
     let key = stem, n = 2;
     while (taken.has(key)) key = `${stem}-${n++}`;
-    const row = { key, name, path, color, keywords, sub: "", misc: false, archived: false };
+    const row = { key, name, path, color, keywords, sub: "", misc: false, archived: false, parent: parent || "" };
     const at = d.projects.findIndex((p) => p.misc);
     d.projects.splice(at < 0 ? d.projects.length : at, 0, row);
     d.suggestions = (d.suggestions || []).filter((s) => norm(s.path) !== norm(path));
-    const made = createFolder ? `Created ${name} project with a new folder${initGit ? " and Git repository" : ""}`
+    CZ.tree.relink(d);
+    const made = !path ? `Added ${name} as a group with no folder`
+      : createFolder ? `Created ${name} project with a new folder${initGit ? " and Git repository" : ""}`
       : `Added ${name}`;
     return { ok: true, message: `${made} (preview)`, data: d, key };
   }
@@ -44,7 +47,12 @@
     const d = CZ.getData();
     const row = d.projects.find((p) => p.key === key);
     if (!row) return fail("Couldn't find that project. Try Refresh.");
+    if (fields.path === "" && row.misc) return fail("Misc needs a folder, so it can't become a group.");
+    if (fields.parent && CZ.tree.subtreeKeys(key).includes(fields.parent)) {
+      return fail("A project can't be moved inside itself or one of its own sub-projects.");
+    }
     Object.assign(row, fields);
+    CZ.tree.relink(d);
     return { ok: true, message: `Saved ${row.name} (preview)`, data: d };
   }
 
@@ -54,15 +62,16 @@
     if (!row) return fail("Couldn't find that project. Try Refresh.");
     if (archived && row.misc) return fail("Misc can't be archived.");
     row.archived = archived;
+    CZ.tree.relink(d);
     return { ok: true, message: `${archived ? "Archived" : "Unarchived"} ${row.name} (preview)`, data: d };
   }
 
   // ----- the page's view of the same operations -----
 
   const papi = {
-    add: async (name, path, color, keywords, createFolder, initGit) => CZ.isApp()
-      ? window.pywebview.api.add_project(name, path, color, keywords, createFolder, initGit)
-      : previewAdd(name, path, color, keywords, createFolder, initGit),
+    add: async (name, path, color, keywords, createFolder, initGit, parent) => CZ.isApp()
+      ? window.pywebview.api.add_project(name, path, color, keywords, createFolder, initGit, parent)
+      : previewAdd(name, path, color, keywords, createFolder, initGit, parent),
     edit: async (key, fields) => CZ.isApp()
       ? window.pywebview.api.edit_project(key, fields) : previewEdit(key, fields),
     archive: async (key, archived) => CZ.isApp()
@@ -78,7 +87,7 @@
   const dlg = $("pdlg");
   let editKey = null;        // null while adding
   let colour = PRESETS[0];
-  let mode = "create";       // "existing" or "create"; Edit always uses its existing folder
+  let mode = "create";       // "create", "existing" or "group"; Edit offers existing or group, never a new folder
   let folderTouched = false; // the user typed in Folder name, so it stops following the project name
   let gitInfo = null;        // {exists, is_git} for the chosen existing folder, or null
   let infoSeq = 0;           // drops folder_info replies that arrive after a newer one
@@ -105,6 +114,16 @@
     $("pf-hex").value = colour;
     $("pf-hex").classList.remove("bad");
     markSwatch();
+  }
+
+  // Inside: every project but Misc, indented by depth. In Edit, the project and everything under it are left out.
+  function fillParents(selfKey, selected) {
+    const banned = new Set(selfKey ? CZ.tree.subtreeKeys(selfKey) : []);
+    const roots = CZ.getData().projects.filter((p) => !p.misc && !p.parent);
+    const rows = CZ.tree.flatten(roots, () => true).filter((p) => !banned.has(p.key));
+    $("pf-parent").innerHTML = `<option value="">None (top level)</option>` +
+      rows.map((p) => `<option value="${esc(p.key)}">${"\u00a0\u00a0".repeat(p.level)}${esc(p.name)}</option>`).join("");
+    $("pf-parent").value = selected;
   }
 
   function clearErrors() {
@@ -170,9 +189,10 @@
   }
 
   function layout() {
-    $("pf-mode-row").hidden = !adding();
-    $("pf-existing").hidden = creating();
-    $("pf-create").hidden = !creating();
+    $("pf-mode-create").hidden = !adding();  // a new folder is only made when a project is added
+    $("pf-existing").hidden = mode !== "existing";
+    $("pf-create").hidden = mode !== "create";
+    $("pf-group-note").hidden = mode !== "group";
     refreshGitView();
   }
 
@@ -189,7 +209,7 @@
 
   function openDialog(opts) {
     editKey = opts.key || null;
-    $("pdlg-title").textContent = editKey ? "Edit project" : "Add project";
+    $("pdlg-title").textContent = editKey ? "Edit project" : opts.parent ? "Add sub-project" : "Add project";
     $("pf-save").textContent = editKey ? "Save" : "Add project";
     $("pf-name").value = opts.name || "";
     $("pf-path").value = opts.path || "";
@@ -199,9 +219,11 @@
     folderTouched = false;
     gitInfo = null;
     setRadio("pf-git", "no");
-    // A suggested folder already exists, so use it. A blank dialog creates a new folder.
-    mode = opts.path ? "existing" : "create";
+    // Edit keeps the project's folder, or none for a group. Add uses a suggested folder, which already exists,
+    // and otherwise creates a new one.
+    mode = editKey ? (opts.group ? "group" : "existing") : opts.path ? "existing" : "create";
     setRadio("pf-mode", mode);
+    fillParents(editKey, opts.parent || "");
     syncFolderName();
     clearErrors();
     setColour(opts.color || PRESETS[0]);
@@ -242,29 +264,28 @@
     const keywords = $("pf-kw").value.split(",").map((s) => s.trim()).filter(Boolean);
     if (!name) return showError("Give the project a name.", "pf-name");
 
-    let path = $("pf-path").value.trim();
-    if (creating()) {
+    let path = "";  // a group keeps no folder
+    if (mode === "create") {
       const problem = folderProblem(cleanFolder($("pf-fname").value));
       if (problem) return showError(problem, "pf-fname");
       if (!$("pf-loc").value.trim()) return showError("Choose a location for the new folder.", "pf-loc");
       path = newFolderPath();
-    } else if (!path) {
-      return showError("Choose a folder for this project.", "pf-path");
+    } else if (mode === "existing") {
+      path = $("pf-path").value.trim();
+      if (!path) return showError("Choose a folder for this project.", "pf-path");
     }
     if (!HEX.test(hex)) return showError("Pick a colour, or type a hex code like #0062cc.", "pf-hex");
 
+    const parent = $("pf-parent").value;
     const initGit = !$("pf-git-q").hidden && radioValue("pf-git") === "yes";
     const r = editKey
-      ? await papi.edit(editKey, { name, path, color: hex, keywords })
-      : await papi.add(name, path, hex, keywords, creating(), initGit);
+      ? await papi.edit(editKey, { name, path, color: hex, keywords, parent })
+      : await papi.add(name, path, hex, keywords, creating(), initGit, parent);
     if (!r || !r.ok) return showError(r && r.message);
 
     dlg.close();
     CZ.setData(r.data);
-    if (adding()) {
-      const made = r.data.projects.find((p) => norm(p.path) === norm(path));
-      if (made) CZ.setView(made.key);
-    }
+    if (adding() && r.key) CZ.setView(r.key);
     CZ.render();
     CZ.toast(r.message);
   }
@@ -275,7 +296,8 @@
     const r = await papi.archive(key, archived);
     if (!r || !r.ok) return CZ.toast((r && r.message) || "Couldn't change that project.");
     CZ.setData(r.data);
-    if (archived && CZ.getView() === key) CZ.setView("home");
+    // Archiving hides the project and everything under it, so a page showing any of them goes home.
+    if (archived && CZ.tree.subtreeKeys(key).includes(CZ.getView())) CZ.setView("home");
     CZ.render();
     CZ.toast(r.message);
   }
@@ -310,8 +332,9 @@
   });
 
   CZ.projects = {
-    openAdd: () => openDialog({}),
-    openEdit: (p) => openDialog({ key: p.key, name: p.name, path: p.path, color: p.color, keywords: p.keywords }),
+    openAdd: (opts) => openDialog(opts || {}),
+    openEdit: (p) => openDialog({ key: p.key, name: p.name, path: p.path, color: p.color, keywords: p.keywords,
+      parent: p.parent, group: p.is_group }),
     openSuggestion,
     setArchived,
   };

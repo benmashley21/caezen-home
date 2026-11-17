@@ -1,0 +1,95 @@
+"""Project management methods for the Caezen Home bridge, mixed into caezen_app.Api.
+
+Add, edit, archive, folder choice and folder suggestions. Each change returns the ok/message
+envelope and fresh data, so the page never needs a second call. Uses Api's _guarded, _lock,
+_current, _data_or_failure and friends; it does not import caezen_app, which would be circular.
+"""
+from pathlib import Path
+
+from caezen_projects import ProjectError, ProjectStore, is_git_repo
+from caezen_projects import suggestions as find_suggestions
+
+
+def _added_message(name: str, create_folder: bool, made_git: bool, group: bool) -> str:
+    if group:
+        return f"Added {name} as a group with no folder"
+    if create_folder:
+        return f"Created {name} project with a new folder" + (" and Git repository" if made_git else "")
+    return f"Added {name}" + (" and created a Git repository" if made_git else "")
+
+
+class ProjectActions:
+    def add_project(self, name: str, path: str, color: str, keywords,
+                    create_folder: bool = False, init_git: bool = False, parent: str = "") -> dict:
+        return self._guarded(self._add_project, name, path, color, keywords, create_folder, init_git, parent)
+
+    def edit_project(self, key: str, fields: dict) -> dict:
+        return self._guarded(self._edit_project, key, fields)
+
+    def set_archived(self, key: str, archived: bool) -> dict:
+        return self._guarded(self._set_archived, key, archived)
+
+    def choose_folder(self, start_path: str = "") -> dict:
+        return self._guarded(self._choose_folder, start_path)
+
+    def folder_info(self, path: str) -> dict:
+        return self._guarded(self._folder_info, path)
+
+    def suggestions(self) -> dict:
+        return self._guarded(self._suggestions)
+
+    def _add_project(self, name, path, color, keywords, create_folder, init_git, parent) -> dict:
+        with self._lock:
+            store = self._require_store()
+            made_git = store.wants_git(path, create_folder, init_git)
+            row = store.add(name, path, color, keywords, create_folder=create_folder, init_git=init_git, parent=parent)
+            self._reload_projects()
+        message = _added_message(row["name"], create_folder, made_git, not row["path"])
+        return {**self._changed(message), "key": row["key"]}
+
+    def _folder_info(self, path) -> dict:
+        target = str(path or "").strip().strip('"')
+        exists = bool(target) and Path(target).is_dir()
+        return {"ok": True, "exists": exists, "is_git": exists and is_git_repo(target)}
+
+    def _edit_project(self, key, fields) -> dict:
+        with self._lock:
+            row = self._require_store().edit(key, fields)
+            self._reload_projects()
+        return self._changed(f"Saved {row['name']}")
+
+    def _set_archived(self, key, archived) -> dict:
+        with self._lock:
+            row = self._require_store().set_archived(key, bool(archived))
+            self._reload_projects()
+        verb = "Archived" if row["archived"] else "Unarchived"
+        return self._changed(f"{verb} {row['name']}")
+
+    def _choose_folder(self, start_path) -> dict:
+        if self._folder_picker is None:
+            return {"ok": False, "message": "Choosing a folder needs the app window."}
+        start = str(start_path or "")
+        if not (start and Path(start).is_dir()):
+            start = str(self._apps_root) if Path(self._apps_root).is_dir() else ""
+        picked = self._folder_picker(start)
+        if not picked:
+            return {"ok": False, "message": "No folder chosen."}
+        path = picked[0] if isinstance(picked, (list, tuple)) else picked
+        return {"ok": True, "path": str(path), "message": "Folder chosen"}
+
+    def _suggestions(self) -> dict:
+        projects, _ = self._current()
+        return {"ok": True, "message": "", "data": find_suggestions(self._apps_root, projects)}
+
+    def _require_store(self) -> ProjectStore:
+        if self._store is None:
+            raise ProjectError("Projects can't be changed in this session.")
+        return self._store
+
+    def _reload_projects(self) -> None:
+        """Re-read projects.json but keep the chat snapshot: a project edit needs no chat scan."""
+        _, snap = self._current()
+        self._loaded = (self._projects_loader(), snap)
+
+    def _changed(self, message: str) -> dict:
+        return {"ok": True, "message": message, "data": self._data_or_failure(self._current)}

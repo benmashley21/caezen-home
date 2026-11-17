@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 
 from caezen_data import PROJECTS_FILE, load_projects
+from caezen_tree import TreeError, check_parent, descendants
 
 log = logging.getLogger("caezen_projects")
 APPS_ROOT = Path(r"C:\Users\Jane Smith\ExampleCloud\ExampleCloud - Documents\Studio\Apps")
@@ -21,7 +22,7 @@ CLAUDE_CONFIG = Path.home() / ".claude.json"
 NAME_MAX = 60
 KEYWORD_MAX = 40
 HEX_COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
-EDITABLE = ("name", "path", "color", "keywords")
+EDITABLE = ("name", "path", "color", "keywords", "parent")
 FILE_ATTRIBUTE_HIDDEN = 0x2
 FOLDER_INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 RESERVED_NAME = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", re.IGNORECASE)
@@ -154,10 +155,12 @@ def _clean_field(field: str, value):
     if field == "path":
         path = str(value or "").strip().strip('"')
         if not path:
-            raise ProjectError("Choose a folder for this project.")
+            return ""  # no folder: a group
         if not Path(path).is_dir():
             raise ProjectError(f"Folder not found: {path}")
         return path
+    if field == "parent":
+        return str(value or "").strip()
     if field == "color":
         colour = str(value or "").strip()
         if not HEX_COLOUR.match(colour):
@@ -167,9 +170,36 @@ def _clean_field(field: str, value):
 
 
 def _ensure_folder_free(rows: list, path: str, own_key: str | None) -> None:
+    if not path:  # groups have no folder, so they never clash
+        return
     for row in rows:
-        if row["key"] != own_key and norm_folder(row["path"]) == norm_folder(path):
+        if row["key"] != own_key and row.get("path") and norm_folder(row["path"]) == norm_folder(path):
             raise ProjectError(f"That folder already belongs to {row['name']}.")
+
+
+def _parents(rows: list) -> dict:
+    return {r["key"]: str(r.get("parent") or "") for r in rows}
+
+
+def _check_parent(rows: list, key: str, parent: str) -> None:
+    try:
+        check_parent(_parents(rows), {r["key"] for r in rows if r.get("misc")}, key, parent)
+    except TreeError as exc:
+        raise ProjectError(str(exc)) from exc
+
+
+def _place(rows: list, row: dict, parent: str) -> None:
+    """Puts row after the whole block of its last sibling; with no siblings, under its parent, or before Misc."""
+    rows[:] = [r for r in rows if r is not row]
+    siblings = [r["key"] for r in rows if str(r.get("parent") or "") == parent and not r.get("misc")]
+    if siblings:
+        inside = descendants(_parents(rows), siblings[-1]) | {siblings[-1]}
+        at = max(i for i, r in enumerate(rows) if r["key"] in inside) + 1
+    elif parent:
+        at = next(i for i, r in enumerate(rows) if r["key"] == parent) + 1
+    else:
+        at = next((i for i, r in enumerate(rows) if r.get("misc")), len(rows))
+    rows.insert(at, row)
 
 
 def suggestions(apps_root: Path, projects: list) -> list:
@@ -203,23 +233,26 @@ class ProjectStore:
         return load_projects(self.path)
 
     def wants_git(self, path, create_folder, init_git) -> bool:
-        """True when add() would run git init: asked for, and the folder is not already a repo."""
-        return bool(init_git) and (bool(create_folder) or not is_git_repo(path, self._which, self._run))
+        """True when add() would run git init: asked for, there is a folder, and it is not already a repo."""
+        return bool(path) and bool(init_git) and (bool(create_folder) or not is_git_repo(path, self._which, self._run))
 
-    def add(self, name, path, color, keywords, create_folder=False, init_git=False) -> dict:
+    def add(self, name, path, color, keywords, create_folder=False, init_git=False, parent="") -> dict:
         row = {
             "key": "", "name": _clean_field("name", name),
             "path": _clean_new_path(path) if create_folder else _clean_field("path", path),
             "color": _clean_field("color", color), "keywords": _clean_field("keywords", keywords),
             "archived": False,
         }
+        parent = _clean_field("parent", parent)
         with self._lock:
             rows = self._read()
+            _check_parent(rows, "", parent)
             _ensure_folder_free(rows, row["path"], None)
             git = self._git_for_init(row["path"], create_folder, init_git)
             row["key"] = slugify(row["name"], {r["key"] for r in rows})
-            misc_at = next((i for i, r in enumerate(rows) if r.get("misc")), len(rows))
-            rows.insert(misc_at, row)
+            if parent:
+                row["parent"] = parent
+            _place(rows, row, parent)
             if create_folder:
                 try:
                     Path(row["path"]).mkdir()
@@ -233,7 +266,7 @@ class ProjectStore:
                 if create_folder:
                     _remove_if_empty(row["path"])
                 raise
-        if self._claude_config is not None:
+        if self._claude_config is not None and row["path"]:
             mark_trusted(self._claude_config, row["path"])
         return row
 
@@ -248,8 +281,21 @@ class ProjectStore:
             rows = self._read()
             row = self._find(rows, key)
             if "path" in cleaned:
+                if not cleaned["path"] and row.get("misc"):
+                    raise ProjectError("Misc needs a folder, so it can't become a group.")
                 _ensure_folder_free(rows, cleaned["path"], key)
+            parent = cleaned.pop("parent", None)
+            if parent is not None:
+                _check_parent(rows, key, parent)
+            moved = parent is not None and parent != str(row.get("parent") or "")
             row.update(cleaned)
+            if parent is not None:
+                if parent:
+                    row["parent"] = parent
+                else:
+                    row.pop("parent", None)
+            if moved:
+                _place(rows, row, parent)
             self._write(rows)
         return row
 

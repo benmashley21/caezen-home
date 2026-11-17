@@ -100,7 +100,7 @@ def _remote_url(git: str, folder: str, run):
 def inspect(folder: str, which=shutil.which, run=subprocess.run) -> dict:
     """Git facts for one folder, without visibility (see GitCache.get for that)."""
     git = which("git")
-    if not git or not Path(folder).is_dir():
+    if not git or not folder or not Path(folder).is_dir():  # an empty folder is a group, never the current directory
         return dict(NOT_REPO)
     top = _run_git(git, folder, ["rev-parse", "--show-toplevel"], run)
     if not top:
@@ -203,14 +203,17 @@ class GitCache:
             if key in self._vis:
                 return self._vis[key]
         value = visibility(owner, repo, self._which, self._run)
-        with self._lock:
-            self._vis[key] = value
+        if value is not None:  # a failed lookup is asked again on the next check or refresh
+            with self._lock:
+                self._vis[key] = value
         return value
 
 
 def project_git_reply(cache: "GitCache", project) -> dict:
     if project is None:
         return {"ok": False, "message": "Couldn't find that project. Try Refresh."}
+    if not project.path:  # a group has no folder, so there is no repository to report
+        return {"ok": True, "message": "", "git": dict(NOT_REPO)}
     return {"ok": True, "message": "", "git": cache.get(project.path)}
 
 

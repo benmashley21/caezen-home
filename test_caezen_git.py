@@ -120,6 +120,12 @@ def test_missing_folder_runs_nothing(tmp_path):
     assert fake.calls == []
 
 
+def test_an_empty_folder_is_a_group_and_never_the_current_directory(tmp_path):
+    fake = FakeProcess(repo_answers(tmp_path))  # would answer for the cwd if it were asked
+    assert inspect("", fake.which, fake.run) == {"is_repo": False}
+    assert fake.calls == []
+
+
 def test_git_not_installed(tmp_path):
     fake = FakeProcess(repo_answers(tmp_path), git_present=False)
     assert inspect(str(tmp_path), fake.which, fake.run) == {"is_repo": False}
@@ -277,6 +283,21 @@ def test_gh_failure_keeps_the_rest_of_the_info(tmp_path):
     info = make_cache(fake).get(str(tmp_path))
     assert info["visibility"] is None
     assert info["owner"] == "benmashley21" and info["branch"] == "main"
+
+
+def test_failed_visibility_is_asked_again_on_refresh_but_success_is_kept(tmp_path):
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "HEAD").write_text("ref: refs/heads/main\n")
+    fake = FakeProcess(repo_answers(tmp_path), gh=(1, "could not resolve"))
+    cache = make_cache(fake)
+    cache.get(str(tmp_path))
+    assert cache.get(str(tmp_path))["visibility"] is None
+    assert fake.gh_calls() == 2  # a failed lookup is not remembered
+    fake.gh = (0, "PRIVATE\n")
+    cache.refresh(lambda: None, lambda: None)
+    assert cache.get(str(tmp_path))["visibility"] == "PRIVATE"
+    assert cache.get(str(tmp_path))["visibility"] == "PRIVATE"
+    assert fake.gh_calls() == 3  # the answer that worked is kept for the session
 
 
 def test_gh_is_not_called_for_other_hosts(tmp_path):

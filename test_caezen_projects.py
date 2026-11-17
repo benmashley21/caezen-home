@@ -216,3 +216,159 @@ def test_suggestions_are_immediate_unowned_visible_folders_sorted_by_name(env):
 def test_suggestions_are_empty_when_the_apps_folder_is_missing(env):
     tmp, _, store = env
     assert suggestions(tmp / "Nowhere", store.rows_as_projects()) == []
+
+
+# ----- sub-projects and groups -----
+
+
+def keys(path: Path) -> list:
+    return [r["key"] for r in read(path)]
+
+
+def parent_of(path: Path, key: str) -> str:
+    return next(r for r in read(path) if r["key"] == key).get("parent", "")
+
+
+def test_add_a_group_has_no_folder_and_creates_nothing(env):
+    tmp, path, store = env
+    row = store.add("GRP", "", "#5b96ad", [])
+
+    assert row["path"] == ""
+    assert next(r for r in read(path) if r["key"] == "grp")["path"] == ""
+    assert keys(path) == ["alphaapp", "work1", "grp", "misc"]
+    assert not (tmp / "Apps" / "GRP").exists()
+
+
+def test_two_groups_may_both_have_no_folder(env):
+    _, path, store = env
+    store.add("GRP", "", "#5b96ad", [])
+    store.add("Other", "", "#3d8bfd", [])
+
+    assert [r["path"] for r in read(path) if r["key"] in ("grp", "other")] == ["", ""]
+
+
+def test_a_group_never_runs_git_even_when_asked(env):
+    _, path, _ = env
+    store = ProjectStore(path, which=lambda name: None)  # would refuse if git were needed
+    store.add("GRP", "", "#5b96ad", [], init_git=True)
+
+    assert "grp" in keys(path)
+
+
+def test_add_a_sub_project_records_its_parent_and_goes_after_the_last_sibling(env):
+    tmp, path, store = env
+    store.add("GRP", "", "#5b96ad", [])
+    store.add("ZETA", str(tmp / "Apps" / "Acorn Farms"), "#5b96ad", [], parent="grp")
+    store.add("Beta", str(tmp / "Apps" / "WLM"), "#3d8bfd", [], parent="grp")
+    store.add("Deep", "", "#c9a24a", [], parent="zeta")
+    store.add("Late", "", "#c9a24a", [], parent="grp")
+
+    assert keys(path) == ["alphaapp", "work1", "grp", "zeta", "deep", "beta", "late", "misc"]
+    assert parent_of(path, "zeta") == "grp" and parent_of(path, "deep") == "zeta"
+
+
+def test_a_new_top_level_project_goes_after_the_last_top_level_block_and_before_misc(env):
+    _, path, store = env
+    store.add("GRP", "", "#5b96ad", [])
+    store.add("ZETA", "", "#5b96ad", [], parent="grp")
+    store.add("Next", "", "#3d8bfd", [])
+
+    assert keys(path) == ["alphaapp", "work1", "grp", "zeta", "next", "misc"]
+
+
+def test_sub_project_needs_an_existing_parent_and_misc_cannot_be_one(env):
+    tmp, path, store = env
+    before = read(path)
+    with pytest.raises(ProjectError, match="Couldn't find that parent"):
+        store.add("X", str(tmp / "Apps" / "WLM"), "#3d8bfd", [], parent="nope")
+    with pytest.raises(ProjectError, match="Misc stays at the top level"):
+        store.add("X", str(tmp / "Apps" / "WLM"), "#3d8bfd", [], parent="misc")
+    assert read(path) == before
+
+
+def test_nesting_has_no_depth_limit(env):
+    _, path, store = env
+    parent = ""
+    for i in range(25):
+        parent = store.add(f"Level {i}", "", "#5b96ad", [], parent=parent)["key"]
+
+    assert parent == "level-24"
+    assert parent_of(path, "level-24") == "level-23"
+
+
+def test_moving_a_project_takes_its_sub_projects_with_it(env):
+    _, path, store = env
+    store.add("GRP", "", "#5b96ad", [])
+    store.add("ZETA", "", "#5b96ad", [], parent="grp")
+    store.add("WLM Group", "", "#3d8bfd", [])
+    store.edit("grp", {"parent": "wlm-group"})
+
+    assert parent_of(path, "grp") == "wlm-group"
+    assert parent_of(path, "zeta") == "grp"
+
+
+def test_moving_a_project_puts_it_after_the_new_siblings(env):
+    _, path, store = env
+    store.add("GRP", "", "#5b96ad", [])
+    store.add("ZETA", "", "#5b96ad", [], parent="grp")
+    store.add("Other", "", "#3d8bfd", [])
+    store.edit("other", {"parent": "grp"})
+
+    assert keys(path) == ["alphaapp", "work1", "grp", "zeta", "other", "misc"]
+
+
+def test_a_project_cannot_move_inside_itself_or_any_of_its_sub_projects(env):
+    _, path, store = env
+    store.add("GRP", "", "#5b96ad", [])
+    store.add("ZETA", "", "#5b96ad", [], parent="grp")
+    store.add("Beta", "", "#3d8bfd", [], parent="zeta")
+    before = read(path)
+    with pytest.raises(ProjectError, match="can't be moved inside"):
+        store.edit("grp", {"parent": "grp"})
+    with pytest.raises(ProjectError, match="can't be moved inside"):
+        store.edit("grp", {"parent": "beta"})
+    assert read(path) == before
+
+
+def test_an_empty_parent_makes_a_project_top_level_again(env):
+    _, path, store = env
+    store.add("GRP", "", "#5b96ad", [])
+    store.add("ZETA", "", "#5b96ad", [], parent="grp")
+    store.edit("zeta", {"parent": ""})
+
+    assert "parent" not in next(r for r in read(path) if r["key"] == "zeta")
+    assert keys(path) == ["alphaapp", "work1", "grp", "zeta", "misc"]
+
+
+def test_misc_cannot_be_nested_and_nothing_can_be_nested_in_misc(env):
+    _, _, store = env
+    with pytest.raises(ProjectError, match="Misc stays at the top level"):
+        store.edit("misc", {"parent": "work1"})
+    with pytest.raises(ProjectError, match="Misc stays at the top level"):
+        store.edit("work1", {"parent": "misc"})
+
+
+def test_a_folder_project_can_become_a_group_and_back(env):
+    tmp, path, store = env
+    store.edit("work1", {"path": ""})
+    assert next(r for r in read(path) if r["key"] == "work1")["path"] == ""
+
+    store.edit("work1", {"path": str(tmp / "Apps" / "WLM")})
+    assert next(r for r in read(path) if r["key"] == "work1")["path"] == str(tmp / "Apps" / "WLM")
+
+
+def test_misc_cannot_become_a_group(env):
+    _, path, store = env
+    with pytest.raises(ProjectError, match="Misc needs a folder"):
+        store.edit("misc", {"path": ""})
+    assert next(r for r in read(path) if r["key"] == "misc")["path"]
+
+
+def test_archiving_a_parent_leaves_its_sub_projects_own_flags_alone(env):
+    _, path, store = env
+    store.add("GRP", "", "#5b96ad", [])
+    store.add("ZETA", "", "#5b96ad", [], parent="grp")
+    store.set_archived("grp", True)
+
+    assert next(r for r in read(path) if r["key"] == "grp")["archived"] is True
+    assert next(r for r in read(path) if r["key"] == "zeta").get("archived", False) is False

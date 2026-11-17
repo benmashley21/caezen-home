@@ -12,8 +12,11 @@ import subprocess
 import sys
 import threading
 import time
+from collections import Counter
 from pathlib import Path
 
+from caezen_app_git import GitActions
+from caezen_app_projects import ProjectActions
 from caezen_data import (
     ASSIGN_FILE,
     CLAUDE_PROJECTS,
@@ -29,12 +32,13 @@ from caezen_data import (
     load_snapshot,
     save_overrides,
 )
-from caezen_git import GitCache, open_web_link, project_git_reply
+from caezen_git import GitCache
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
-from caezen_projects import APPS_ROOT, CLAUDE_CONFIG, ProjectError, ProjectStore, is_git_repo
+from caezen_projects import APPS_ROOT, CLAUDE_CONFIG, ProjectError, ProjectStore
 from caezen_projects import suggestions as find_suggestions
 from caezen_term import TermManager
 from caezen_term_server import TermServer
+from caezen_tree import tree_fields
 from caezen_win import (
     ICON_PATH, WINDOW_TITLE, _on_loaded, _on_shown, claim_single_instance,
     set_app_user_model_id, setup_logging, window_background,
@@ -44,7 +48,7 @@ UI_PATH = APP_DIR / "ui" / "index.html"
 log = logging.getLogger("caezen_app")
 TAB_TITLE_MAX = 40
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
-
+GROUP_MESSAGE = "This group has no folder — add one in Edit"
 
 
 class LaunchError(Exception):
@@ -77,12 +81,6 @@ def _fail(message: str) -> dict:
     return {"ok": False, "message": message}
 
 
-def _added_message(name: str, create_folder: bool, made_git: bool) -> str:
-    if create_folder:
-        return f"Created {name} project with a new folder" + (" and Git repository" if made_git else "")
-    return f"Added {name}" + (" and created a Git repository" if made_git else "")
-
-
 def _memory_result(message: str) -> dict:
     return {"ok": False, "message": message, "dir": "", "index_md": "", "files": [], "claude_md": []}
 
@@ -94,7 +92,7 @@ def _project_json(p: Project) -> dict:
     }
 
 
-class Api:
+class Api(GitActions, ProjectActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
@@ -170,13 +168,19 @@ class Api:
             for c in snap.chats
         ]
         live = {sid: {"id": s.short_id, "status": s.status} for sid, s in snap.live.items()}
+        memory = {p.key: self._memory_stats(p) for p in projects}
+        tree = tree_fields(projects, Counter(c["project"] for c in chats),
+                           {key: m["memory_count"] for key, m in memory.items()})
         return {
-            "projects": [{**_project_json(p), **self._memory_stats(p), "git": self._git.peek(p.path)} for p in projects],
+            "projects": [{**_project_json(p), **memory[p.key], **tree[p.key], "git": self._git_facts(p)} for p in projects],
             "chats": chats,
             "live": live,
             "suggestions": find_suggestions(self._apps_root, projects),
             "now": self._now(),
         }
+
+    def _git_facts(self, p: Project) -> dict:
+        return self._git.peek(p.path) if p.path else {"is_repo": False}  # a group has no folder to check
 
     def _memory_stats(self, p: Project) -> dict:
         mem = memory_dir_for_project(p.path, p.misc, self._memory_root, self._home)
@@ -191,12 +195,6 @@ class Api:
 
     def open_memory_folder(self, key: str) -> dict:
         return self._guarded(self._open_memory_folder, key)
-
-    def project_git(self, key: str) -> dict:
-        return self._guarded(lambda: project_git_reply(self._git, self._project(key)))
-
-    def open_url(self, url: str) -> dict:
-        return self._guarded(open_web_link, url, self._browser)
 
     # ----- actions -----
 
@@ -275,6 +273,8 @@ class Api:
             project = self._project(ident)
             if project is None:
                 raise ActionError("Couldn't find that project. Try Refresh.")
+            if not project.path:
+                raise ActionError(GROUP_MESSAGE)
             if not _isdir(project.path):
                 raise ActionError(f"Folder not found: {project.path}")
             args, cwd, title, attached = [], project.path, project.name, False
@@ -314,6 +314,8 @@ class Api:
         project = self._project(project_key)
         if project is None:
             return _fail("Couldn't find that project. Try Refresh.")
+        if not project.path:
+            return _fail(GROUP_MESSAGE)
         if not _isdir(project.path):
             return _fail(f"Folder not found: {project.path}")
         self._start_tab(project.name, project.path, "claude")
@@ -323,6 +325,8 @@ class Api:
         project = self._project(project_key)
         if project is None:
             return _fail("Couldn't find that project. Try Refresh.")
+        if not project.path:
+            return _fail(GROUP_MESSAGE)
         if not _isdir(project.path):
             return _fail(f"Folder not found: {project.path}")
         self._launch(["explorer.exe", project.path])
@@ -346,65 +350,6 @@ class Api:
             "data": self._data_or_failure(self._current),
         }
 
-    # ----- projects -----
-
-    def add_project(self, name: str, path: str, color: str, keywords,
-                    create_folder: bool = False, init_git: bool = False) -> dict:
-        return self._guarded(self._add_project, name, path, color, keywords, create_folder, init_git)
-
-    def edit_project(self, key: str, fields: dict) -> dict:
-        return self._guarded(self._edit_project, key, fields)
-
-    def set_archived(self, key: str, archived: bool) -> dict:
-        return self._guarded(self._set_archived, key, archived)
-
-    def choose_folder(self, start_path: str = "") -> dict:
-        return self._guarded(self._choose_folder, start_path)
-
-    def folder_info(self, path: str) -> dict:
-        return self._guarded(self._folder_info, path)
-
-    def suggestions(self) -> dict:
-        return self._guarded(self._suggestions)
-
-    def _add_project(self, name, path, color, keywords, create_folder, init_git) -> dict:
-        with self._lock:
-            store = self._require_store()
-            made_git = store.wants_git(path, create_folder, init_git)
-            row = store.add(name, path, color, keywords, create_folder=create_folder, init_git=init_git)
-            self._reload_projects()
-        return self._changed(_added_message(row["name"], create_folder, made_git))
-
-    def _folder_info(self, path) -> dict:
-        target = str(path or "").strip().strip('"')
-        exists = _isdir(target)
-        return {"ok": True, "exists": exists, "is_git": exists and is_git_repo(target)}
-
-    def _edit_project(self, key, fields) -> dict:
-        with self._lock:
-            row = self._require_store().edit(key, fields)
-            self._reload_projects()
-        return self._changed(f"Saved {row['name']}")
-
-    def _set_archived(self, key, archived) -> dict:
-        with self._lock:
-            row = self._require_store().set_archived(key, bool(archived))
-            self._reload_projects()
-        verb = "Archived" if row["archived"] else "Unarchived"
-        return self._changed(f"{verb} {row['name']}")
-
-    def _choose_folder(self, start_path) -> dict:
-        if self._folder_picker is None:
-            return _fail("Choosing a folder needs the app window.")
-        start = str(start_path or "")
-        if not _isdir(start):
-            start = str(self._apps_root) if _isdir(str(self._apps_root)) else ""
-        picked = self._folder_picker(start)
-        if not picked:
-            return _fail("No folder chosen.")
-        path = picked[0] if isinstance(picked, (list, tuple)) else picked
-        return {"ok": True, "path": str(path), "message": "Folder chosen"}
-
     def _project_memory(self, key: str) -> dict:
         project = self._project(key)
         if project is None:
@@ -418,28 +363,14 @@ class Api:
         project = self._project(key)
         if project is None:
             return _fail("Couldn't find that project. Try Refresh.")
+        if not project.path:
+            return _fail(GROUP_MESSAGE)
         mem = memory_dir_for_project(project.path, project.misc, self._memory_root, self._home)
         if mem is None:
             return _fail(f"No memory folder for {project.name} yet.")
         self._launch(["explorer.exe", str(mem)])
         return _ok(f"Opened {project.name} memory folder in Explorer")
 
-    def _suggestions(self) -> dict:
-        projects, _ = self._current()
-        return {"ok": True, "message": "", "data": find_suggestions(self._apps_root, projects)}
-
-    def _require_store(self) -> ProjectStore:
-        if self._store is None:
-            raise ProjectError("Projects can't be changed in this session.")
-        return self._store
-
-    def _reload_projects(self) -> None:
-        """Re-read projects.json but keep the chat snapshot: a project edit needs no chat scan."""
-        _, snap = self._current()
-        self._loaded = (self._projects_loader(), snap)
-
-    def _changed(self, message: str) -> dict:
-        return {"ok": True, "message": message, "data": self._data_or_failure(self._current)}
 
     # ----- helpers -----
 

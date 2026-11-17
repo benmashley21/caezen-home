@@ -12,6 +12,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
+from caezen_tree import TreeError, validate
+
 APP_DIR = Path(__file__).resolve().parent  # the code: ui/, scripts/, example config
 # Your data (projects, chat assignments, cache, log) lives outside the repo. CAEZEN_HOME_DATA overrides it.
 DATA_DIR = Path(os.environ.get("CAEZEN_HOME_DATA") or Path.home() / ".claude" / "caezen")
@@ -35,12 +37,17 @@ class ConfigError(Exception):
 class Project:
     key: str
     name: str
-    path: str
+    path: str  # "" for a group: an organiser with no folder of its own
     color: str
     keywords: tuple = ()
     sub: str = ""
     misc: bool = False
     archived: bool = False
+    parent: str = ""  # key of the project this one is inside; "" for top level
+
+    @property
+    def is_group(self) -> bool:
+        return not self.path
 
 
 @dataclass(frozen=True)
@@ -94,12 +101,13 @@ def load_projects(path: Path = PROJECTS_FILE) -> list:
             Project(
                 key=str(item["key"]),
                 name=str(item["name"]),
-                path=str(item["path"]),
+                path=str(item.get("path") or ""),
                 color=str(item["color"]),
                 keywords=tuple(str(k) for k in item.get("keywords", [])),
                 sub=str(item.get("sub", "")),
                 misc=bool(item.get("misc", False)),
                 archived=bool(item.get("archived", False)),
+                parent=str(item.get("parent") or ""),
             )
             for item in raw
         ]
@@ -107,6 +115,10 @@ def load_projects(path: Path = PROJECTS_FILE) -> list:
         raise ConfigError(f"projects.json is invalid: {exc}") from exc
     if sum(p.misc for p in projects) != 1:
         raise ConfigError("projects.json must have exactly one misc project")
+    try:
+        validate({p.key: p.parent for p in projects}, {p.key for p in projects if p.misc})
+    except TreeError as exc:
+        raise ConfigError(f"projects.json is invalid: {exc}") from exc
     return projects
 
 
@@ -120,7 +132,7 @@ def _is_under(cwd: str, root: str) -> bool:
 
 
 def assign_project(chat: Chat, projects: list, overrides: dict) -> Project:
-    """Manual override, then first keyword match in list order, then cwd folder, then Misc."""
+    """Manual override, then first keyword match in list order, then the deepest folder holding the cwd, then Misc."""
     forced = {p.key: p for p in projects}.get(overrides.get(chat.id, ""))
     if forced is not None:
         return forced
@@ -129,9 +141,9 @@ def assign_project(chat: Chat, projects: list, overrides: dict) -> Project:
         if any(k and k.casefold() in title for k in p.keywords):
             return p
     if chat.cwd:
-        for p in projects:
-            if not p.misc and _is_under(chat.cwd, p.path):
-                return p
+        holders = [p for p in projects if not p.misc and p.path and _is_under(chat.cwd, p.path)]
+        if holders:  # the longest folder is the most specific, so a sub-project beats its parent
+            return max(holders, key=lambda p: len(_norm(p.path)))
     return next(p for p in projects if p.misc)
 
 

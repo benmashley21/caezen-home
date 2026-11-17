@@ -378,6 +378,7 @@ const CZ = (() => {
     const d = new Date(data.now);
     $("date").textContent = `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
     renderRail();
+    if (window.CZSearch && CZSearch.takes()) { CZSearch.render(); return; } // "Inside chats" results replace the view
     const termKey = view.startsWith("term:") ? view.slice(5) : "";
     if (termKey && CZ.term.has(termKey)) {
       $("main").hidden = true;
@@ -448,7 +449,7 @@ const CZ = (() => {
     if (b.id === "refresh") { load(true); CZ.usage.refresh(); }
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("menu").hidden = true; });
-  $("q").addEventListener("input", (e) => { query = e.target.value.trim().toLowerCase(); render(); });
+  $("q").addEventListener("input", (e) => { query = e.target.value.trim().toLowerCase(); if (window.CZSearch) CZSearch.query(e.target.value); render(); });
 
   async function load(isRefresh) {
     if (isRefresh) { CZ.memory.reset(); gitPage.key = null; }

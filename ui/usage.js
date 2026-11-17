@@ -121,6 +121,8 @@
     const from = s.source_label ? `Usage ${s.source_label}` : "Usage updated";
     const updated = hasReading ? `${from}, ${ago(s.updated_at, now)}` : "";
     const retrying = hasReading && s.status !== "ok" ? " · the last request failed, retrying later" : "";
+    CZ.usageSource = updated;
+    const src = $("usrc"); if (src) src.textContent = updated;
     btn.title = [s.message, updated + retrying, "Click for model usage"].filter(Boolean).join(" · ");
     btn.innerHTML = `<span class="uwrap${s.stale ? " dim" : ""}">${bannerPills(s, now).join("")}</span>${tag}${todayHint()}`;
   }

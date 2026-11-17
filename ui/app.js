@@ -378,7 +378,8 @@ const CZ = (() => {
     CZ.term.renderTabs();
     const working = Object.values(data.live || {}).filter((l) => l.status === "busy").length;
     $("foot").innerHTML = `<span>${data.chats.filter((c) => !c.archived).length} chats · ${data.projects.length} projects</span>` +
-      (working ? `<span class="live">● ${working} working</span>` : "");
+      (working ? `<span class="live">● ${working} working</span>` : "") +
+      `<span class="src" id="usrc">${esc(CZ.usageSource || "")}</span>`;
   }
 
   function showMenu(anchor, label, items, onPick) {

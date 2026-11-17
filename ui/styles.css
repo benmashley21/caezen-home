@@ -3,7 +3,7 @@
    restyle-mockup.html; the dark values apply when the system is dark (unless data-theme="light") or data-theme="dark". */
 :root {
   --bg: #f7f7f8; --surface: #ffffff; --side: #f1f1f3; --line: #e2e2e6; --line-2: #ececef;
-  --ink: #1c1c20; --ink-2: #565661; --ink-3: #85858f; --hover: #e9e9ed; --sel: #e3ecf8;
+  --ink: #1c1c20; --ink-2: #565661; --ink-3: #686872; --hover: #e9e9ed; --sel: #e3ecf8;
   --accent: #0062cc; --accent-ink: #ffffff; --accent-text: #0062cc;
   --amber: #a35f00; --red: #c4382c; --green: #1f7a45;
   --term-bg: #16161a; --term-fg: #d8d8de;
@@ -15,13 +15,13 @@
 }
 @media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
   --bg: #1b1b1f; --surface: #212126; --side: #18181c; --line: #2e2e35; --line-2: #28282e;
-  --ink: #ececf0; --ink-2: #a5a5b0; --ink-3: #74747f; --hover: #2a2a31; --sel: #1f2d42;
-  --accent: #2f7de1; --accent-ink: #ffffff; --accent-text: #6aa8ff;
+  --ink: #ececf0; --ink-2: #a5a5b0; --ink-3: #8f8f9a; --hover: #2a2a31; --sel: #1f2d42;
+  --accent: #2a6ccb; --accent-ink: #ffffff; --accent-text: #6aa8ff;
   --amber: #f0b44d; --red: #f07a6e; --green: #63c98d; color-scheme: dark } }
 :root[data-theme="dark"] {
   --bg: #1b1b1f; --surface: #212126; --side: #18181c; --line: #2e2e35; --line-2: #28282e;
-  --ink: #ececf0; --ink-2: #a5a5b0; --ink-3: #74747f; --hover: #2a2a31; --sel: #1f2d42;
-  --accent: #2f7de1; --accent-ink: #ffffff; --accent-text: #6aa8ff;
+  --ink: #ececf0; --ink-2: #a5a5b0; --ink-3: #8f8f9a; --hover: #2a2a31; --sel: #1f2d42;
+  --accent: #2a6ccb; --accent-ink: #ffffff; --accent-text: #6aa8ff;
   --amber: #f0b44d; --red: #f07a6e; --green: #63c98d; color-scheme: dark }
 * { box-sizing: border-box }
 html, body { height: 100% }

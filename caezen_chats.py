@@ -2,7 +2,8 @@
 `claude stop` / `claude rm` calls.
 
 State lives in chat-state.json in the data folder, as {chat id: {"pinned", "archived", "pinned_at", "archived_at"}}.
-An entry with neither flag set is dropped. Nothing here imports the UI or the bridge.
+An entry with neither flag set and no title_override (the name Caezen Home shows, set by Rename) is dropped.
+Nothing here imports the UI or the bridge.
 """
 import json
 import logging
@@ -18,6 +19,7 @@ from caezen_data import CHAT_STATE_FILE, assign_project
 log = logging.getLogger("caezen_chats")
 CLAUDE_TIMEOUT = 30  # seconds for `claude stop` or `claude rm`
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")  # a short session id is passed to claude as an argument
+TITLE_MAX = 120  # characters in a name set with Rename
 
 
 class ChatError(Exception):
@@ -74,9 +76,28 @@ def save_state(state: dict, path: Path = CHAT_STATE_FILE) -> None:
     os.replace(tmp, path)
 
 
+def clean_title(title) -> str:
+    return " ".join(str(title or "").split())
+
+
+def set_title(state: dict, chat_id: str, title: str) -> dict:
+    """Sets the name Caezen Home shows for a chat. An empty name removes it, so the chat's own title shows again."""
+    row = dict(state.get(chat_id, {}))
+    if title:
+        row["title_override"] = title
+    else:
+        row.pop("title_override", None)
+    return _tidy(state, chat_id, row)
+
+
+def shown_title(state: dict, chat_id: str, title: str) -> str:
+    override = state.get(chat_id, {}).get("title_override")
+    return override if isinstance(override, str) and override else title
+
+
 def _tidy(state: dict, chat_id: str, row: dict) -> dict:
     out = {k: v for k, v in state.items() if k != chat_id}
-    if row.get("pinned") or row.get("archived"):
+    if row.get("pinned") or row.get("archived") or row.get("title_override"):
         out[chat_id] = row
     return out
 
@@ -120,7 +141,7 @@ def chat_rows(chats: list, projects: list, overrides: dict, state: dict, jobs: d
         pinned, archived = flags(state, c.id)
         job = jobs.get(c.id)
         rows.append({
-            "id": c.id, "title": c.title, "mtime": c.mtime, "msgs": c.msgs, "cwd": c.cwd,
+            "id": c.id, "title": shown_title(state, c.id, c.title), "mtime": c.mtime, "msgs": c.msgs, "cwd": c.cwd,
             "project": assign_project(c, projects, overrides).key,
             "pinned": pinned, "archived": archived,
             "job": {"id": job.short_id, "status": job.status, "state": job.state} if job else None,

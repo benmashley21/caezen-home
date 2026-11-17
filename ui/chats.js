@@ -1,5 +1,5 @@
-/* Per-chat actions: the ⋯ menu on every chat row (Pin, Stop, Archive, Remove from Claude's ← list, Move), the
-   in-page confirm dialog, and the Archived chats page. In the app these call window.pywebview.api; in the preview
+/* Per-chat actions: the ⋯ menu on every chat row (Pin, Stop, Archive, Rename, Remove from Claude's ← list, Move), the
+   in-page confirm and rename dialogs, and the Archived chats page. In the app these call window.pywebview.api; in the preview
    they change the snapshot in memory. */
 (() => {
   const CZ = window.CZ;
@@ -38,6 +38,12 @@
       return previewChat(c, { job: { id: c.job ? c.job.id : "", status: "", state: "done" } },
         `Stopped “${c.title}”. Its conversation is kept — Open resumes it.`);
     },
+    rename: async (c, name) => {
+      if (CZ.isApp()) return window.pywebview.api.rename_chat(c.id, name);
+      const clean = name.trim().replace(/\s+/g, " ");
+      if (!clean) return fail("Type a name. Leave it empty in the app to show the chat's own title again.");
+      return previewChat(c, { title: clean }, `Renamed to “${clean}”`);
+    },
     remove: async (c) => {
       if (CZ.isApp()) return window.pywebview.api.remove_from_list(c.id);
       if (!c.job) return fail("This chat has no background record, so there is nothing to remove from Claude's ← list.");
@@ -60,6 +66,20 @@
     });
   }
 
+  // In-page rename. Resolves the name typed (empty means the chat's own title), or null when cancelled.
+  function askName(c) {
+    const d = $("rndlg");
+    const input = $("rn-name");
+    input.value = c.title;
+    d.returnValue = "";
+    return new Promise((resolve) => {
+      d.addEventListener("close", () => resolve(d.returnValue === "ok" ? input.value : null), { once: true });
+      input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); d.close("ok"); } };
+      d.showModal();
+      input.select();
+    });
+  }
+
   // ----- the ⋯ menu -----
 
   function placeMenu(at) {
@@ -79,6 +99,7 @@
     if (live) items.push(["stop", "Stop…", ""]);
     items.push(["archive", c.archived ? "Unarchive" : "Archive", ""]);
     if (c.job && !live) items.push(["remove", "Remove from ← list…", ""]);
+    items.push(["rename", "Rename…", ""]);
     items.push(["move", "Move…", ""]);
     anchor = btn;
     m.setAttribute("role", "menu");
@@ -98,6 +119,11 @@
     if (act === "move") return CZ.moveChat(btn, c);
     if (act === "pin") return CZ.run(papi.pin(c, !c.pinned));
     if (act === "archive") return CZ.run(papi.archive(c, !c.archived));
+    if (act === "rename") {
+      const name = await askName(c);
+      if (name !== null) CZ.run(papi.rename(c, name));
+      return;
+    }
     if (act === "stop") {
       const ok = await confirmAction("Stop this chat?",
         `“${c.title}” stops running in the background. Its conversation is kept — Open resumes it.`, "Stop");

@@ -1,4 +1,5 @@
-/* Memory tab on a project page: Claude Code's notes for the project, read-only, plus its CLAUDE.md.
+/* Memory tab on a project page: Claude Code's notes for the project, plus its CLAUDE.md. Notes can be added, edited
+   and deleted here; the app writes each note in Claude Code's format and keeps MEMORY.md in step.
    In the app these call window.pywebview.api; in the preview they use two sample notes. */
 (() => {
   const CZ = window.CZ;
@@ -30,6 +31,72 @@
     folder: async (p) => (CZ.isApp() ? window.pywebview.api.open_memory_folder(p.key)
       : { ok: true, message: `Opening ${p.name} memory folder (preview: the app will do this)` }),
   };
+
+  // ----- add, edit and delete notes: the editor dialog and the in-page confirm -----
+
+  const noteApi = {
+    save: (p, note, original) => (CZ.isApp() ? window.pywebview.api.save_memory_note(p.key, note, original)
+      : Promise.resolve({ ok: false, message: "Saving notes needs the app window." })),
+    remove: (p, slug) => (CZ.isApp() ? window.pywebview.api.delete_memory_note(p.key, slug)
+      : Promise.resolve({ ok: false, message: "Deleting notes needs the app window." })),
+  };
+  const currentProject = () => CZ.getData().projects.find((x) => x.key === state.key);
+  let editing = null; // {original} while the editor is open; original is "" for a new note
+
+  function showNoteError(message) {
+    $("note-err").textContent = message;
+    $("note-err").hidden = false;
+  }
+
+  function openEditor(f) {
+    editing = { original: f ? f.slug : "" };
+    $("note-title").textContent = f ? `Edit ${f.name}` : "Add a note";
+    $("note-name").value = f ? f.slug : "";
+    $("note-desc").value = f ? f.description || "" : "";
+    $("note-type").value = f && TYPES.includes(f.type) ? f.type : "user";
+    $("note-body").value = f ? f.body || "" : "";
+    $("note-err").hidden = true;
+    if (!$("notedlg").open) $("notedlg").showModal();
+    $("note-name").focus();
+  }
+
+  function applyMemory(memory) {
+    state.data = memory;
+    state.open = new Set(); // note positions change when a note is added, renamed or removed
+    CZ.render();
+  }
+
+  async function saveNote() {
+    const p = currentProject();
+    if (!p || !editing) return;
+    const note = {
+      name: $("note-name").value.trim(),
+      description: $("note-desc").value,
+      type: $("note-type").value,
+      body: $("note-body").value,
+    };
+    const r = await noteApi.save(p, note, editing.original);
+    if (!r || !r.ok) {
+      showNoteError((r && r.message) || "Couldn't save the note.");
+      return;
+    }
+    $("notedlg").close();
+    editing = null;
+    applyMemory(r.memory);
+    CZ.toast(r.message);
+  }
+
+  async function deleteNote(i) {
+    const p = currentProject();
+    const f = state.data && state.data.files[i];
+    if (!p || !f) return;
+    const ok = await CZ.chats.confirmAction("Delete this note?",
+      `“${f.name}” is deleted from ${p.name}'s memory folder, and its line leaves MEMORY.md. This can't be undone.`, "Delete");
+    if (!ok) return;
+    const r = await noteApi.remove(p, f.slug);
+    if (r && r.ok) applyMemory(r.memory);
+    else CZ.toast((r && r.message) || "Couldn't delete the note.");
+  }
 
   function ensure(p) {
     if (state.key === p.key) return; // loaded, or loading, for this project already
@@ -113,7 +180,7 @@
         <span class="mname">${esc(f.name)}</span>${chip}${chevron(open)}
         ${f.description ? `<span class="mdesc">${esc(f.description)}</span>` : ""}
         <span class="mwhen">updated ${CZ.ago(f.mtime)}</span>
-      </button>${body}</section>`;
+      </button>${body}<div class="mactions"><button class="btn sm ghost" type="button" data-memedit="${i}">Edit</button><button class="btn sm ghost" type="button" data-memdelete="${i}">Delete</button></div></section>`;
   }
 
   function instrCard(list) {
@@ -129,7 +196,8 @@
     ensure(p);
     const d = state.data;
     const folderBtn = d && d.ok && d.dir ? `<button class="btn sm" type="button" data-memfolder>Open memory folder</button>` : "";
-    const head = `<div class="mem-head"><span class="note">Read-only. Claude writes these notes as you work in this folder.</span><span class="grow"></span>${folderBtn}</div>`;
+    const addBtn = d && d.ok ? `<button class="btn sm primary" type="button" data-memadd>＋ Add note</button>` : "";
+    const head = `<div class="mem-head"><span class="note">Claude writes these notes as you work. You can add, edit or delete them here.</span><span class="grow"></span>${addBtn}${folderBtn}</div>`;
     if (!d) return `<div class="mem">${head}<p class="note">Loading memory…</p></div>`;
     if (!d.ok) return `<div class="mem">${head}<p class="note">${esc(d.message || "Couldn't read memory.")}</p></div>`;
     const files = d.files || [];
@@ -163,11 +231,20 @@
       return;
     }
     if (e.target.closest("[data-meminstr]")) { state.instr = !state.instr; CZ.render(); return; }
+    if (e.target.closest("[data-memadd]")) { openEditor(null); return; }
+    const edit = e.target.closest("[data-memedit]");
+    if (edit) { openEditor(state.data.files[+edit.dataset.memedit]); return; }
+    const del = e.target.closest("[data-memdelete]");
+    if (del) { deleteNote(+del.dataset.memdelete); return; }
     if (e.target.closest("[data-memfolder]")) {
       const p = CZ.getData().projects.find((x) => x.key === state.key);
       if (p) CZ.run(api.folder(p));
     }
   });
+
+  $("note-save").addEventListener("click", saveNote);
+  $("note-cancel").addEventListener("click", () => $("notedlg").close());
+  $("notedlg").addEventListener("close", () => { editing = null; });
 
   CZ.memory = { html, reset, md };
 })();

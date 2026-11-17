@@ -61,10 +61,12 @@ const CZAlerts = (() => {
     ["needs_input", "Notify when a chat needs me"],
     ["finished", "Notify when a chat finishes"],
     ["usage", "Usage alerts at 80% and 95%"],
+    ["git_fetch", "Fetch Git repos in the background every 15 min"],
   ];
 
   function gearHtml() {
     return TOGGLES.map(([key, text]) => `<label class="tog"><input type="checkbox" data-alert-set="${key}"> <span>${text}</span></label>`).join("") +
+      `<label class="tog"><input type="checkbox" data-startup-set> <span>Start Caezen Home when I sign in</span></label>` +
       `<p class="note">Saved on this computer only.</p>`;
   }
 
@@ -76,6 +78,8 @@ const CZAlerts = (() => {
     const r = await call("alert_settings");
     const s = (r && r.settings) || { needs_input: true, finished: true, usage: true };
     pop.querySelectorAll("[data-alert-set]").forEach((box) => { box.checked = !!s[box.dataset.alertSet]; });
+    const st = await call("start_with_windows");
+    pop.querySelector("[data-startup-set]").checked = !!(st && st.enabled);
   }
 
   async function pollUsage() {
@@ -103,13 +107,21 @@ const CZAlerts = (() => {
   function init() {
     const wrap = document.createElement("span");
     wrap.className = "gearwrap";
-    wrap.innerHTML = `<button class="btn ghost gear" id="gear" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gpop" aria-label="Alert settings" title="Alert settings">⚙</button>
-      <div class="upop gpop" id="gpop" role="dialog" aria-label="Alert settings" hidden>${gearHtml()}</div>`;
+    wrap.innerHTML = `<button class="btn ghost gear" id="gear" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gpop" aria-label="Settings" title="Settings">⚙</button>
+      <div class="upop gpop" id="gpop" role="dialog" aria-label="Settings" hidden>${gearHtml()}</div>`;
     $("refresh").before(wrap);
     $("gear").addEventListener("click", () => openGear($("gpop").hidden));
     $("gpop").addEventListener("change", (e) => {
       const box = e.target.closest("[data-alert-set]");
       if (box) call("set_alert_settings", { [box.dataset.alertSet]: box.checked });
+      const startup = e.target.closest("[data-startup-set]");
+      if (startup) {
+        call("set_start_with_windows", startup.checked).then((r) => {
+          if (!r || r.ok) return;
+          startup.checked = !!r.enabled; // the shortcut was not changed, so the box shows what is true
+          CZ.toast(r.message || "Couldn't change Start with Windows.");
+        });
+      }
     });
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") openGear(false); });
     document.addEventListener("click", (e) => {

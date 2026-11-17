@@ -122,6 +122,27 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .dlg-actions { display: flex; justify-content: flex-end; gap: 8px }
 .mv-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; font-size: 13px }
 .mv-blockers { color: var(--bad); font-size: 13px; margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px }
+.qmode { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden }
+.qmode button { border: 0; background: transparent; color: var(--ink-2); padding: 5px 10px; font-size: 13px }
+.qmode button.on { background: var(--hover); color: var(--ink); font-weight: 600 }
+.qarch { display: flex; align-items: center; gap: 6px; font-size: 13px; margin: 8px 0 }
+.hits { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px }
+.hit { border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--surface) }
+.hit-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap }
+.hit-head .t { font-weight: 600 }
+.snip { margin: 6px 0 0; font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere }
+.snip mark { background: #f5d76e55; color: var(--ink); border-radius: 3px; padding: 0 2px }
+.mactions { display: flex; gap: 6px; justify-content: flex-end; padding: 0 12px 10px }
+.rn-label { font-size: 13px; color: var(--ink-2) }
+.rn-input { width: 100%; box-sizing: border-box }
+.mv-stop { font-size: 13px; display: flex; flex-direction: column; gap: 6px }
+.mv-stop-check { display: flex; align-items: center; gap: 8px; cursor: pointer }
+.health { font-size: 12px; color: var(--ink-2); margin-top: 2px }
+.health-sect { margin: 10px 0 }
+.health-sect h4 { margin: 0 0 4px }
+.prs { list-style: none; margin: 6px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; font-size: 13px }
+.prs li { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.mv-stop-list { margin: 0; padding-left: 28px; color: var(--ink-2); display: flex; flex-direction: column; gap: 2px }
 .spin { display: inline-block; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .8s linear infinite }
 @keyframes spin { to { transform: rotate(360deg) } }
 .seg { display: flex; flex-wrap: wrap; gap: 3px; padding: 3px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px }

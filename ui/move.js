@@ -12,8 +12,8 @@
     plan: (key, parent) => CZ.isApp()
       ? window.pywebview.api.plan_move(key, parent)
       : Promise.resolve(fail("Moving folders needs the app window.")),
-    apply: (key, parent) => CZ.isApp()
-      ? window.pywebview.api.apply_move(key, parent)
+    apply: (key, parent, stopChats) => CZ.isApp()
+      ? window.pywebview.api.apply_move(key, parent, stopChats)
       : Promise.resolve(fail("Moving folders needs the app window.")),
   };
 
@@ -32,15 +32,31 @@
     if (dlg.open) dlg.close();
   }
 
+  // The "stop the chats" checkbox: offered only when running chats are the sole blocker. Ticked, each chat
+  // becomes a step, its blocker goes, and Move stops those chats before the folders move.
+  const stopping = () => !$("mv-stop").hidden && $("mv-stop-check").checked;
+
   function showPlan(plan) {
-    const blockers = plan.blockers || [];
-    $("mv-steps").innerHTML = (plan.steps || []).map((s) => `<li>${esc(s.detail)}</li>`).join("");
+    if (current) current.plan = plan;
+    const stoppable = plan.stoppable || [];
+    const offer = stoppable.length > 0 && !!plan.stop_only;
+    const stop = offer && stopping();
+    const steps = (plan.steps || []).map((s) => `<li>${esc(s.detail)}</li>`);
+    if (stop) steps.unshift(...stoppable.map((s) => `<li>${esc(`Stop “${s.title}”`)}</li>`));
+    $("mv-steps").innerHTML = steps.join("");
+    const blockers = stop ? [] : (plan.blockers || []);
     $("mv-blockers").innerHTML = blockers.map((b) => `<li>${esc(b)}</li>`).join("");
     $("mv-blockers").hidden = blockers.length === 0;
+    $("mv-stop").hidden = !offer;
+    if (offer) {
+      const n = stoppable.length;
+      $("mv-stop-text").textContent = `Stop the ${n} chat${n === 1 ? "" : "s"} running here first`;
+      $("mv-stop-list").innerHTML = stoppable.map((s) => `<li>${esc(s.title)}</li>`).join("");
+    }
     const warnings = plan.warnings || [];
     $("mv-warnings").textContent = warnings.join(" ");
     $("mv-warnings").hidden = warnings.length === 0;
-    $("mv-go").disabled = !plan.ok;
+    $("mv-go").disabled = !(plan.ok || stop);
   }
 
   async function replan() {
@@ -69,7 +85,7 @@
     busy = true;
     let r;
     try {
-      r = await api.apply(c.key, c.parent);
+      r = await api.apply(c.key, c.parent, stopping());
     } finally {
       busy = false;
     }
@@ -101,6 +117,8 @@
     $("mv-steps").innerHTML = "";
     $("mv-blockers").hidden = true;
     $("mv-warnings").hidden = true;
+    $("mv-stop").hidden = true;
+    $("mv-stop-check").checked = false;
     $("mv-err").hidden = true;
     $("mv-go").disabled = true;
     $("mv-go").textContent = "Move";
@@ -148,6 +166,7 @@
   }
 
   $("mv-go").addEventListener("click", go);
+  $("mv-stop-check").addEventListener("change", () => { if (current && current.plan) showPlan(current.plan); });
   $("mv-cancel").addEventListener("click", () => finish({ ok: false }));
   dlg.addEventListener("cancel", (e) => { if (busy) e.preventDefault(); }); // Escape does nothing mid-move
   dlg.addEventListener("close", () => finish({ ok: false })); // Escape closes it the same as Cancel

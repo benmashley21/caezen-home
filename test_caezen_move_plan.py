@@ -225,7 +225,7 @@ def test_missing_folder_blocks(short_tmp, apps):
 def test_unchanged_parent_plans_nothing(short_tmp, apps):
     rows = [_misc(short_tmp), _row("ai", "AlphaApp", str(apps / "AlphaApp"))]
     result = plan_move("ai", "", _roots(short_tmp, rows))
-    assert result == {"ok": True, "steps": [], "warnings": [], "blockers": []}
+    assert result == {"ok": True, "steps": [], "warnings": [], "blockers": [], "stoppable": [], "stop_only": False}
 
 
 def test_folderless_group_moving_has_only_the_tree_step(short_tmp, apps):
@@ -262,3 +262,46 @@ def test_chat_history_conflict_blocks(short_tmp, apps):
             _row("ai", "AlphaApp", str(apps / "AlphaApp"))]
     result = plan_move("ai", "work1", _roots(short_tmp, rows))
     assert any("chat history" in b for b in result["blockers"])
+
+
+def test_a_running_chat_is_offered_as_stoppable_and_is_the_only_blocker(short_tmp, apps):
+    cwd = str(apps / "ZETA_WORK1")
+    running = lambda: [{"cwd": cwd, "status": "busy", "state": "working", "sessionId": "s-1", "id": "abc12345",
+                        "name": "WORK1 chat"}]
+    rows = [_misc(short_tmp), _row("grp", "GRP"), _row("work1", "WORK1", cwd)]
+    result = plan_move("work1", "grp", _roots(short_tmp, rows, running))
+    assert result["blockers"] == ["WORK1 is running there — stop it first"]
+    assert result["stoppable"] == [{"session": "s-1", "id": "abc12345", "title": "WORK1 chat"}]
+    assert result["stop_only"] is True
+    assert result["ok"] is False
+
+
+def test_two_running_chats_in_one_folder_are_both_stoppable_under_one_message(short_tmp, apps):
+    cwd = str(apps / "ZETA_WORK1")
+    running = lambda: [
+        {"cwd": cwd, "status": "busy", "state": "working", "sessionId": "s-1", "id": "aaaa1111", "name": "one"},
+        {"cwd": cwd, "status": "idle", "state": "working", "sessionId": "s-2", "id": "bbbb2222", "name": "two"},
+    ]
+    rows = [_misc(short_tmp), _row("grp", "GRP"), _row("work1", "WORK1", cwd)]
+    result = plan_move("work1", "grp", _roots(short_tmp, rows, running))
+    assert result["blockers"] == ["WORK1 is running there — stop it first"]
+    assert [c["session"] for c in result["stoppable"]] == ["s-1", "s-2"]
+    assert result["stop_only"] is True
+
+
+def test_a_running_chat_with_an_unsafe_id_is_a_blocker_that_cannot_be_stopped(short_tmp, apps):
+    cwd = str(apps / "ZETA_WORK1")
+    running = lambda: [{"cwd": cwd, "status": "busy", "state": "working", "sessionId": "s-1", "id": "a b"}]
+    rows = [_misc(short_tmp), _row("grp", "GRP"), _row("work1", "WORK1", cwd)]
+    result = plan_move("work1", "grp", _roots(short_tmp, rows, running))
+    assert result["stoppable"] == []
+    assert result["stop_only"] is False
+
+
+def test_a_running_chat_plus_another_blocker_is_not_stop_only(short_tmp, apps):
+    (apps / "GRP" / "ZETA_WORK1").mkdir(parents=True)
+    cwd = str(apps / "ZETA_WORK1")
+    running = lambda: [{"cwd": cwd, "status": "busy", "state": "working", "sessionId": "s-1", "id": "abc12345"}]
+    rows = [_misc(short_tmp), _row("grp", "GRP"), _row("work1", "WORK1", cwd)]
+    result = plan_move("work1", "grp", _roots(short_tmp, rows, running))
+    assert result["stoppable"] and result["stop_only"] is False

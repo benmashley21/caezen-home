@@ -101,6 +101,41 @@
   </form>
 </dialog>
 
+<dialog class="pdlg" id="rndlg" aria-labelledby="rn-title">
+  <form id="rnform" method="dialog" novalidate>
+    <h3 id="rn-title">Rename chat</h3>
+    <label class="rn-label" for="rn-name">Name</label>
+    <input class="search rn-input" id="rn-name" type="text" maxlength="120" autocomplete="off">
+    <p class="note">Shown across Caezen Home, including search. Claude's ← list keeps its own name, because Claude Code
+      has no command to rename a chat. An empty name shows the chat's own title again.</p>
+    <div class="dlg-actions">
+      <button class="btn ghost" id="rn-cancel" type="submit" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" id="rn-save" type="submit" value="ok">Save</button>
+    </div>
+  </form>
+</dialog>
+<dialog class="pdlg" id="notedlg" aria-labelledby="note-title">
+  <form id="noteform" novalidate>
+    <h3 id="note-title">Add a note</h3>
+    <label class="rn-label" for="note-name">Name</label>
+    <input class="search rn-input" id="note-name" type="text" maxlength="60" autocomplete="off" placeholder="gantt-export">
+    <p class="note">Lowercase letters, digits and hyphens. The note is saved as name.md and listed in MEMORY.md.</p>
+    <label class="rn-label" for="note-desc">Description (one line)</label>
+    <input class="search rn-input" id="note-desc" type="text" autocomplete="off">
+    <label class="rn-label" for="note-type">Type</label>
+    <select class="search rn-input" id="note-type">
+      <option value="user">user</option><option value="feedback">feedback</option>
+      <option value="project">project</option><option value="reference">reference</option>
+    </select>
+    <label class="rn-label" for="note-body">Body (markdown)</label>
+    <textarea class="search rn-input" id="note-body" rows="10"></textarea>
+    <p class="err" id="note-err" role="alert" hidden></p>
+    <div class="dlg-actions">
+      <button class="btn ghost" id="note-cancel" type="button">Cancel</button>
+      <button class="btn primary" id="note-save" type="button">Save</button>
+    </div>
+  </form>
+</dialog>
 <dialog class="pdlg" id="mvdlg" aria-labelledby="mv-title">
   <form id="mvform" method="dialog" novalidate>
     <h3 id="mv-title">Move project</h3>
@@ -108,6 +143,10 @@
     <ol class="mv-steps" id="mv-steps" aria-label="What will change"></ol>
     <ul class="mv-blockers" id="mv-blockers" hidden></ul>
     <p class="note" id="mv-warnings" hidden></p>
+    <div class="mv-stop" id="mv-stop" hidden>
+      <label class="mv-stop-check"><input type="checkbox" id="mv-stop-check"> <span id="mv-stop-text"></span></label>
+      <ul class="mv-stop-list" id="mv-stop-list"></ul>
+    </div>
     <p class="err" id="mv-err" role="alert" hidden></p>
     <div class="dlg-actions">
       <button class="btn ghost" id="mv-cancel" type="button">Cancel</button>
@@ -133,5 +172,6 @@ window.CAEZEN_SNAPSHOT = window.CAEZEN_SNAPSHOT || null;
 <script src="memory.js"></script>
 <script src="term.js"></script>
 <script src="usage.js"></script>
+<script src="search.js"></script>
 </body>
 </html>

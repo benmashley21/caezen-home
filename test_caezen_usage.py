@@ -1,0 +1,306 @@
+"""Tests for caezen_usage: reading Claude Code's sign-in, calling the usage endpoint, parsing its windows.
+
+No real credentials and no network: the token reader and the HTTP call are injected, or urlopen is replaced.
+SENTINEL stands in for a real token and must never reach a snapshot, a log line or an exception message.
+"""
+import json
+import logging
+import time
+import urllib.error
+import urllib.request
+from datetime import datetime, timezone
+
+import pytest
+
+import caezen_usage
+from caezen_usage import (
+    SIGN_IN_MESSAGE, SignInNeeded, UsageMonitor, UsageUnavailable, fetch_usage, format_resets_in,
+    label_for, parse_windows, read_access_token,
+)
+
+SENTINEL = "test-oauth-token-SENTINEL-do-not-leak"
+NOW = int(datetime(2026, 11, 17, 12, 0, tzinfo=timezone.utc).timestamp() * 1000)
+
+
+def payload() -> dict:
+    return {
+        "five_hour": {"utilization": 18, "resets_at": "2026-11-17T14:30:00.000Z"},
+        "seven_day": {"utilization": 9, "resets_at": "2026-11-22T13:00:00Z"},
+        "seven_day_opus": None,
+        "seven_day_sonnet": {"utilization": 4.5, "resets_at": "2026-11-22T13:00:00Z"},
+        "seven_day_oauth_apps": {"utilization": 0, "resets_at": None},
+        "extra_limit": {"note": "no utilization here"},
+        "plan": "max",
+    }
+
+
+def sequence(*tokens):
+    """A token reader that hands out tokens one call at a time, and records how often it was asked."""
+    calls = []
+    queue = list(tokens)
+
+    def read():
+        calls.append(1)
+        if not queue:
+            raise SignInNeeded(SIGN_IN_MESSAGE)
+        return queue.pop(0)
+
+    read.calls = calls
+    return read
+
+
+def fake_fetch(*replies):
+    """A fetch that answers from a list of (status, body) or exceptions, one per call, and records tokens used."""
+    used = []
+    queue = list(replies)
+
+    def fetch(token):
+        used.append(token)
+        reply = queue.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+    fetch.used = used
+    return fetch
+
+
+def monitor(read, fetch) -> UsageMonitor:
+    return UsageMonitor(read_token=read, fetch=fetch, now_ms=lambda: NOW)
+
+
+# ----- parsing the payload -----
+
+def test_every_window_with_a_utilization_is_kept_in_a_fixed_order_and_nulls_and_extras_are_skipped():
+    windows = parse_windows(payload())
+    assert [w["key"] for w in windows] == ["five_hour", "seven_day", "seven_day_sonnet", "seven_day_oauth_apps"]
+    assert windows[0]["utilization"] == 18.0
+    assert windows[0]["resets_at"] == "2026-11-17T14:30:00.000Z"
+    assert windows[3]["resets_at"] is None
+
+
+def test_unknown_or_non_numeric_utilization_is_ignored():
+    weird = {"a": {"utilization": "lots"}, "b": {"utilization": True}, "c": {"utilization": None},
+             "d": {"utilization": float("nan")}, "e": "5", "f": {"utilization": 3, "resets_at": "not a date"}}
+    windows = parse_windows(weird)
+    assert [w["key"] for w in windows] == ["f"]
+    assert windows[0]["resets_at"] is None  # an unreadable reset time is dropped, not passed on
+
+
+def test_fractions_are_scaled_to_percent_only_when_every_value_is_at_most_one():
+    scaled = parse_windows({"five_hour": {"utilization": 0.18}, "seven_day": {"utilization": 0}})
+    assert [w["utilization"] for w in scaled] == [18.0, 0.0]
+    mixed = parse_windows({"five_hour": {"utilization": 18}, "seven_day": {"utilization": 0.5}})
+    assert [w["utilization"] for w in mixed] == [18.0, 0.5]
+    all_zero = parse_windows({"five_hour": {"utilization": 0}})
+    assert all_zero[0]["utilization"] == 0.0
+
+
+def test_labels_map_the_known_windows_and_title_case_the_rest():
+    assert label_for("five_hour") == "Session (5h)"
+    assert label_for("seven_day") == "Week (all models)"
+    assert label_for("seven_day_opus") == "Week · Opus"
+    assert label_for("seven_day_sonnet") == "Week · Sonnet"
+    assert label_for("seven_day_oauth_apps") == "Seven Day Oauth Apps"
+    assert [w["label"] for w in parse_windows(payload())][1] == "Week (all models)"
+
+
+def test_a_payload_that_is_not_an_object_gives_no_windows():
+    assert parse_windows(["not", "an", "object"]) == []
+    assert parse_windows(None) == []
+
+
+# ----- countdown text -----
+
+@pytest.mark.parametrize("seconds, text", [
+    (None, ""), (-5, "now"), (30, "<1min"), (42 * 60, "42min"),
+    (3 * 3600 + 5 * 60 + 40, "3h 05min"), (5 * 86400 + 3600 + 100, "5d 1h"),
+])
+def test_resets_in_reads_as_minutes_hours_then_days(seconds, text):
+    assert format_resets_in(seconds) == text
+
+
+# ----- reading the sign-in -----
+
+def test_the_token_comes_from_claude_codes_credentials_file(tmp_path):
+    creds = tmp_path / ".credentials.json"
+    creds.write_text(json.dumps({"claudeAiOauth": {"accessToken": SENTINEL, "refreshToken": "r"}}), encoding="utf-8")
+    assert read_access_token(creds) == SENTINEL
+
+
+@pytest.mark.parametrize("contents", [None, "not json " + SENTINEL, '{"other": 1}', '{"claudeAiOauth": {"accessToken": ""}}',
+                                      '{"claudeAiOauth": {"accessToken": 7}}'])
+def test_a_missing_or_empty_sign_in_says_sign_in_and_never_echoes_the_file(tmp_path, contents):
+    creds = tmp_path / ".credentials.json"
+    if contents is not None:
+        creds.write_text(contents, encoding="utf-8")
+    with pytest.raises(SignInNeeded) as info:
+        read_access_token(creds)
+    assert str(info.value) == SIGN_IN_MESSAGE
+    assert SENTINEL not in str(info.value)
+
+
+# ----- calling the endpoint -----
+
+class _Reply:
+    status = 200
+
+    def __init__(self, body: bytes):
+        self._body = body
+
+    def read(self):
+        return self._body
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+
+def test_fetch_sends_the_bearer_token_beta_header_and_user_agent(monkeypatch):
+    seen = {}
+
+    def fake_urlopen(req, timeout):
+        seen["url"] = req.full_url
+        seen["headers"] = {k.lower(): v for k, v in req.header_items()}
+        return _Reply(b'{"five_hour": {"utilization": 1}}')
+
+    monkeypatch.setattr(caezen_usage.urllib.request, "urlopen", fake_urlopen)
+    status, body = fetch_usage(SENTINEL)
+    assert status == 200 and body == {"five_hour": {"utilization": 1}}
+    assert seen["url"] == "https://api.anthropic.com/api/oauth/usage"
+    assert seen["headers"]["authorization"] == f"Bearer {SENTINEL}"
+    assert seen["headers"]["anthropic-beta"] == "oauth-2025-04-20"
+    assert seen["headers"]["user-agent"] == "caezen-home"
+
+
+def test_fetch_returns_the_status_of_a_refused_request_without_raising(monkeypatch):
+    def refuse(req, timeout):
+        raise urllib.error.HTTPError(req.full_url, 401, "Unauthorized", {}, None)
+
+    monkeypatch.setattr(caezen_usage.urllib.request, "urlopen", refuse)
+    assert fetch_usage(SENTINEL) == (401, None)
+
+
+def test_a_network_failure_becomes_unavailable_with_the_reason(monkeypatch):
+    def offline(req, timeout):
+        raise urllib.error.URLError("timed out")
+
+    monkeypatch.setattr(caezen_usage.urllib.request, "urlopen", offline)
+    with pytest.raises(UsageUnavailable) as info:
+        fetch_usage(SENTINEL)
+    assert str(info.value) == "timed out"
+    assert SENTINEL not in str(info.value)
+
+
+# ----- the monitor -----
+
+def test_a_good_poll_gives_windows_with_the_countdown_worked_out_at_read_time():
+    m = monitor(sequence(SENTINEL), fake_fetch((200, payload())))
+    m.refresh()
+    snap = m.snapshot()
+    assert snap["ok"] is True and snap["status"] == "ok" and snap["message"] == ""
+    assert snap["updated_at"] == NOW
+    session = snap["windows"][0]
+    assert session["label"] == "Session (5h)"
+    assert session["resets_in"] == "2h 30min"  # 12:00 UTC to 14:30 UTC
+
+
+def test_a_401_rereads_the_file_once_and_retries_once_with_the_new_token():
+    read = sequence(SENTINEL, SENTINEL + "-refreshed")
+    fetch = fake_fetch((401, None), (200, payload()))
+    m = monitor(read, fetch)
+    m.refresh()
+    assert fetch.used == [SENTINEL, SENTINEL + "-refreshed"]
+    assert len(read.calls) == 2
+    assert m.snapshot()["ok"] is True
+
+
+def test_a_403_that_still_fails_after_the_retry_asks_for_sign_in_and_stops():
+    read = sequence(SENTINEL, SENTINEL)
+    fetch = fake_fetch((403, None), (401, None))
+    m = monitor(read, fetch)
+    m.refresh()
+    snap = m.snapshot()
+    assert snap["status"] == "signin" and snap["message"] == SIGN_IN_MESSAGE
+    assert len(fetch.used) == 2  # one retry only
+    assert snap["windows"] == []
+
+
+def test_a_missing_sign_in_asks_for_sign_in_and_never_calls_the_endpoint():
+    fetch = fake_fetch()
+    m = monitor(sequence(), fetch)
+    m.refresh()
+    assert m.snapshot()["message"] == SIGN_IN_MESSAGE
+    assert fetch.used == []
+
+
+def test_a_failed_reread_after_a_401_asks_for_sign_in():
+    m = monitor(sequence(SENTINEL), fake_fetch((401, None)))  # the file is gone by the second read
+    m.refresh()
+    assert m.snapshot()["status"] == "signin"
+
+
+def test_a_network_error_keeps_the_last_good_values_and_their_age():
+    fetch = fake_fetch((200, payload()), caezen_usage.UsageUnavailable("timed out"))
+    m = monitor(sequence(SENTINEL, SENTINEL), fetch)
+    m.refresh()
+    good = m.snapshot()
+    m.refresh()
+    snap = m.snapshot()
+    assert snap["ok"] is False and snap["status"] == "unavailable"
+    assert snap["message"] == "Usage unavailable (timed out)"
+    assert snap["windows"] == good["windows"]
+    assert snap["updated_at"] == good["updated_at"]  # still the time of the last good poll
+
+
+def test_an_http_error_or_a_non_object_reply_is_unavailable_not_a_sign_in():
+    m = monitor(sequence(SENTINEL), fake_fetch((500, None)))
+    m.refresh()
+    assert m.snapshot()["message"] == "Usage unavailable (HTTP 500)"
+    m2 = monitor(sequence(SENTINEL), fake_fetch((200, ["list"])))
+    m2.refresh()
+    assert m2.snapshot()["message"] == "Usage unavailable (unexpected reply)"
+
+
+def test_the_token_never_appears_in_the_snapshot_or_the_log(caplog):
+    caplog.set_level(logging.DEBUG)
+    cases = [
+        fake_fetch((200, payload())),
+        fake_fetch((401, None), (200, payload())),
+        fake_fetch(caezen_usage.UsageUnavailable(f"reset {SENTINEL}")),  # worst case: the reason carries the token
+        fake_fetch(RuntimeError(f"boom {SENTINEL}")),
+        fake_fetch((401, None), (403, None)),
+    ]
+    for fetch in cases:
+        read = sequence(SENTINEL, SENTINEL)
+        m = monitor(read, fetch)
+        m.refresh()
+        text = json.dumps(m.snapshot()) + caplog.text
+        assert SENTINEL not in text
+
+
+def test_an_unexpected_error_is_reported_by_type_only(caplog):
+    m = monitor(sequence(SENTINEL), fake_fetch(RuntimeError(f"boom {SENTINEL}")))
+    m.refresh()
+    snap = m.snapshot()
+    assert snap["message"] == "Usage unavailable (unexpected error)"
+    assert SENTINEL not in json.dumps(snap) + caplog.text
+
+
+def test_a_poll_before_any_reading_says_checking():
+    snap = monitor(sequence(), fake_fetch()).snapshot()
+    assert snap["status"] == "checking" and snap["ok"] is False and snap["windows"] == []
+
+
+def test_start_polls_on_a_background_thread_and_stop_ends_it():
+    fetch = fake_fetch(*[(200, payload())] * 50)
+    m = UsageMonitor(read_token=sequence(*[SENTINEL] * 50), fetch=fetch, now_ms=lambda: NOW, interval=0.01)
+    m.start()
+    m.start()  # a second start does not add a thread
+    deadline = time.time() + 5
+    while len(fetch.used) < 3 and time.time() < deadline:
+        time.sleep(0.01)
+    m.stop()
+    assert len(fetch.used) >= 3

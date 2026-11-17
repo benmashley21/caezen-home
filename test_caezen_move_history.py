@@ -60,6 +60,28 @@ def test_find_matches_takes_the_folder_and_its_worktrees_but_not_siblings(short_
     assert dst[worktree.name] == encode(NEW + r"\.claude\worktrees\x")
 
 
+def test_find_matches_takes_a_memory_only_sub_project_folder_that_a_project_path_encodes_to(short_tmp):
+    root = short_tmp / "projects"
+    old, new = r"C:\Work\Apps\WLM", r"C:\Work\Apps\GRP\WLM"
+    sub = root / encode(old + r"\DELTA")  # holds only a memory junction, no transcripts
+    sub.mkdir(parents=True)
+    (sub / "memory").mkdir()
+    matches = find_matches(root, [(old, new)], [old + r"\DELTA"])
+    assert [m.src.name for m in matches] == [sub.name]
+    assert matches[0].dst.name == encode(new + r"\DELTA")
+
+
+def test_memory_only_folder_is_not_matched_without_a_project_path_for_it(short_tmp):
+    root = short_tmp / "projects"
+    old, new = r"C:\Work\Apps\WLM", r"C:\Work\Apps\GRP\WLM"
+    sub = root / encode(old + r"\DELTA")
+    sub.mkdir(parents=True)
+    (sub / "memory").mkdir()
+    assert find_matches(root, [(old, new)]) == []
+    assert find_matches(root, [(old, new)], [old + r"\DELTA-v2"]) == []  # encodes to a different name
+    assert find_matches(root, [(old, new)], [r"C:\Elsewhere\DELTA"]) == []  # not under the moved folder
+
+
 def _history(short_tmp: Path) -> tuple:
     root = short_tmp / "projects"
     src = root / encode(OLD)

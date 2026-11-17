@@ -1,0 +1,33 @@
+"""Usage methods for the Caezen Home bridge, mixed into caezen_app.Api: the banner's limits and the model mix.
+
+usage() only reads the last reading, so the page never waits on the network. The background poll (_start_usage_polling)
+and the Refresh button (usage_refresh) are what call the endpoint. model_mix scans the transcripts when asked; the
+bridge runs each call on its own thread, so the page stays responsive while it works.
+"""
+from caezen_model_mix import WINDOWS, window_bounds
+
+
+class UsageActions:
+    def usage(self) -> dict:
+        return self._usage.snapshot()
+
+    def usage_refresh(self) -> dict:
+        return self._guarded(self._usage_refresh)
+
+    def model_mix(self, window_key: str) -> dict:
+        return self._guarded(self._model_mix, window_key)
+
+    def _start_usage_polling(self) -> None:
+        self._usage.start()
+
+    def _usage_refresh(self) -> dict:
+        self._usage.refresh()
+        return self._usage.snapshot()
+
+    def _model_mix(self, window_key: str) -> dict:
+        if window_key not in WINDOWS:
+            return {"ok": False, "message": "Unknown usage window.", "window": None, "models": [], "total_tokens": 0}
+        start, end, label = window_bounds(window_key, self._now(), self._usage.snapshot()["windows"])
+        summary = self._mix.summary(start, end)
+        return {"ok": True, "message": "", "window": {"start": start, "end": end, "label": label},
+                "models": summary["models"], "total_tokens": summary["total_tokens"]}

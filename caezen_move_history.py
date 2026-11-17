@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from caezen_memory import encode
-from caezen_move_paths import clean, junction_target, long_path, make_dirs, make_junction, map_under, norm_key, rename_path
+from caezen_move_paths import clean, junction_target, long_path, make_dirs, make_junction, map_under, norm_key, rename_path, same_or_under
 
 CWD_VALUE = re.compile(r'("cwd"\s*:\s*")((?:[^"\\]|\\.)*)(")')
 PROBE_LINES = 2000  # how far into a transcript to look for a cwd when a folder name only starts the same
@@ -78,8 +78,19 @@ def _cwd_under(folder: Path, old: str) -> bool:
     return False
 
 
-def find_matches(root, renames) -> list:
-    """Encoded folders under root that hold the history of a moved folder, or of a worktree inside one."""
+def _is_sub_project_folder(folder: Path, name: str, old: str, project_paths) -> bool:
+    """True for a folder with no transcripts (say, only a memory junction) that a project under old encodes to exactly."""
+    if _transcripts(folder):
+        return False
+    return any(p and same_or_under(p, old) and encode(clean(p)).lower() == name.lower() for p in project_paths)
+
+
+def find_matches(root, renames, project_paths=()) -> list:
+    """Encoded folders under root that hold the history of a moved folder, or of a worktree or sub-project inside one.
+
+    project_paths are the folders of the known projects. A memory-only sub-project has no transcripts to match by
+    cwd, so its folder is matched by a project path under the moved folder that encodes to the same name.
+    """
     root = Path(root)
     if not os.path.isdir(long_path(root)):
         return []
@@ -90,7 +101,8 @@ def find_matches(root, renames) -> list:
         for name in names:
             if name.lower() == enc_old.lower():
                 suffix = ""
-            elif name.lower().startswith(enc_old.lower() + "-") and _cwd_under(root / name, old):
+            elif name.lower().startswith(enc_old.lower() + "-") and (
+                    _cwd_under(root / name, old) or _is_sub_project_folder(root / name, name, old, project_paths)):
                 suffix = name[len(enc_old):]
             else:
                 continue

@@ -197,6 +197,44 @@ def test_load_chats_reports_missing_helper_failure():
     assert chats == [] and "boom" in err
 
 
+def test_load_chats_gives_a_background_chat_with_no_prompt_its_job_name_and_folder():
+    rows = [
+        {"id": "s1", "title": "", "mtime": 5, "msgs": 0, "cwd": ""},
+        {"id": "s2", "title": "", "mtime": 6, "msgs": 0, "cwd": ""},  # no job record: not listed
+        {"id": "s3", "title": "tide", "mtime": 7, "msgs": 1, "cwd": r"C:\x"},
+    ]
+    jobs = {"s1": Job("56939c3a", "idle", "blocked", name="folder-moves-projects-json", cwd=r"C:\Users\Jane Smith\Misc")}
+
+    def fake(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(rows), stderr="")
+
+    chats, err = load_chats(run=fake, jobs=jobs)
+    assert err is None
+    assert [(c.id, c.title, c.cwd) for c in chats] == [  # the helper's order is kept: it sorts newest first
+        ("s1", "folder-moves-projects-json", r"C:\Users\Jane Smith\Misc"),
+        ("s3", "tide", r"C:\x"),
+    ]
+
+
+def test_load_chats_keeps_the_helper_title_and_folder_over_the_job_record(tmp_path):
+    rows = [{"id": "s1", "title": "from the transcript", "mtime": 1, "msgs": 2, "cwd": r"C:\x"}]
+    jobs = {"s1": Job("56939c3a", "idle", "blocked", name="job name", cwd=r"C:\y")}
+
+    chats, _ = load_chats(run=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(rows), ""), jobs=jobs)
+
+    assert [(c.title, c.cwd) for c in chats] == [("from the transcript", r"C:\x")]
+
+
+def test_load_live_reads_the_job_name_and_folder_from_the_record():
+    rows = [{"id": "56939c3a", "sessionId": "s1", "kind": "background", "status": "idle", "state": "blocked",
+             "name": "folder-moves-projects-json", "cwd": r"C:\Users\Jane Smith\Misc"}]
+
+    live, jobs, err = load_live(run=lambda cmd, **kw: subprocess.CompletedProcess(cmd, 0, json.dumps(rows), ""))
+
+    assert jobs["s1"].name == "folder-moves-projects-json"
+    assert jobs["s1"].cwd == r"C:\Users\Jane Smith\Misc"
+
+
 def test_load_live_keeps_running_background_sessions_and_lists_every_background_record():
     rows = [
         {"id": "540cfc33", "sessionId": "s1", "kind": "background", "status": "busy", "state": "working"},

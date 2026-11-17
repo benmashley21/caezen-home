@@ -19,6 +19,7 @@ from caezen_app_alerts import AlertActions
 from caezen_app_chats import ChatActions
 from caezen_app_git import GitActions
 from caezen_app_projects import ProjectActions
+from caezen_app_tasks import TaskActions
 from caezen_app_usage import UsageActions
 from caezen_chats import ChatError, chat_rows, load_state
 from caezen_data import (
@@ -44,6 +45,7 @@ from caezen_notify import ToastNotifier
 from caezen_projects import APPS_ROOT, CLAUDE_CONFIG, ProjectError, ProjectStore
 from caezen_projects import suggestions as find_suggestions
 from caezen_sync import default_sync
+from caezen_tasks import GROUP_MESSAGE
 from caezen_term import TermManager
 from caezen_term_server import TermServer
 from caezen_tree import tree_fields
@@ -57,7 +59,6 @@ UI_PATH = APP_DIR / "ui" / "index.html"
 log = logging.getLogger("caezen_app")
 TAB_TITLE_MAX = 40
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
-GROUP_MESSAGE = "This group has no folder — add one in Edit"
 
 
 class LaunchError(Exception):
@@ -101,7 +102,7 @@ def _project_json(p: Project) -> dict:
     }
 
 
-class Api(GitActions, ProjectActions, UsageActions, ChatActions, AlertActions):
+class Api(GitActions, ProjectActions, UsageActions, ChatActions, AlertActions, TaskActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,

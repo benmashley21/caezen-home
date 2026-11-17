@@ -320,3 +320,8 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .gpop .note { margin: 0 }
 .ubtn.pulse { animation: upulse 1s ease-in-out 3 }
 @keyframes upulse { 50% { box-shadow: 0 0 0 6px rgba(214, 75, 60, .45) } }
+
+/* Quick task box (ui/tasks.js) */
+.taskbox { display: flex; gap: 8px; align-items: center; margin: 10px 0 0 }
+.taskbox[hidden] { display: none }
+.taskbox .inp { flex: 1; min-width: 0 }

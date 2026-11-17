@@ -270,7 +270,8 @@ const CZ = (() => {
         ${repoTag(p.git)}
         ${kids.length ? `<div class="kids">${kids.map((k) => `<button class="kid" type="button" data-view="${k.key}" style="--c:${k.color}"><span class="dot"></span>${esc(k.name)}</button>`).join("")}</div>` : ""}
         ${cs.length ? `<ul>${cs.slice(0, 3).map((c) => chatLi(c, p.key)).join("")}</ul>` : `<div class="empty">${emptyText(p)}</div>`}
-        <footer>${p.is_group ? "" : `<button class="btn sm primary" type="button" data-new="${p.key}">＋ New chat</button><button class="btn sm ghost" type="button" data-folder="${p.key}">Open folder</button>`}${cs.length > 3 ? `<button class="btn sm ghost" type="button" data-view="${p.key}">All ${cs.length} →</button>` : ""}</footer>
+        <footer>${p.is_group ? "" : `<button class="btn sm primary" type="button" data-new="${p.key}">＋ New chat</button><button class="btn sm ghost" type="button" data-folder="${p.key}">Open folder</button><button class="btn sm ghost" type="button" data-task-toggle="${p.key}">＋ Task</button>`}${cs.length > 3 ? `<button class="btn sm ghost" type="button" data-view="${p.key}">All ${cs.length} →</button>` : ""}</footer>
+        ${CZTasks.formHtml(p, true)}
       </article>`;
     }).join("");
     $("main").innerHTML = `
@@ -334,6 +335,7 @@ const CZ = (() => {
       <div class="phead" style="--c:${p.color}"><span class="dot"></span><h2>${esc(p.name)}</h2><span class="grow"></span>
         <button class="btn" type="button" data-edit="${p.key}">Edit</button>${subBtn}${archiveBtn}${folderBtns}
         ${where}</div>
+      ${CZTasks.formHtml(p)}
       ${subs}
       ${tabs}
       ${!group && projTab === "memory" ? CZ.memory.html(p) : chatList + archivedLink(p)}`;

@@ -370,7 +370,7 @@ const CZ = (() => {
       showMenu(b, "New chat in…", flatten([...act, ...idle, ...misc]).filter((p) => !p.is_group), openNew);
       return;
     }
-    if (b.id === "refresh") { load(true); }
+    if (b.id === "refresh") { load(true); CZ.usage.refresh(); }
   });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("menu").hidden = true; });
   $("q").addEventListener("input", (e) => { query = e.target.value.trim().toLowerCase(); render(); });

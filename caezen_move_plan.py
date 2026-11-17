@@ -204,7 +204,7 @@ def _steps(plan: Plan, byk: dict, roots) -> None:
     for old, new in plan.renames:
         plan.steps.append(_step("move_folder", old, new, f"Move folder {old} → {new}"))
     if plan.renames:
-        plan.history = history.find_matches(roots.claude_projects, plan.renames)
+        plan.history = history.find_matches(roots.claude_projects, plan.renames, [_path(r) for r in byk.values()])
         for match in plan.history:
             clashes = history.conflicts(match)
             if clashes:

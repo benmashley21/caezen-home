@@ -226,3 +226,40 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .kid:hover { background: var(--hover); color: var(--ink) }
 .kid .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--c) }
 .in { color: var(--ink-3); font-size: 12px; font-weight: 400; margin-left: 6px; white-space: nowrap }
+
+/* Usage: the limits in the brand bar, and the Model usage popover under them */
+.usage { position: relative; min-width: 0 }
+.ubtn { all: unset; cursor: pointer; display: flex; align-items: center; gap: 10px; padding: 4px 8px; border-radius: 8px; color: #d9e2f2; max-width: 100% }
+.ubtn:hover { background: rgba(255, 255, 255, .08) }
+.ubtn:focus-visible { outline: 2px solid var(--steel); outline-offset: 2px }
+.uwrap { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; min-width: 0 }
+.uwrap.dim { opacity: .55 }
+.upill { display: flex; align-items: center; gap: 6px; font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums }
+.ulabel { color: #9fb0d0 }
+.ubar { position: relative; width: 64px; height: 6px; border-radius: 99px; background: #34497a; overflow: hidden; flex: none }
+.ufill { display: block; height: 100%; border-radius: 99px; background: var(--brand) }
+.ufill.session { background: #e8a04a }
+.ufill.warn { background: #e8a04a }
+.ufill.hot { background: var(--bad) }
+.upct { font-weight: 700; min-width: 3ch; text-align: right }
+.ureset { color: #9fb0d0; font-size: 11px }
+.ustate { color: #9fb0d0; font-size: 12px; font-style: italic }
+.upop { position: absolute; top: calc(100% + 8px); left: 0; z-index: 25; width: min(380px, calc(100vw - 32px)); background: var(--surface); color: var(--ink); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 16px 40px rgba(10, 20, 40, .35); padding: 14px; display: flex; flex-direction: column; gap: 12px; font-size: 13px; font-style: normal }
+.useg { display: flex; gap: 3px; padding: 3px; background: var(--surface-2); border: 1px solid var(--line); border-radius: 10px }
+.useg button { all: unset; cursor: pointer; flex: 1; text-align: center; padding: 6px 8px; border-radius: 7px; color: var(--ink-2); font-weight: 500; font-size: 12px; white-space: nowrap }
+.useg button[aria-checked="true"] { background: var(--brand); color: var(--brand-ink) }
+.useg button:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px }
+.umrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 10px; align-items: baseline }
+.mname { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+.umval { color: var(--ink-2); font-size: 12px; white-space: nowrap; font-variant-numeric: tabular-nums }
+.umtrack { grid-column: 1 / -1; height: 8px; border-radius: 99px; background: var(--surface-2); border: 1px solid var(--line); overflow: hidden }
+.umfill { height: 100%; background: var(--brand); border-radius: 99px }
+.ufoot { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--ink-3); font-size: 12px }
+.ubtn-ref { all: unset; cursor: pointer; color: var(--brand); font-weight: 600; white-space: nowrap; padding: 4px 6px; border-radius: 6px }
+.ubtn-ref:hover { background: var(--hover) }
+.ubtn-ref:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px }
+@media (max-width: 760px) {
+  .ulabel, .ureset { display: none }
+  .ubar { width: 36px }
+  .upop { left: auto; right: 0 }
+}

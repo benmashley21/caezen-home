@@ -92,9 +92,11 @@
   let gitInfo = null;        // {exists, is_git} for the chosen existing folder, or null
   let infoSeq = 0;           // drops folder_info replies that arrive after a newer one
   let infoTimer = null;
+  let locTouched = false;                     // the user chose or typed a location, so it stops following the parent
+  let editStart = { parent: "", path: "" };   // where the edited project was when its dialog opened
 
   const adding = () => editKey === null;
-  const creating = () => adding() && mode === "create";
+  const creating = () => adding() && (mode === "create" || mode === "group-folder");
   const radioValue = (name) => (document.querySelector(`input[name="${name}"]:checked`) || {}).value;
   const setRadio = (name, value) => document.querySelectorAll(`input[name="${name}"]`)
     .forEach((r) => { r.checked = r.value === value; });
@@ -168,6 +170,17 @@
     updatePreview();
   }
 
+  // A group with a folder starts in its parent's folder (Apps at top level) until the user picks a location.
+  function groupLocation() {
+    const parent = CZ.getData().projects.find((p) => p.key === $("pf-parent").value);
+    return parent && parent.path ? parent.path : DEFAULT_LOCATION;
+  }
+
+  function syncLocation() {
+    if (!locTouched) $("pf-loc").value = mode === "group-folder" ? groupLocation() : DEFAULT_LOCATION;
+    updatePreview();
+  }
+
   // Asks the app whether the chosen existing folder is already a Git repository.
   function checkExisting() {
     const seq = ++infoSeq;
@@ -191,24 +204,28 @@
   function layout() {
     $("pf-mode-create").hidden = !adding();  // a new folder is only made when a project is added
     $("pf-existing").hidden = mode !== "existing";
-    $("pf-create").hidden = mode !== "create";
+    $("pf-create").hidden = !(mode === "create" || mode === "group-folder");
+    $("pf-mode-group-folder").hidden = !adding();  // a folder group is only made when a project is added
     $("pf-group-note").hidden = mode !== "group";
     refreshGitView();
   }
 
   function setMode(m) {
     mode = m;
-    if (mode === "create") {
-      syncFolderName();
-    } else {
+    if (mode === "existing" || mode === "group") {
       gitInfo = null;
       checkExisting();
+    } else {
+      syncFolderName();
+      syncLocation();
     }
     layout();
   }
 
   function openDialog(opts) {
     editKey = opts.key || null;
+    editStart = { parent: opts.parent || "", path: opts.path || "" };
+    locTouched = false;
     $("pdlg-title").textContent = editKey ? "Edit project" : opts.parent ? "Add sub-project" : "Add project";
     $("pf-save").textContent = editKey ? "Save" : "Add project";
     $("pf-name").value = opts.name || "";
@@ -224,6 +241,7 @@
     mode = editKey ? (opts.group ? "group" : "existing") : opts.path ? "existing" : "create";
     setRadio("pf-mode", mode);
     fillParents(editKey, opts.parent || "");
+    syncLocation();
     syncFolderName();
     clearErrors();
     setColour(opts.color || PRESETS[0]);
@@ -250,6 +268,7 @@
     if (r && r.ok && r.path) {
       $("pf-loc").value = r.path;
       $("pf-loc").classList.remove("bad");
+      locTouched = true;
       updatePreview();
     } else if (r && r.message && !/No folder/.test(r.message)) {
       CZ.toast(r.message);
@@ -264,8 +283,8 @@
     const keywords = $("pf-kw").value.split(",").map((s) => s.trim()).filter(Boolean);
     if (!name) return showError("Give the project a name.", "pf-name");
 
-    let path = "";  // a group keeps no folder
-    if (mode === "create") {
+    let path = "";  // a group with no folder keeps none
+    if (mode === "create" || mode === "group-folder") {
       const problem = folderProblem(cleanFolder($("pf-fname").value));
       if (problem) return showError(problem, "pf-fname");
       if (!$("pf-loc").value.trim()) return showError("Choose a location for the new folder.", "pf-loc");
@@ -278,16 +297,25 @@
 
     const parent = $("pf-parent").value;
     const initGit = !$("pf-git-q").hidden && radioValue("pf-git") === "yes";
-    const r = editKey
-      ? await papi.edit(editKey, { name, path, color: hex, keywords, parent })
-      : await papi.add(name, path, hex, keywords, creating(), initGit, parent);
+    let r, moved = null;
+    if (editKey && parent !== editStart.parent) {
+      // Moving moves the folder on disk, so it is confirmed first; the other fields are saved once it has happened.
+      if (path !== editStart.path) return showError("Change the folder in its own save, after the move.", "pf-parent");
+      moved = await CZ.moveProject(editKey, parent);
+      if (!moved.ok) return;
+      r = await papi.edit(editKey, { name, color: hex, keywords });
+    } else {
+      r = editKey
+        ? await papi.edit(editKey, { name, path, color: hex, keywords, parent })
+        : await papi.add(name, path, hex, keywords, creating(), initGit, parent);
+    }
     if (!r || !r.ok) return showError(r && r.message);
 
     dlg.close();
     CZ.setData(r.data);
     if (adding() && r.key) CZ.setView(r.key);
     CZ.render();
-    CZ.toast(r.message);
+    CZ.toast(moved ? moved.message : r.message);
   }
 
   // ----- archive, suggestions -----
@@ -325,7 +353,8 @@
   });
   $("pf-name").addEventListener("input", syncFolderName);
   $("pf-fname").addEventListener("input", () => { folderTouched = true; updatePreview(); });
-  $("pf-loc").addEventListener("input", updatePreview);
+  $("pf-loc").addEventListener("input", () => { locTouched = true; updatePreview(); });
+  $("pf-parent").addEventListener("change", syncLocation);
   $("pf-path").addEventListener("input", () => {
     clearTimeout(infoTimer);
     infoTimer = setTimeout(checkExisting, 300);

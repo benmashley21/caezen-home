@@ -6,6 +6,9 @@ _current, _data_or_failure and friends; it does not import caezen_app, which wou
 """
 from pathlib import Path
 
+from caezen_data import PROJECTS_FILE
+from caezen_move import apply_move, plan_move
+from caezen_move_roots import default_roots
 from caezen_projects import ProjectError, ProjectStore, is_git_repo
 from caezen_projects import suggestions as find_suggestions
 
@@ -37,6 +40,26 @@ class ProjectActions:
 
     def suggestions(self) -> dict:
         return self._guarded(self._suggestions)
+
+    def plan_move(self, key: str, new_parent: str = "") -> dict:
+        return self._guarded(lambda: plan_move(key, new_parent, self._move_roots()))
+
+    def apply_move(self, key: str, new_parent: str = "") -> dict:
+        return self._guarded(self._apply_move, key, new_parent)
+
+    def _apply_move(self, key, new_parent) -> dict:
+        with self._lock:
+            self._require_store()
+            result = apply_move(key, new_parent, self._move_roots())
+            self._reload_projects()
+        envelope = {"ok": result["ok"], "message": result["message"], "backup": result["backup"],
+                    "warnings": result["warnings"], "data": self._data_or_failure(self._current)}
+        return envelope
+
+    def _move_roots(self):
+        if self._move_roots_cfg is not None:
+            return self._move_roots_cfg
+        return default_roots(self._store.path if self._store is not None else PROJECTS_FILE)
 
     def _add_project(self, name, path, color, keywords, create_folder, init_git, parent) -> dict:
         with self._lock:

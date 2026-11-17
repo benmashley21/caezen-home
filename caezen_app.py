@@ -97,7 +97,8 @@ class Api(GitActions, ProjectActions):
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
                  terms: TermManager = None, term_server=None, claude_path: str = None,
-                 memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None):
+                 memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None,
+                 move_roots=None):
         self._snapshot_loader = snapshot_loader
         self._projects_loader = projects_loader
         self._assign_path = assign_path
@@ -114,6 +115,7 @@ class Api(GitActions, ProjectActions):
         self._memory_root = memory_root  # ~/.claude/projects; tests point it at a temp folder
         self._home = home_dir  # None means the real home folder
         self._git, self._browser = git or GitCache(which=lambda name: None), browser  # default: no git runs
+        self._move_roots_cfg = move_roots  # None means the real folders; tests point every root at temp folders
 
     # ----- data -----
 

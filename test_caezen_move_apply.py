@@ -1,0 +1,271 @@
+"""End-to-end tests for caezen_move.apply_move on a temp home: a real git repo with a real worktree, a Claude
+history folder with a memory junction, and every config file that keys data to the folder path.
+
+Rollback is checked by making a late step fail, and the open-folder refusal by making the rename probe fail.
+"""
+import hashlib
+import json
+import os
+import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from caezen_memory import encode
+from caezen_move import apply_move
+from caezen_move_roots import MoveRoots
+import caezen_move_config as config
+
+pytestmark = pytest.mark.skipif(shutil.which("git") is None, reason="git is needed for the worktree checks")
+
+
+def _git(cwd, *args):
+    return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=t@example.com", *args],
+                          cwd=str(cwd), capture_output=True, text=True, check=True)
+
+
+def _git_runner(args, cwd):
+    return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=False)
+
+
+def _junction(link: Path, target: Path) -> None:
+    target.mkdir(parents=True, exist_ok=True)
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _jsonl(*objects) -> str:
+    return "".join(json.dumps(o) + "\n" for o in objects)
+
+
+@pytest.fixture
+def world(short_tmp):
+    home = short_tmp / "home"
+    apps = home / "Apps"
+    claude = home / ".claude"
+    data = claude / "caezen"
+    old = apps / "ZETA_WORK1"
+    ai = apps / "AlphaApp"
+    for folder in (old, ai, home / "Misc"):
+        folder.mkdir(parents=True)
+    _git(old, "init", "-q")
+    _git(old, "commit", "-q", "--allow-empty", "-m", "init")
+    worktree = old / ".claude" / "worktrees" / "x"
+    worktree.parent.mkdir(parents=True)
+    _git(old, "worktree", "add", "-q", "-b", "wt-x", str(worktree))
+
+    rows = [
+        {"key": "misc", "name": "Misc", "path": str(home / "Misc"), "color": "#8a94a6", "keywords": [], "misc": True},
+        {"key": "grp", "name": "GRP", "path": "", "color": "#0062cc", "keywords": []},
+        {"key": "work1", "name": "WORK1 · Beta", "path": str(old), "color": "#5b96ad", "keywords": ["work1"]},
+        {"key": "ai", "name": "AlphaApp", "path": str(ai), "color": "#8b7fe0", "keywords": []},
+    ]
+    data.mkdir(parents=True)
+    (data / "projects.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+
+    projects = claude / "projects"
+    history = projects / encode(old)
+    (history / "subagents").mkdir(parents=True)
+    (history / "session.jsonl").write_text(_jsonl(
+        {"type": "user", "cwd": str(old), "text": "one"},
+        {"type": "user", "cwd": "C:\\Elsewhere", "text": "two"},
+        {"type": "assistant", "cwd": str(old) + "-old"}), encoding="utf-8")
+    (history / "subagents" / "agent.jsonl").write_text(_jsonl({"cwd": str(old / "sub")}), encoding="utf-8")
+    store = short_tmp / "memory-store"
+    store.mkdir()
+    (store / "note.md").write_text("note", encoding="utf-8")
+    _junction(history / "memory", store)
+    wt_history = projects / encode(worktree)
+    wt_history.mkdir(parents=True)
+    (wt_history / "w.jsonl").write_text(_jsonl({"cwd": str(worktree)}), encoding="utf-8")
+    sibling = projects / encode(str(old) + "-old")
+    sibling.mkdir(parents=True)
+    (sibling / "s.jsonl").write_text(_jsonl({"cwd": str(old) + "-old"}), encoding="utf-8")
+
+    config_file = home / ".claude.json"
+    config_file.write_text(json.dumps({"numStartups": 2, "projects": {
+        old.as_posix(): {"hasTrustDialogAccepted": True},
+        worktree.as_posix(): {"hasTrustDialogAccepted": True},
+        (home / "Misc").as_posix(): {"hasTrustDialogAccepted": True},
+    }}, indent=2), encoding="utf-8")
+
+    memory = claude / "claude-memory" / "projects.json"
+    memory.parent.mkdir(parents=True)
+    memory.write_text(json.dumps({"_home": "~", "WORK1": "{apps}/ZETA_WORK1", "AI": "{apps}/AlphaApp"}, indent=2),
+                      encoding="utf-8")
+
+    jobs = claude / "jobs"
+    (jobs / "j1").mkdir(parents=True)
+    (jobs / "j1" / "state.json").write_text(json.dumps({
+        "cwd": str(old), "originCwd": str(home), "linkScanPath": str(history / "session.jsonl"),
+        "linkScanOffset": "40"}, indent=2), encoding="utf-8")
+    (jobs / "j2").mkdir(parents=True)
+    (jobs / "j2" / "state.json").write_text(json.dumps({"cwd": str(home)}, indent=2), encoding="utf-8")
+
+    wt = short_tmp / "wt" / "settings.json"
+    wt.parent.mkdir(parents=True)
+    wt.write_text(json.dumps({"profiles": {"list": [
+        {"name": "Beta", "startingDirectory": "%USERPROFILE%\\Apps\\ZETA_WORK1"},
+        {"name": "Docs", "startingDirectory": "%USERPROFILE%\\Documents"},
+    ]}}, indent=4), encoding="utf-8")
+
+    roots = MoveRoots(
+        projects_file=data / "projects.json", apps_root=apps, claude_projects=projects,
+        memory_projects=memory, claude_config=config_file, jobs_dir=jobs, wt_settings=wt,
+        backup_root=data / "backups", home=home, running=lambda: [], git=_git_runner,
+        rename=os.rename, sleep=lambda s: None, clock=lambda: datetime(2026, 11, 17, 12, 0, 0),
+    )
+    return {"roots": roots, "home": home, "apps": apps, "old": old, "ai": ai, "worktree": worktree,
+            "history": history, "store": store, "wt_history": wt_history, "sibling": sibling,
+            "config": config_file, "memory": memory, "jobs": jobs, "wt": wt, "data": data}
+
+
+def _snapshot(w):
+    return {
+        "projects": _sha(w["data"] / "projects.json"),
+        "claude_json": _sha(w["config"]),
+        "memory": _sha(w["memory"]),
+        "state1": _sha(w["jobs"] / "j1" / "state.json"),
+        "wt": _sha(w["wt"]),
+        "session": _sha(w["history"] / "session.jsonl"),
+    }
+
+
+def test_a_move_renames_the_folder_and_migrates_everything_keyed_to_it(world):
+    old, apps = world["old"], world["apps"]
+    new = apps / "GRP" / "ZETA_WORK1"
+    session_size = (world["history"] / "session.jsonl").stat().st_size
+    result = apply_move("work1", "grp", world["roots"])
+    assert result["ok"], result["message"]
+
+    # the folder itself, with its git repo and worktree
+    assert new.is_dir() and not old.exists()
+    listed = _git(new, "worktree", "list", "--porcelain").stdout.replace("/", "\\")
+    assert str(new / ".claude" / "worktrees" / "x") in listed
+
+    # projects.json: the row carries its new path and parent
+    rows = {r["key"]: r for r in json.loads(world["data"].joinpath("projects.json").read_text(encoding="utf-8"))}
+    assert rows["work1"]["path"] == str(new) and rows["work1"]["parent"] == "grp"
+    assert rows["ai"]["path"] == str(world["ai"])
+    assert rows["grp"]["path"] == str(apps / "GRP")
+
+    # Claude chat history moved, rewritten only for the moved folder, memory junction still works
+    dst = world["history"].parent / encode(new)
+    lines = (dst / "session.jsonl").read_text(encoding="utf-8").splitlines()
+    assert json.loads(lines[0])["cwd"] == str(new)
+    assert json.loads(lines[1])["cwd"] == "C:\\Elsewhere"
+    assert json.loads(lines[2])["cwd"] == str(old) + "-old"
+    assert json.loads((dst / "subagents" / "agent.jsonl").read_text(encoding="utf-8"))["cwd"] == str(new / "sub")
+    assert os.path.isjunction(dst / "memory") and (dst / "memory" / "note.md").read_text(encoding="utf-8") == "note"
+    assert not world["history"].exists()
+    wt_dst = world["wt_history"].parent / encode(str(new / ".claude" / "worktrees" / "x"))
+    assert json.loads((wt_dst / "w.jsonl").read_text(encoding="utf-8"))["cwd"] == str(new / ".claude" / "worktrees" / "x")
+    assert world["sibling"].exists()  # a sibling folder's history is not touched
+
+    # folder trust follows the folder, and the other project keeps its entry
+    trust = json.loads(world["config"].read_text(encoding="utf-8"))
+    assert trust["numStartups"] == 2
+    assert old.as_posix() not in trust["projects"]
+    assert new.as_posix() in trust["projects"]
+    assert (new / ".claude" / "worktrees" / "x").as_posix() in trust["projects"]
+    assert (world["home"] / "Misc").as_posix() in trust["projects"]
+
+    # Claude memory link, background chat and Windows Terminal profile
+    memory = json.loads(world["memory"].read_text(encoding="utf-8"))
+    assert memory == {"_home": "~", "WORK1": "{apps}/GRP/ZETA_WORK1", "AI": "{apps}/AlphaApp"}
+    state = json.loads((world["jobs"] / "j1" / "state.json").read_text(encoding="utf-8"))
+    new_session = dst / "session.jsonl"
+    assert state["cwd"] == str(new) and state["originCwd"] == str(world["home"])
+    assert state["linkScanPath"] == str(new_session)
+    assert state["linkScanOffset"] == str(new_session.stat().st_size - (session_size - 40))
+    profiles = json.loads(world["wt"].read_text(encoding="utf-8"))["profiles"]["list"]
+    assert profiles[0]["startingDirectory"] == "%USERPROFILE%\\Apps\\GRP\\ZETA_WORK1"
+    assert profiles[1]["startingDirectory"] == "%USERPROFILE%\\Documents"
+
+    # a backup with the manifest and the move log
+    backup = Path(result["backup"])
+    assert (backup / "manifest.json").exists() and (backup / "move_log.json").exists()
+    assert (backup / "projects.json").exists() and (backup / "history").is_dir()
+
+
+def test_a_late_failure_rolls_every_step_back(world, monkeypatch):
+    old, apps = world["old"], world["apps"]
+    before = _snapshot(world)
+
+    def disk_full(*args, **kwargs):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(config, "update_background_chats", disk_full)
+    result = apply_move("work1", "grp", world["roots"])
+    assert result["ok"] is False
+    assert "disk full" in result["message"] and "nothing was moved" in result["message"].lower()
+
+    assert old.is_dir() and not (apps / "GRP" / "ZETA_WORK1").exists()
+    assert _snapshot(world) == before
+    assert world["history"].is_dir() and os.path.isjunction(world["history"] / "memory")
+    assert (world["history"] / "memory" / "note.md").read_text(encoding="utf-8") == "note"
+    assert not (world["history"].parent / encode(apps / "GRP" / "ZETA_WORK1")).exists()
+    listed = _git(old, "worktree", "list", "--porcelain").stdout.replace("/", "\\")
+    assert str(old / ".claude" / "worktrees" / "x") in listed
+
+
+def test_files_open_in_the_folder_refuse_the_move_and_change_nothing(world):
+    old = world["old"]
+    real_rename = os.rename
+
+    def locked(src, dst):
+        if Path(src) == old:
+            raise PermissionError("in use")
+        real_rename(src, dst)
+
+    roots = world["roots"]
+    roots = MoveRoots(**{**roots.__dict__, "rename": locked})
+    before = _snapshot(world)
+    result = apply_move("work1", "grp", roots)
+    assert result["ok"] is False
+    assert "files are open" in result["message"]
+    assert old.is_dir()
+    assert _snapshot(world) == before
+    assert not (world["data"] / "backups").exists()
+
+
+def test_two_moves_of_one_project_in_the_same_second_keep_both_backups(world):
+    """The clock is fixed, so both moves stamp the same backup name; the second gets a -2 suffix."""
+    first = apply_move("work1", "grp", world["roots"])
+    assert first["ok"], first["message"]
+    second = apply_move("work1", "", world["roots"])
+    assert second["ok"], second["message"]
+    assert Path(first["backup"]).name == "20261117-120000-move-work1"
+    assert Path(second["backup"]).name == "20261117-120000-move-work1-2"
+    assert json.loads((Path(first["backup"]) / "manifest.json").read_text(encoding="utf-8"))["status"] == "done"
+    assert json.loads((Path(second["backup"]) / "manifest.json").read_text(encoding="utf-8"))["status"] == "done"
+
+
+def test_a_blocked_plan_changes_nothing(world):
+    before = _snapshot(world)
+    result = apply_move("misc", "grp", world["roots"])
+    assert result["ok"] is False
+    assert "Misc" in result["message"]
+    assert _snapshot(world) == before
+
+
+def test_the_api_plans_and_applies_through_the_bridge(world):
+    from caezen_app import Api
+    from caezen_data import Snapshot, load_projects
+    from caezen_projects import ProjectStore
+
+    projects_file = world["data"] / "projects.json"
+    api = Api(store=ProjectStore(projects_file), move_roots=world["roots"],
+              projects_loader=lambda: load_projects(projects_file), snapshot_loader=Snapshot,
+              home_dir=world["home"])
+    plan = api.plan_move("ai", "work1")
+    assert plan["ok"] and [s["kind"] for s in plan["steps"]][:1] == ["tree"]
+    done = api.apply_move("ai", "work1")
+    assert done["ok"], done.get("message")
+    assert (world["old"] / "AlphaApp").is_dir()
+    assert done["data"]["projects"]

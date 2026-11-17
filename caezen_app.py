@@ -25,6 +25,7 @@ from caezen_data import (
     CHAT_STATE_FILE,
     CLAUDE_PROJECTS,
     APP_DIR,
+    DATA_DIR,
     PROJECTS_FILE,
     ConfigError,
     Project,
@@ -40,6 +41,7 @@ from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project
 from caezen_model_mix import ModelMix
 from caezen_projects import APPS_ROOT, CLAUDE_CONFIG, ProjectError, ProjectStore
 from caezen_projects import suggestions as find_suggestions
+from caezen_sync import default_sync
 from caezen_term import TermManager
 from caezen_term_server import TermServer
 from caezen_tree import tree_fields
@@ -104,8 +106,9 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions):
                  terms: TermManager = None, term_server=None, claude_path: str = None,
                  memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None,
                  move_roots=None, usage_monitor: UsageMonitor = None, mix: ModelMix = None,
-                 chat_state_path: Path = CHAT_STATE_FILE, claude_run=subprocess.run):
+                 chat_state_path: Path = CHAT_STATE_FILE, claude_run=subprocess.run, sync=None):
         self._snapshot_loader = snapshot_loader
+        self._sync = sync  # caezen_sync.CaezenSync: shares the data with the claude-memory copy; None in tests
         self._projects_loader = projects_loader
         self._assign_path = assign_path
         self._chat_state_path = chat_state_path  # pinned and archived chats; tests point it at a temp file
@@ -240,6 +243,15 @@ class Api(GitActions, ProjectActions, UsageActions, ChatActions):
             self._term_server.stop()
 
     def _guarded(self, action, *args) -> dict:
+        result = self._run(action, *args)
+        if self._sync is not None and result.get("ok"):
+            try:
+                self._sync.export()  # every successful action may have saved one of the shared files
+            except Exception:
+                log.exception("could not share Caezen Home data")
+        return result
+
+    def _run(self, action, *args) -> dict:
         try:
             return action(*args)
         except (ProjectError, ActionError, ChatError) as exc:
@@ -409,6 +421,11 @@ def main() -> int:
     if not claim_single_instance():
         log.info("Caezen Home is already running; exiting")
         return 0
+    sync = default_sync(DATA_DIR)
+    try:
+        log.info("Caezen Home data sync: %s", sync.reconcile())  # newer copy wins; before anything reads the data
+    except Exception:
+        log.exception("Caezen Home data sync failed; using the local data")
     set_app_user_model_id()
     import webview  # imported here so the unit tests never load the GUI stack
 
@@ -419,7 +436,8 @@ def main() -> int:
     except Exception:
         log.exception("terminal server did not start; terminal tabs will be unavailable")
         term_server = None
-    api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server, git=GitCache())
+    api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server,
+              git=GitCache(), sync=sync)
     api._start_usage_polling()  # underscore: not published to the page
     window = webview.create_window(
         WINDOW_TITLE, UI_PATH.as_uri(), js_api=api,

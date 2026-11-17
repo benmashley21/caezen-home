@@ -1,0 +1,249 @@
+"""Shares Caezen Home's user data between machines through the user's claude-memory repo.
+
+The synced copy lives in <claude-memory>\\_caezen-home\\ as projects.json, assign.json and chat-state.json,
+with meta.json holding the newest save time and the machine that made it. Paths in the synced copy are
+tokenised like claude-memory's own projects.json: {apps} is the Apps folder under %USERPROFILE% and ~ is
+%USERPROFILE%. Any other absolute path stays as it is. The local copy in the data folder keeps real paths.
+
+On start the newer copy wins. A newer synced copy is imported after the local files are backed up to
+backups/<stamp>-sync-import/. Nothing is ever deleted. Without a claude-memory folder this does nothing.
+"""
+import json
+import logging
+import os
+import socket
+from datetime import datetime, timezone
+from pathlib import Path
+
+log = logging.getLogger("caezen_sync")
+SYNC_FOLDER = "_caezen-home"
+SYNC_ENV = "CAEZEN_HOME_SYNC_DIR"
+FILES = ("projects.json", "assign.json", "chat-state.json")
+META = "meta.json"
+LOCAL_STATE = "sync-state.json"  # the save time this machine last agreed with the synced copy
+APPS_TOKEN = "{apps}"
+HOME_TOKEN = "~"
+APPS_SUFFIX = r"ExampleCloud\ExampleCloud - Documents\Studio\Apps"
+
+
+def _apps(home: str) -> str:
+    return home.rstrip("\\/") + "\\" + APPS_SUFFIX
+
+
+def _at_boundary(path: str, prefix: str) -> bool:
+    n = len(prefix)
+    return path[:n].casefold() == prefix.casefold() and (len(path) == n or path[n] in "\\/")
+
+
+def tokenise(path: str, home: str) -> str:
+    """Replaces the Apps folder or the home folder at the start of path with its token. Other paths are unchanged."""
+    for token, prefix in ((APPS_TOKEN, _apps(home)), (HOME_TOKEN, home.rstrip("\\/"))):
+        if _at_boundary(path, prefix):
+            return token + path[len(prefix):]
+    return path
+
+
+def detokenise(path: str, home: str) -> str:
+    """Puts this machine's Apps or home folder back in place of the token at the start of path."""
+    for token, real in ((APPS_TOKEN, _apps(home)), (HOME_TOKEN, home.rstrip("\\/"))):
+        if path.startswith(token) and (len(path) == len(token) or path[len(token)] in "\\/"):
+            return real + path[len(token):]
+    return path
+
+
+def _map_paths(rows, fn, home: str):
+    if not isinstance(rows, list):
+        return rows
+    out = []
+    for row in rows:
+        if isinstance(row, dict) and isinstance(row.get("path"), str):
+            row = {**row, "path": fn(row["path"], home)}
+        out.append(row)
+    return out
+
+
+def _encode(text_obj) -> str:
+    return json.dumps(text_obj, indent=2, ensure_ascii=False) + "\n"
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def _parse_time(value) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError("no save time")
+    when = datetime.fromisoformat(value)
+    if when.tzinfo is None:
+        raise ValueError("save time has no timezone")
+    return when
+
+
+def _free_dir(path: Path) -> Path:
+    """path, or path-2, path-3, ... so no earlier backup is overwritten."""
+    candidate, n = path, 2
+    while candidate.exists():
+        candidate = path.with_name(f"{path.name}-{n}")
+        n += 1
+    return candidate
+
+
+class CaezenSync:
+    def __init__(self, data_dir: Path, repo_dir: Path, sync_dir: Path = None, home=None, machine: str = None,
+                 clock=None):
+        self.data_dir = Path(data_dir)
+        self.repo_dir = Path(repo_dir)
+        self.sync_dir = Path(sync_dir) if sync_dir else self.repo_dir / SYNC_FOLDER
+        self.home = str(home) if home is not None else str(Path.home())
+        self.machine = machine or os.environ.get("COMPUTERNAME") or socket.gethostname()
+        self._clock = clock or (lambda: datetime.now(timezone.utc))
+        self._missing_logged = False
+
+    @property
+    def enabled(self) -> bool:
+        return self.repo_dir.is_dir()
+
+    def _skip_missing_repo(self) -> None:
+        if not self._missing_logged:
+            log.info("claude-memory not found at %s; Caezen Home data is not shared", self.repo_dir)
+            self._missing_logged = True
+
+    def _stamp(self) -> str:
+        return self._clock().astimezone(timezone.utc).isoformat(timespec="seconds")
+
+    # ----- reading -----
+
+    def _read_local(self) -> dict:
+        found = {}
+        for name in FILES:
+            path = self.data_dir / name
+            if not path.exists():
+                continue
+            try:
+                found[name] = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                log.warning("not sharing %s: it could not be read (%s)", name, exc)
+        return found
+
+    def _read_meta(self):
+        path = self.sync_dir / META
+        if not path.exists():
+            return None
+        try:
+            meta = json.loads(path.read_text(encoding="utf-8"))
+            _parse_time(meta.get("saved_at"))
+            return meta
+        except (OSError, ValueError, AttributeError) as exc:
+            log.warning("the synced copy's %s could not be read (%s)", META, exc)
+            return {}
+
+    def _local_state_time(self):
+        path = self.data_dir / LOCAL_STATE
+        if not path.exists():
+            return None
+        try:
+            return _parse_time(json.loads(path.read_text(encoding="utf-8")).get("saved_at"))
+        except (OSError, ValueError, AttributeError):
+            return None
+
+    def _write_local_state(self, saved_at: str, machine: str) -> None:
+        _write_atomic(self.data_dir / LOCAL_STATE, _encode({"saved_at": saved_at, "machine": machine}))
+
+    # ----- export: local to synced -----
+
+    def export(self) -> bool:
+        """Writes the tokenised copy when local data differs from it. Returns True if anything was written."""
+        if not self.enabled:
+            self._skip_missing_repo()
+            return False
+        payload = self._payload()
+        if not payload or not self._differs(payload):
+            return False
+        self._write_synced(payload, self._stamp())
+        return True
+
+    def _payload(self) -> dict:
+        """The tokenised text of each local file, keyed by file name."""
+        return {name: self._to_synced(name, obj) for name, obj in self._read_local().items()}
+
+    def _differs(self, payload: dict) -> bool:
+        for name, text in payload.items():
+            path = self.sync_dir / name
+            if not path.exists() or path.read_text(encoding="utf-8") != text:
+                return True
+        return False
+
+    def _write_synced(self, payload: dict, saved_at: str) -> None:
+        for name, text in payload.items():
+            _write_atomic(self.sync_dir / name, text)
+        _write_atomic(self.sync_dir / META, _encode({"saved_at": saved_at, "machine": self.machine}))
+        self._write_local_state(saved_at, self.machine)
+
+    def _to_synced(self, name: str, obj) -> str:
+        if name == "projects.json":
+            obj = _map_paths(obj, tokenise, self.home)
+        return _encode(obj)
+
+    # ----- reconcile: newer wins -----
+
+    def reconcile(self) -> str:
+        """Compares the two copies and imports or exports. Returns imported, exported, same, refused or skipped."""
+        if not self.enabled:
+            self._skip_missing_repo()
+            return "skipped"
+        meta = self._read_meta()
+        if meta is None:
+            return "exported" if self.export() else "same"
+        if not meta:
+            return "refused"
+        synced_at = _parse_time(meta["saved_at"])
+        local_at = self._local_state_time()
+        if local_at is not None and local_at == synced_at:
+            return "same"
+        if local_at is None or synced_at > local_at:
+            return self._import(meta)
+        payload = self._payload()  # local is newer: adopt its save time even when the tokenised text is unchanged
+        if not payload:
+            return "same"
+        self._write_synced(payload, local_at.isoformat(timespec="seconds"))
+        return "exported"
+
+    def _import(self, meta: dict) -> str:
+        incoming = {}
+        for name in FILES:
+            path = self.sync_dir / name
+            if not path.exists():
+                continue
+            try:
+                incoming[name] = json.loads(path.read_text(encoding="utf-8"))
+            except (OSError, ValueError) as exc:
+                log.warning("import refused: the synced %s could not be read (%s)", name, exc)
+                return "refused"
+        if not incoming:
+            return "same"
+        texts = {}
+        for name, obj in incoming.items():
+            if name == "projects.json":
+                obj = _map_paths(obj, detokenise, self.home)
+            texts[name] = _encode(obj)
+        existing = [name for name in FILES if (self.data_dir / name).exists()]
+        if existing:
+            backup = _free_dir(self.data_dir / "backups" / f"{self._clock():%Y%m%d-%H%M%S}-sync-import")
+            backup.mkdir(parents=True)
+            for name in existing:
+                (backup / name).write_bytes((self.data_dir / name).read_bytes())
+            log.info("backed up local Caezen Home data to %s before importing", backup)
+        for name, text in texts.items():
+            _write_atomic(self.data_dir / name, text)
+        self._write_local_state(meta["saved_at"], str(meta.get("machine", "")))
+        return "imported"
+
+
+def default_sync(data_dir: Path, repo_dir: Path = None) -> CaezenSync:
+    """The sync for this machine: claude-memory in the home folder, or the folder named by CAEZEN_HOME_SYNC_DIR."""
+    repo = Path(repo_dir) if repo_dir is not None else Path.home() / ".claude" / "claude-memory"
+    override = os.environ.get(SYNC_ENV)
+    return CaezenSync(data_dir=data_dir, repo_dir=repo, sync_dir=Path(override) if override else None)

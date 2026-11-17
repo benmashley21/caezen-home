@@ -171,3 +171,44 @@ def test_unreadable_terminal_settings_are_skipped_with_a_warning(short_tmp):
     count, warnings = update_terminal_profiles(roots, [(str(short_tmp), str(short_tmp / "x"))], Undo())
     assert count == 0
     assert warnings and "Windows Terminal" in warnings[0]
+
+
+def test_undo_of_folder_trust_reverses_only_the_renamed_keys_and_keeps_what_claude_wrote_since(short_tmp):
+    """Claude Code keeps rewriting ~/.claude.json while sessions run, so undo edits the current file rather than
+    putting back a snapshot of the old bytes."""
+    roots = _roots(short_tmp)
+    old = roots.apps_root / "A"
+    new = roots.apps_root / "B"
+    _write(roots.claude_config, {"numStartups": 3, "projects": {
+        old.as_posix(): {"hasTrustDialogAccepted": True}, "C:/Other": {"x": 1}}})
+    undo = Undo()
+    assert update_folder_trust(roots, [(str(old), str(new))], undo) == []
+
+    data = json.loads(roots.claude_config.read_text(encoding="utf-8"))  # Claude Code writes after the move
+    data["numStartups"] = 9
+    data["projects"]["D:/Added/Later"] = {"hasTrustDialogAccepted": True}
+    roots.claude_config.write_text(json.dumps(data), encoding="utf-8")
+
+    done, problems = undo.run()
+    assert problems == []
+    data = json.loads(roots.claude_config.read_text(encoding="utf-8"))
+    assert data["numStartups"] == 9
+    assert data["projects"][old.as_posix()] == {"hasTrustDialogAccepted": True}
+    assert new.as_posix() not in data["projects"]
+    assert data["projects"]["C:/Other"] == {"x": 1}
+    assert data["projects"]["D:/Added/Later"] == {"hasTrustDialogAccepted": True}
+
+
+def test_undo_puts_back_what_the_new_key_held_before_the_move(short_tmp):
+    roots = _roots(short_tmp)
+    old = roots.apps_root / "A"
+    new = roots.apps_root / "B"
+    before = {"hasTrustDialogAccepted": False, "x": 1}
+    _write(roots.claude_config, {"projects": {old.as_posix(): {"hasTrustDialogAccepted": True},
+                                              new.as_posix(): before}})
+    undo = Undo()
+    update_folder_trust(roots, [(str(old), str(new))], undo)
+    undo.run()
+    data = json.loads(roots.claude_config.read_text(encoding="utf-8"))
+    assert data["projects"][new.as_posix()] == before
+    assert data["projects"][old.as_posix()] == {"hasTrustDialogAccepted": True}

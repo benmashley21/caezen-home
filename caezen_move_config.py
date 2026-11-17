@@ -121,21 +121,49 @@ def trust_changes(roots, renames, warnings: list = None) -> list:
     return _trust_pairs(projects, renames) if isinstance(projects, dict) else []
 
 
+_MISSING = object()  # a new key that held nothing before the move
+
+
 def _rewrite_trust(roots, renames, undo, warnings: list) -> list:
+    """Renames the trust keys in the file as it is now, then writes it atomically. The undo reverses only those
+    keys, so anything Claude Code wrote to the file in the meantime survives."""
     data = _read_json(roots.claude_config, warnings, "Folder trust in ~/.claude.json")
     projects = data.get("projects") if isinstance(data, dict) else None
     if not isinstance(projects, dict):
         return []
     pairs = _trust_pairs(projects, renames)
+    if not pairs:
+        return []
+    taken = []  # (old key, new key, the old entry, what the new key held or _MISSING)
     for old_key, new_key in pairs:
         moved = projects.pop(old_key)
+        before = projects.get(new_key, _MISSING)
         merged = dict(moved) if isinstance(moved, dict) else {}
-        if isinstance(projects.get(new_key), dict):
-            merged.update(projects[new_key])  # where both exist, the new key's fields win
+        if isinstance(before, dict):
+            merged.update(before)  # where both exist, the new key's fields win
         projects[new_key] = merged
-    if pairs:
-        atomic_write(roots.claude_config, _dump(data, 2), undo)
+        taken.append((old_key, new_key, moved, before))
+    _write_json(roots.claude_config, data)
+    undo.add("put the folder trust back in ~/.claude.json", lambda: _put_trust_back(roots.claude_config, taken))
     return pairs
+
+
+def _put_trust_back(path: Path, taken: list) -> None:
+    data = _read_json(path, [], "Folder trust in ~/.claude.json")
+    projects = data.get("projects") if isinstance(data, dict) else None
+    if not isinstance(projects, dict):
+        raise OSError("~/.claude.json no longer has a projects map")
+    for old_key, new_key, moved, before in reversed(taken):
+        if before is _MISSING:
+            projects.pop(new_key, None)
+        else:
+            projects[new_key] = before
+        projects[old_key] = moved
+    _write_json(path, data)
+
+
+def _write_json(path: Path, data) -> None:
+    _replace(Path(path), _dump(data, 2).encode("utf-8"))
 
 
 def _trust_landed(roots, pairs: list) -> bool:

@@ -1,0 +1,246 @@
+"""Data layer for Caezen Home: config, chat and live-session loaders, grouping rules.
+
+Nothing here touches the UI. Loaders take an injectable `run` so tests can fake subprocesses.
+"""
+import json
+import os
+import shutil
+import subprocess
+import sys
+from dataclasses import dataclass, field
+from datetime import datetime
+from pathlib import Path
+from typing import Callable
+
+APP_DIR = Path(__file__).resolve().parent  # the code: ui/, scripts/, example config
+# Your data (projects, chat assignments, cache, log) lives outside the repo. CAEZEN_HOME_DATA overrides it.
+DATA_DIR = Path(os.environ.get("CAEZEN_HOME_DATA") or Path.home() / ".claude" / "caezen")
+PROJECTS_FILE = DATA_DIR / "projects.json"
+PROJECTS_EXAMPLE = APP_DIR / "projects.example.json"
+ASSIGN_FILE = DATA_DIR / "assign.json"
+CHAT_HELPER = APP_DIR / "scripts" / "list_chats.py"
+CLAUDE_PROJECTS = Path.home() / ".claude" / "projects"
+CHAT_CACHE = DATA_DIR / "chats-cache.json"
+SELF_TITLE = "Caezen Home"
+DAY_MS = 24 * 60 * 60 * 1000
+
+Runner = Callable[..., subprocess.CompletedProcess]
+
+
+class ConfigError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class Project:
+    key: str
+    name: str
+    path: str
+    color: str
+    keywords: tuple = ()
+    sub: str = ""
+    misc: bool = False
+    archived: bool = False
+
+
+@dataclass(frozen=True)
+class Chat:
+    id: str
+    title: str
+    mtime: int  # ms since epoch
+    msgs: int
+    cwd: str
+
+
+@dataclass(frozen=True)
+class Live:
+    short_id: str
+    status: str  # "busy" means working; anything else means open
+
+
+@dataclass
+class Snapshot:
+    chats: list = field(default_factory=list)
+    live: dict = field(default_factory=dict)  # Claude session id -> Live
+    errors: list = field(default_factory=list)
+
+
+@dataclass
+class Group:
+    project: Project
+    chats: list
+
+
+@dataclass
+class Grouping:
+    active: list  # PROJECTS: Groups with chats, newest chat first
+    empty: list  # NO CHATS YET: Projects with no chats
+    other: list  # EVERYTHING ELSE: misc Groups, always present
+
+
+def ensure_data_dir(data_dir: Path = DATA_DIR, example: Path = PROJECTS_EXAMPLE) -> None:
+    """Creates the data folder. On first run, seeds projects.json from the example; never overwrites it."""
+    data_dir.mkdir(parents=True, exist_ok=True)
+    target = data_dir / PROJECTS_FILE.name
+    if not target.exists():
+        shutil.copyfile(example, target)
+
+
+def load_projects(path: Path = PROJECTS_FILE) -> list:
+    try:
+        with open(path, encoding="utf-8") as fh:
+            raw = json.load(fh)
+        projects = [
+            Project(
+                key=str(item["key"]),
+                name=str(item["name"]),
+                path=str(item["path"]),
+                color=str(item["color"]),
+                keywords=tuple(str(k) for k in item.get("keywords", [])),
+                sub=str(item.get("sub", "")),
+                misc=bool(item.get("misc", False)),
+                archived=bool(item.get("archived", False)),
+            )
+            for item in raw
+        ]
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        raise ConfigError(f"projects.json is invalid: {exc}") from exc
+    if sum(p.misc for p in projects) != 1:
+        raise ConfigError("projects.json must have exactly one misc project")
+    return projects
+
+
+def _norm(path: str) -> str:
+    return path.replace("/", "\\").rstrip("\\").casefold()
+
+
+def _is_under(cwd: str, root: str) -> bool:
+    c, r = _norm(cwd), _norm(root)
+    return c == r or c.startswith(r + "\\")
+
+
+def assign_project(chat: Chat, projects: list, overrides: dict) -> Project:
+    """Manual override, then first keyword match in list order, then cwd folder, then Misc."""
+    forced = {p.key: p for p in projects}.get(overrides.get(chat.id, ""))
+    if forced is not None:
+        return forced
+    title = chat.title.casefold()
+    for p in projects:
+        if any(k and k.casefold() in title for k in p.keywords):
+            return p
+    if chat.cwd:
+        for p in projects:
+            if not p.misc and _is_under(chat.cwd, p.path):
+                return p
+    return next(p for p in projects if p.misc)
+
+
+def group_chats(chats: list, projects: list, overrides: dict) -> Grouping:
+    buckets = {p.key: [] for p in projects}
+    for c in chats:
+        buckets[assign_project(c, projects, overrides).key].append(c)
+    active, empty, other = [], [], []
+    for p in projects:
+        found = sorted(buckets[p.key], key=lambda c: c.mtime, reverse=True)
+        if p.misc:
+            other.append(Group(p, found))
+        elif found:
+            active.append(Group(p, found))
+        else:
+            empty.append(p)
+    active.sort(key=lambda g: g.chats[0].mtime, reverse=True)
+    return Grouping(active, empty, other)
+
+
+def ago(mtime_ms: int, now_ms: int) -> str:
+    minutes = max(0, (now_ms - mtime_ms) // 60_000)
+    if minutes < 60:
+        return f"{minutes}m"
+    hours = minutes // 60
+    if hours < 24:
+        return f"{hours}h"
+    days = hours // 24
+    if days < 14:
+        return f"{days}d"
+    when = datetime.fromtimestamp(mtime_ms / 1000)
+    return f"{when.day} {when:%b}"
+
+
+def load_chats(run: Runner = subprocess.run) -> tuple:
+    """Returns (chats newest first, error or None). Runs the existing list_chats.py helper."""
+    cmd = [sys.executable, "-I", str(CHAT_HELPER), str(CLAUDE_PROJECTS), str(CHAT_CACHE)]
+    try:
+        proc = run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return [], f"Chat list failed: {exc}"
+    if proc.returncode != 0:
+        detail = (proc.stderr or "").strip()[-200:] or f"exit {proc.returncode}"
+        return [], f"Chat list failed: {detail}"
+    try:
+        rows = json.loads(proc.stdout)
+    except ValueError:
+        return [], "Chat list was not valid JSON"
+    if not isinstance(rows, list):
+        return [], "Chat list was not a JSON array"
+    chats = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        title = str(row.get("title") or "").strip()
+        cid = str(row.get("id") or "")
+        if not cid or not title or title.casefold() == SELF_TITLE.casefold():
+            continue
+        try:
+            mtime, msgs = int(row.get("mtime") or 0), int(row.get("msgs") or 0)
+        except (TypeError, ValueError):
+            continue
+        chats.append(Chat(cid, title, mtime, msgs, str(row.get("cwd") or "")))
+    return chats, None
+
+
+def load_live(run: Runner = subprocess.run) -> tuple:
+    """Returns ({Claude session id: Live} for background sessions, error or None)."""
+    try:
+        proc = run(["claude", "agents", "--json"], capture_output=True, text=True, encoding="utf-8",
+                   errors="replace", timeout=30)
+    except FileNotFoundError:
+        return {}, "claude was not found on PATH"
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {}, f"Live sessions unavailable: {exc}"
+    if proc.returncode != 0:
+        return {}, "claude agents --json failed"
+    try:
+        rows = json.loads(proc.stdout)
+    except ValueError:
+        return {}, "claude agents --json returned invalid JSON"
+    live = {}
+    for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and row.get("kind") == "background" and row.get("sessionId"):
+            live[str(row["sessionId"])] = Live(str(row.get("id") or ""), str(row.get("status") or ""))
+    return live, None
+
+
+def load_snapshot() -> Snapshot:
+    chats, chat_err = load_chats()
+    live, live_err = load_live()
+    return Snapshot(chats=chats, live=live, errors=[e for e in (chat_err, live_err) if e])
+
+
+def load_overrides(path: Path = ASSIGN_FILE) -> tuple:
+    """Returns (chat id -> project key, error or None). A missing file is simply empty."""
+    if not path.exists():
+        return {}, None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = None
+    if not isinstance(data, dict):
+        return {}, "assign.json could not be read; ignoring it"
+    return {str(k): str(v) for k, v in data.items()}, None
+
+
+def save_overrides(overrides: dict, path: Path = ASSIGN_FILE) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(json.dumps(overrides, indent=2), encoding="utf-8")
+    os.replace(tmp, path)

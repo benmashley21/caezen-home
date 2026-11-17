@@ -1,0 +1,291 @@
+"""Tests for caezen_data: assignment rules, grouping, ago formatting, and the config and chat loaders.
+
+No real subprocesses run here: loaders take an injected runner, and files live in temp folders.
+"""
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+
+import caezen_data
+from caezen_data import (
+    PROJECTS_EXAMPLE,
+    Chat,
+    Live,
+    Project,
+    Snapshot,
+    ago,
+    assign_project,
+    group_chats,
+    load_chats,
+    load_live,
+    load_overrides,
+    load_projects,
+    save_overrides,
+)
+
+NOW = int(datetime(2026, 11, 16, 15, 0).timestamp() * 1000)
+MIN = 60_000
+HOUR = 60 * MIN
+
+def sample_projects(tmp: Path) -> list[Project]:
+    """Small project list whose folders exist, so resume/new actions pass the folder check."""
+    apps = tmp / "Apps"
+    folders = {
+        "alphaapp": apps / "AlphaApp",
+        "gammaapp": apps / "GammaApp",
+        "kent": apps / "kent-bakery",
+        "exe": tmp / "Sigma Studios",
+        "misc": tmp / "Misc",
+    }
+    for folder in folders.values():
+        folder.mkdir(parents=True, exist_ok=True)
+    return [
+        Project("alphaapp", "AlphaApp", str(folders["alphaapp"]), "#8b7fe0", ("alphaapp", "github token")),
+        Project("exe", "Sigma · Exe estuary", str(folders["exe"]), "#3fa58a", ("sigma", "tide")),
+        Project("gammaapp", "GammaApp", str(folders["gammaapp"]), "#d2645a", ("gammaapp",)),
+        Project("kent", "kent-bakery", str(folders["kent"]), "#b07cc6", ("kent",)),
+        Project("misc", "Misc", str(folders["misc"]), "#8a94a6", (), sub="laptop & ad-hoc", misc=True),
+    ]
+
+
+def chat(cid, title, age_ms, cwd, msgs=5):
+    return Chat(id=cid, title=title, mtime=NOW - age_ms, msgs=msgs, cwd=str(cwd))
+
+
+# ---------- ago formatting ----------
+
+def test_ago_minutes_hours_days_then_date():
+    assert ago(NOW, NOW) == "0m"
+    assert ago(NOW - 59 * MIN, NOW) == "59m"
+    assert ago(NOW - 60 * MIN, NOW) == "1h"
+    assert ago(NOW - 23 * HOUR, NOW) == "23h"
+    assert ago(NOW - 24 * HOUR, NOW) == "1d"
+    assert ago(NOW - 13 * 24 * HOUR, NOW) == "13d"
+    assert ago(NOW - 14 * 24 * HOUR, NOW) == "2 Nov"
+
+
+def test_ago_future_mtime_clamps_to_zero_minutes():
+    assert ago(NOW + 5 * MIN, NOW) == "0m"
+
+
+# ---------- assignment rules ----------
+
+def test_keyword_match_wins_over_cwd_and_is_case_insensitive(tmp_path):
+    projects = sample_projects(tmp_path)
+    c = chat("1", "Sigma Studios", 0, tmp_path / "Apps" / "GammaApp")
+    assert assign_project(c, projects, {}).key == "exe"
+
+
+def test_first_keyword_project_in_list_order_wins(tmp_path):
+    projects = sample_projects(tmp_path)
+    c = chat("1", "GitHub Token auth check for GammaApp", 0, tmp_path)
+    assert assign_project(c, projects, {}).key == "alphaapp"
+
+
+def test_cwd_prefix_is_used_when_no_keyword_matches(tmp_path):
+    projects = sample_projects(tmp_path)
+    inside = tmp_path / "apps" / "gammaapp" / "src"  # different case, deeper folder
+    c = chat("1", "something unrelated", 0, inside)
+    assert assign_project(c, projects, {}).key == "gammaapp"
+
+
+def test_cwd_prefix_respects_path_components(tmp_path):
+    projects = sample_projects(tmp_path)
+    sibling = tmp_path / "Apps" / "GammaAppOld"  # shares the text prefix but is another folder
+    c = chat("1", "something unrelated", 0, sibling)
+    assert assign_project(c, projects, {}).key == "misc"
+
+
+def test_unmatched_chat_goes_to_misc(tmp_path):
+    projects = sample_projects(tmp_path)
+    c = chat("1", "laptop fan noise", 0, Path("C:/Users/Jane Smith"))
+    assert assign_project(c, projects, {}).key == "misc"
+
+
+def test_manual_override_beats_keyword_and_cwd(tmp_path):
+    projects = sample_projects(tmp_path)
+    c = chat("abc", "Sigma Studios", 0, tmp_path)
+    assert assign_project(c, projects, {"abc": "misc"}).key == "misc"
+
+
+def test_override_for_unknown_project_is_ignored(tmp_path):
+    projects = sample_projects(tmp_path)
+    c = chat("abc", "Sigma Studios", 0, tmp_path)
+    assert assign_project(c, projects, {"abc": "gone"}).key == "exe"
+
+
+# ---------- grouping and section order ----------
+
+def test_sections_projects_then_no_chats_then_everything_else(tmp_path):
+    projects = sample_projects(tmp_path)
+    chats = [
+        chat("old", "Sigma Studios", 3 * HOUR, tmp_path),
+        chat("new", "github token auth", 1 * HOUR, tmp_path),
+        chat("misc", "laptop fan", 2 * HOUR, Path("C:/")),
+    ]
+    g = group_chats(chats, projects, {})
+    assert [grp.project.key for grp in g.active] == ["alphaapp", "exe"]  # newest chat first
+    assert [p.key for p in g.empty] == ["gammaapp", "kent"]
+    assert [grp.project.key for grp in g.other] == ["misc"]
+    assert [c.id for c in g.other[0].chats] == ["misc"]
+
+
+def test_misc_is_always_in_everything_else_even_when_empty(tmp_path):
+    projects = sample_projects(tmp_path)
+    g = group_chats([], projects, {})
+    assert g.active == []
+    assert [grp.project.key for grp in g.other] == ["misc"]
+    assert g.other[0].chats == []
+
+
+def test_chats_inside_a_project_are_newest_first(tmp_path):
+    projects = sample_projects(tmp_path)
+    chats = [chat("a", "tide one", 5 * HOUR, tmp_path), chat("b", "tide two", 1 * HOUR, tmp_path)]
+    g = group_chats(chats, projects, {})
+    assert [c.id for c in g.active[0].chats] == ["b", "a"]
+
+
+# ---------- config and loaders (fake runners) ----------
+
+def test_real_projects_json_is_valid_with_misc_last():
+    # the user adds and archives projects in the app, so check shape, not a fixed count.
+    projects = load_projects(PROJECTS_EXAMPLE)
+    assert [p.key for p in projects][-1] == "misc"
+    assert len(projects) >= 2
+    assert len({p.key for p in projects}) == len(projects)
+    assert sum(p.misc for p in projects) == 1
+    assert projects[0].path.endswith(r"Apps\AlphaApp")
+
+
+def test_load_chats_drops_caezen_home_and_bad_rows(tmp_path):
+    rows = [
+        {"id": "1", "title": "Caezen Home", "mtime": 1, "msgs": 3, "cwd": "C:\\"},
+        {"id": "2", "title": "tide", "mtime": 2, "msgs": 3, "cwd": "C:\\x"},
+        "junk",
+        {"id": "3", "title": "", "mtime": 3, "msgs": 3, "cwd": ""},
+    ]
+
+    def fake(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(rows), stderr="")
+
+    chats, err = load_chats(run=fake)
+    assert err is None
+    assert [c.id for c in chats] == ["2"]
+
+
+def test_load_chats_reports_invalid_json_without_raising():
+    def fake(cmd, **kw):
+        return subprocess.CompletedProcess(cmd, 0, stdout="not json", stderr="")
+
+    chats, err = load_chats(run=fake)
+    assert chats == [] and "JSON" in err
+
+
+def test_load_chats_reports_missing_helper_failure():
+    def fake(cmd, **kw):
+        raise OSError("boom")
+
+    chats, err = load_chats(run=fake)
+    assert chats == [] and "boom" in err
+
+
+def test_load_live_keeps_background_sessions_only():
+    rows = [
+        {"id": "540cfc33", "sessionId": "s1", "kind": "background", "status": "busy"},
+        {"id": "9fc45b77", "sessionId": "s2", "kind": "interactive", "status": "busy"},
+    ]
+
+    def fake(cmd, **kw):
+        assert cmd == ["claude", "agents", "--json"]
+        return subprocess.CompletedProcess(cmd, 0, stdout=json.dumps(rows), stderr="")
+
+    live, err = load_live(run=fake)
+    assert err is None
+    assert live == {"s1": Live(short_id="540cfc33", status="busy")}
+
+
+def test_load_live_reports_missing_claude():
+    def fake(cmd, **kw):
+        raise FileNotFoundError(cmd[0])
+
+    live, err = load_live(run=fake)
+    assert live == {} and "claude" in err and "PATH" in err
+
+
+def test_overrides_round_trip_and_bad_file_is_ignored(tmp_path):
+    path = tmp_path / "assign.json"
+    assert load_overrides(path) == ({}, None)
+    save_overrides({"abc": "misc"}, path)
+    assert load_overrides(path) == ({"abc": "misc"}, None)
+    path.write_text("{broken", encoding="utf-8")
+    overrides, err = load_overrides(path)
+    assert overrides == {} and err
+
+
+
+
+# ---------- data folder, paths and first run ----------
+
+APP_DIR = Path(__file__).resolve().parent
+PY = [sys.executable]
+
+
+def _child_data_dir(env_extra: dict, drop_env: bool = False) -> str:
+    env = {k: v for k, v in os.environ.items() if not (drop_env and k == "CAEZEN_HOME_DATA")}
+    env.update(env_extra)
+    code = "import caezen_data; print(caezen_data.DATA_DIR)"
+    out = subprocess.run([sys.executable, "-c", code], cwd=APP_DIR, env=env, capture_output=True,
+                         text=True, check=True)
+    return out.stdout.strip()
+
+
+def test_tests_run_against_a_temp_data_folder_not_the_real_one():
+    data = Path(caezen_data.DATA_DIR).resolve()
+    assert data.is_relative_to(Path(tempfile.gettempdir()).resolve())
+    assert data != (Path.home() / ".claude" / "caezen").resolve()
+
+
+def test_data_dir_follows_the_env_var(tmp_path):
+    assert _child_data_dir({"CAEZEN_HOME_DATA": str(tmp_path)}) == str(tmp_path)
+
+
+def test_data_dir_defaults_to_the_claude_caezen_folder():
+    assert _child_data_dir({}, drop_env=True) == str(Path.home() / ".claude" / "caezen")
+
+
+def test_chat_helper_lives_in_the_repo_and_exists():
+    assert caezen_data.CHAT_HELPER == APP_DIR / "scripts" / "list_chats.py"
+    assert caezen_data.CHAT_HELPER.is_file()
+
+
+def test_no_production_file_points_at_the_claude_mods_folder():
+    needle = "mods"  # the old helper lived under ~/.claude/mods
+    checked = [p for p in APP_DIR.glob("*.py") if not p.name.startswith("test_")]
+    checked += list((APP_DIR / "scripts").glob("*.py")) + list((APP_DIR / "ui").glob("*.js"))
+    checked += list((APP_DIR / "ui").glob("*.html"))
+    assert checked
+    hits = [p.name for p in checked if needle in p.read_text(encoding="utf-8")]
+    assert hits == []
+
+
+def test_ensure_data_dir_seeds_projects_json_from_the_example_on_first_run(tmp_path):
+    data = tmp_path / "data"
+    caezen_data.ensure_data_dir(data, PROJECTS_EXAMPLE)
+    assert (data / "projects.json").read_text(encoding="utf-8") == PROJECTS_EXAMPLE.read_text(encoding="utf-8")
+
+
+def test_ensure_data_dir_never_overwrites_an_existing_projects_json(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "projects.json").write_text('[{"key": "mine"}]', encoding="utf-8")
+    caezen_data.ensure_data_dir(data, PROJECTS_EXAMPLE)
+    assert (data / "projects.json").read_text(encoding="utf-8") == '[{"key": "mine"}]'
+
+
+def test_log_file_is_written_to_the_data_dir():
+    from caezen_win import LOG_PATH
+    assert LOG_PATH == caezen_data.DATA_DIR / "caezen_app.log"

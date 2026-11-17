@@ -1,0 +1,124 @@
+[
+  {
+    "key": "alphaapp",
+    "name": "AlphaApp",
+    "path": "C:\\Users\\Jane Smith\\ExampleCloud\\ExampleCloud - Documents\\Studio\\Apps\\AlphaApp",
+    "color": "#8b7fe0",
+    "keywords": [
+      "alphaapp",
+      "github token",
+      "releases_token"
+    ]
+  },
+  {
+    "key": "work1",
+    "name": "WORK1 · Beta",
+    "path": "C:\\Users\\Jane Smith\\ExampleCloud\\ExampleCloud - Documents\\Studio\\Apps\\ZETA_WORK1_LogicApp",
+    "color": "#5b96ad",
+    "keywords": [
+      "work1",
+      "beta",
+      "logic app",
+      "scheduler",
+      "jones"
+    ]
+  },
+  {
+    "key": "exe",
+    "name": "Sigma · Exe estuary",
+    "path": "C:\\Users\\Jane Smith\\Documents\\Sigma Studios",
+    "color": "#3fa58a",
+    "keywords": [
+      "sigma",
+      "studios",
+      "sfilm",
+      "estuary",
+      "tide"
+    ]
+  },
+  {
+    "key": "caezen",
+    "name": "Caezen site & Hub",
+    "path": "C:\\Users\\Jane Smith\\ExampleCloud\\ExampleCloud - Documents\\Studio\\Apps\\Caezen",
+    "color": "#3d8bfd",
+    "keywords": [
+      "caezen",
+      "website",
+      "hub",
+      "scraper",
+      "vulnerability"
+    ]
+  },
+  {
+    "key": "hgd",
+    "name": "Hill Guides",
+    "path": "C:\\Users\\Jane Smith\\ExampleCloud\\ExampleCloud - Documents\\Studio\\Apps\\HillGuides",
+    "color": "#c9a24a",
+    "keywords": [
+      "welsh hills",
+      "hill guides",
+      "hgd"
+    ]
+  },
+  {
+    "key": "gammaapp",
+    "name": "GammaApp",
+    "path": "C:\\Users\\Jane Smith\\ExampleCloud\\ExampleCloud - Documents\\Studio\\Apps\\GammaApp",
+    "color": "#d2645a",
+    "keywords": [
+      "gammaapp"
+    ]
+  },
+  {
+    "key": "kent",
+    "name": "kent-bakery",
+    "path": "C:\\Users\\Jane Smith\\ExampleCloud\\ExampleCloud - Documents\\Studio\\Apps\\kent-bakery",
+    "color": "#b07cc6",
+    "keywords": [
+      "kent",
+      "bakery"
+    ]
+  },
+  {
+    "key": "datatools",
+    "name": "DataTools",
+    "path": "C:\\Users\\Jane Smith\\ExampleCloud\\ExampleCloud - Documents\\Studio\\Apps\\DataTools",
+    "color": "#58a6a0",
+    "keywords": [
+      "datatools"
+    ]
+  },
+  {
+    "key": "laptop",
+    "name": "Laptop",
+    "path": "C:\\Users\\Jane Smith\\ExampleCloud\\ExampleCloud - Documents\\Studio\\Apps\\Laptop",
+    "color": "#8a94a6",
+    "keywords": [],
+    "archived": false
+  },
+  {
+    "key": "wlm",
+    "name": "WLM",
+    "path": "C:\\Users\\Jane Smith\\ExampleCloud\\ExampleCloud - Documents\\Studio\\Apps\\WLM",
+    "color": "#0062cc",
+    "keywords": [],
+    "archived": false
+  },
+  {
+    "key": "acorn-farms-horticulture",
+    "name": "Acorn Farms Horticulture",
+    "path": "C:\\Users\\Jane Smith\\ExampleCloud\\ExampleCloud - Documents\\Studio\\Apps\\Acorn Farms Horticulture",
+    "color": "#0062cc",
+    "keywords": [],
+    "archived": false
+  },
+  {
+    "key": "misc",
+    "name": "Misc",
+    "sub": "laptop & ad-hoc",
+    "path": "C:\\Users\\Jane Smith\\Misc",
+    "color": "#8a94a6",
+    "keywords": [],
+    "misc": true
+  }
+]

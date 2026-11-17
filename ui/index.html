@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="claude:viewport-fit-sides" content="cover">
+<title>Caezen Home</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Space+Grotesk:wght@500;600&display=swap">
+<link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="vendor/xterm.css">
+</head>
+<body>
+<header class="bar">
+  <span class="chip">◆ CAEZEN</span>
+  <h1>Home</h1>
+  <span class="date" id="date"></span>
+  <span class="grow"></span>
+  <input class="search" id="q" type="search" placeholder="Search chats" aria-label="Search chats">
+  <button class="btn" id="refresh" type="button">↻ Refresh</button>
+  <button class="btn primary" id="newchat" type="button">＋ New chat</button>
+</header>
+
+<nav class="tabs" id="tabs" aria-label="Tabs"></nav>
+<div class="shell" id="shell">
+  <nav class="rail" id="rail" aria-label="Projects"></nav>
+  <main class="main" id="main"></main>
+  <div class="term-wrap" id="termwrap" hidden></div>
+</div>
+<div class="foot" id="foot"></div>
+<div class="toast" id="toast" hidden></div>
+<div class="menu" id="menu" hidden></div>
+
+<dialog class="pdlg" id="pdlg" aria-labelledby="pdlg-title">
+  <form id="pform" novalidate>
+    <h3 id="pdlg-title">Add project</h3>
+    <label class="fld"><span>Name</span>
+      <input class="inp" id="pf-name" type="text" maxlength="60" autocomplete="off"></label>
+    <fieldset class="fld">
+      <legend>Folder</legend>
+      <div class="seg" id="pf-mode-row" role="radiogroup" aria-label="Folder choice">
+        <label class="seg-opt"><input type="radio" name="pf-mode" value="existing"><span>Use an existing folder</span></label>
+        <label class="seg-opt"><input type="radio" name="pf-mode" value="create"><span>Create a new folder</span></label>
+      </div>
+      <div class="sub" id="pf-existing">
+        <label class="fld"><span>Path</span>
+          <span class="inprow"><input class="inp" id="pf-path" type="text" autocomplete="off" spellcheck="false">
+          <button class="btn" id="pf-choose" type="button">Choose folder…</button></span></label>
+      </div>
+      <div class="sub" id="pf-create" hidden>
+        <label class="fld"><span>Location</span>
+          <span class="inprow"><input class="inp" id="pf-loc" type="text" autocomplete="off" spellcheck="false">
+          <button class="btn" id="pf-loc-change" type="button">Change…</button></span></label>
+        <label class="fld"><span>Folder name</span>
+          <input class="inp" id="pf-fname" type="text" maxlength="255" autocomplete="off" spellcheck="false"></label>
+        <small class="fpreview" id="pf-preview"></small>
+      </div>
+    </fieldset>
+    <fieldset class="fld" id="pf-git-q" hidden>
+      <legend>Create a Git repository here?</legend>
+      <div class="seg" role="radiogroup" aria-label="Create a Git repository here">
+        <label class="seg-opt"><input type="radio" name="pf-git" value="no" checked><span>No</span></label>
+        <label class="seg-opt"><input type="radio" name="pf-git" value="yes"><span>Yes</span></label>
+      </div>
+    </fieldset>
+    <small class="note" id="pf-git-have" hidden>Already a Git repository</small>
+    <fieldset class="fld">
+      <legend>Colour</legend>
+      <span class="swatches" id="pf-swatches" role="radiogroup" aria-label="Preset colours"></span>
+      <input class="inp" id="pf-hex" type="text" placeholder="#0062cc" autocomplete="off" spellcheck="false" aria-label="Hex colour">
+    </fieldset>
+    <label class="fld"><span>Keywords</span>
+      <input class="inp" id="pf-kw" type="text" placeholder="comma, separated" autocomplete="off">
+      <small>chat titles containing these words land here</small></label>
+    <p class="err" id="pf-err" role="alert" hidden></p>
+    <div class="dlg-actions">
+      <button class="btn ghost" id="pf-cancel" type="button">Cancel</button>
+      <button class="btn primary" id="pf-save" type="submit">Add project</button>
+    </div>
+  </form>
+</dialog>
+
+<script>
+/* Preview mode: a snapshot stands in for the app's data. Set window.CAEZEN_SNAPSHOT before this page's scripts. */
+window.CAEZEN_SNAPSHOT = window.CAEZEN_SNAPSHOT || null;
+</script>
+<script src="vendor/xterm.js"></script>
+<script src="vendor/addon-fit.js"></script>
+<script src="app.js"></script>
+<script src="projects.js"></script>
+<script src="memory.js"></script>
+<script src="term.js"></script>
+</body>
+</html>

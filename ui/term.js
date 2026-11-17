@@ -18,6 +18,17 @@
   let info = null;         // {port, token} from the server, fetched once
   let previewN = 0;
   let resizeT = 0;
+  // Per terminal session: true when its project panel is docked open. Kept in localStorage when it is allowed.
+  const RAIL_KEY = "caezen.termRail";
+  const readRail = () => {
+    try { const v = JSON.parse(localStorage.getItem(RAIL_KEY) || "{}"); return v && typeof v === "object" ? v : {}; }
+    catch (e) { return {}; }
+  };
+  const railOpen = readRail();
+  function saveRail() {
+    for (const sid of Object.keys(railOpen)) if (!tabs.has(sid)) delete railOpen[sid];  // forget closed tabs
+    try { localStorage.setItem(RAIL_KEY, JSON.stringify(railOpen)); } catch (e) { /* in-memory only */ }
+  }
 
   // ----- server -----
 
@@ -97,6 +108,12 @@
 
   function send(tab, msg) {
     if (tab.ws && tab.ws.readyState === WebSocket.OPEN) tab.ws.send(JSON.stringify(msg));
+  }
+
+  // The panel docking or closing changes the terminal's width. Wait for the layout to settle, then fit once.
+  function scheduleResize() {
+    clearTimeout(resizeT);
+    resizeT = setTimeout(() => { if (active) sendResize(tabs.get(active), false); }, 80);
   }
 
   function sendResize(tab, force) {
@@ -190,6 +207,7 @@
     active = sid;
     $("termwrap").hidden = false;
     $("shell").classList.add("term-mode");
+    $("shell").classList.toggle("rail-show", !!railOpen[sid]);
     for (const t of tabs.values()) t.pane.hidden = t.sid !== sid;
     if (!tab.preview && !tab.opened) {
       tab.term.open(tab.holder);
@@ -240,7 +258,12 @@
     if (pop) { popOut(pop.dataset.pop); return; }
     const x = e.target.closest("[data-close-tab]");
     if (x) { close(x.dataset.closeTab); return; }
-    if (e.target.closest("[data-rail-show]")) $("shell").classList.toggle("rail-show");
+    if (e.target.closest("[data-rail-show]") && active) {
+      railOpen[active] = !$("shell").classList.contains("rail-show");
+      saveRail();
+      $("shell").classList.toggle("rail-show", railOpen[active]);
+      scheduleResize();
+    }
   });
 
   $("termwrap").addEventListener("click", (e) => {
@@ -254,10 +277,7 @@
   $("termwrap").addEventListener("keydown", (e) => e.stopPropagation());
 
   if (window.ResizeObserver) {
-    new ResizeObserver(() => {
-      clearTimeout(resizeT);
-      resizeT = setTimeout(() => { if (active) sendResize(tabs.get(active), false); }, 80);
-    }).observe($("termwrap"));
+    new ResizeObserver(scheduleResize).observe($("termwrap"));
   }
 
   CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf };

@@ -38,8 +38,17 @@ const CZ = (() => {
 
   // Preview only: sample repo facts, so the Git lines show without the app.
   const SAMPLE_GIT = { is_repo: true, toplevel: "(preview)", branch: "main", host: "github.com", owner: "benmashley21", repo: "sample-repo", web_url: "https://github.com/benmashley21/sample-repo", visibility: "PRIVATE", remote_display: "https://github.com/benmashley21/sample-repo.git" };
+  // Preview only: sample pinned, archived and finished-background chats, so those views render without the app.
+  function sampleStates(d) {
+    if (d.chats.some((c) => c.pinned !== undefined)) return;
+    d.chats.forEach((c) => Object.assign(c, { pinned: false, archived: false, job: null }));
+    if (d.chats[0]) d.chats[0].pinned = true;
+    if (d.chats[1]) d.chats[1].archived = true;
+    if (d.chats[2]) d.chats[2].job = { id: "9fc45b77", status: "", state: "done" };
+  }
   const sampleGit = (d) => {
     if (!d) return d;
+    sampleStates(d);
     relink(d);
     d.projects.forEach((p) => { if (!p.misc && !p.is_group && !p.git) p.git = SAMPLE_GIT; });
     return d;
@@ -64,7 +73,7 @@ const CZ = (() => {
     });
     d.projects.forEach((p) => {
       const inside = d.projects.filter((c) => ups[c.key].includes(p.key));
-      p.total_chats = d.chats.filter((c) => c.project === p.key || inside.some((k) => k.key === c.project)).length;
+      p.total_chats = d.chats.filter((c) => !c.archived && (c.project === p.key || inside.some((k) => k.key === c.project))).length;
       p.total_memory = (p.memory_count || 0) + inside.reduce((n, c) => n + (c.memory_count || 0), 0);
     });
     return d;
@@ -89,15 +98,22 @@ const CZ = (() => {
     const p = byKey(key);
     return [key, ...(p ? p.children || [] : []).flatMap(subtreeKeys)];
   };
-  // The chats of a project and of everything under it, newest first.
+  // The chats of a project and of everything under it: pinned first, then newest. Archived chats are left out.
+  const byPinnedThenNewest = (a, b) => (b.pinned - a.pinned) || (b.mtime - a.mtime);
   const subChats = (key) => {
     const keys = new Set(subtreeKeys(key));
-    return data.chats.filter((c) => keys.has(c.project)).sort((a, b) => b.mtime - a.mtime);
+    return data.chats.filter((c) => keys.has(c.project) && !c.archived).sort(byPinnedThenNewest);
   };
   const liveOf = (c) => data.live[c.id];
-  const pill = (c) => { const l = liveOf(c); return l ? `<span class="pill ${l.status === "busy" ? "busy" : "open"}">${l.status === "busy" ? "Working" : "Open"}</span>` : ""; };
+  const pill = (c) => {
+    const l = liveOf(c);
+    if (l) return `<span class="pill ${l.status === "busy" ? "busy" : "open"}">${l.status === "busy" ? "Working" : "Open"}</span>`;
+    return c.job ? `<span class="pill stopped">${c.job.state === "done" ? "Done" : "Stopped"}</span>` : "";
+  };
+  const pinGlyph = (c) => (c.pinned ? `<svg class="pin" viewBox="0 0 16 16" width="12" height="12" role="img" aria-label="Pinned" focusable="false" fill="currentColor"><path d="M5 1h6v1.5L10 4v4l2 2v1H8.5v4h-1v-4H4v-1l2-2V4L5 2.5z"/></svg>` : "");
+  const moreBtn = (c) => `<button class="more" type="button" data-chatmenu="${c.id}" aria-haspopup="menu" aria-label="Actions for ${esc(c.title)}" title="Chat actions">⋯</button>`;
   const matches = (c) => !query || c.title.toLowerCase().includes(query) || proj(c.project).name.toLowerCase().includes(query);
-  const visible = (c) => !isHidden(proj(c.project)) && matches(c);
+  const visible = (c) => !c.archived && !isHidden(proj(c.project)) && matches(c);
   // The projects in list and, under each, its visible sub-projects, depth first. level is the indent.
   const flatten = (list, shown = (c) => !c.hidden, level = 0) =>
     list.flatMap((p) => [{ ...p, level }, ...flatten(childrenOf(p).filter(shown), shown, level + 1)]);
@@ -142,19 +158,20 @@ const CZ = (() => {
     const archived = archivedRoots();
     const notHidden = (c) => !c.hidden;
     $("rail").innerHTML =
-      `<button class="ritem" type="button" data-view="home" aria-current="${view === "home"}" style="--c:var(--brand)"><span class="dot"></span><span class="nm">Home</span><span class="ct">${data.chats.length}</span></button>` +
+      `<button class="ritem" type="button" data-view="home" aria-current="${view === "home"}" style="--c:var(--brand)"><span class="dot"></span><span class="nm">Home</span><span class="ct">${data.chats.filter((c) => !c.archived).length}</span></button>` +
       `<h3>PROJECTS</h3>${treeRows(act, notHidden)}` +
       `<button class="ritem ritem-add" type="button" data-add-project>＋ Add project</button>` +
       (idle.length ? `<h3>NO CHATS YET</h3>${treeRows(idle, notHidden)}` : "") +
       `<h3>EVERYTHING ELSE</h3>${treeRows(misc, notHidden)}` +
       `<button class="rail-h" type="button" data-rail="archived" aria-expanded="${archivedOpen}"><span>Archived (${archived.length})</span><span aria-hidden="true">${archivedOpen ? "▾" : "▸"}</span></button>` +
-      (archivedOpen ? (treeRows(archived, (c) => c.hidden) || `<p class="note rail-note">Nothing archived.</p>`) : "");
+      (archivedOpen ? (treeRows(archived, (c) => c.hidden) || `<p class="note rail-note">Nothing archived.</p>`) : "") +
+      `<button class="ritem rail-arch" type="button" data-view="archived" aria-current="${view === "archived"}"><span class="dot"></span><span class="nm">Archived chats</span><span class="ct">${data.chats.filter((c) => c.archived).length}</span></button>`;
   }
 
   // A chat row. from is the project the row sits under; a chat from a sub-project says which one.
   function chatLi(c, from) {
     const inside = from && c.project !== from ? `<span class="in">in ${esc(proj(c.project).name)}</span>` : "";
-    return `<li><span class="t" title="${esc(c.title)}">${esc(c.title)}${inside}</span>${pill(c)}<span class="w">${ago(c.mtime)}</span><button class="btn sm" type="button" data-open="${c.id}">Open</button></li>`;
+    return `<li><span class="t" title="${esc(c.title)}">${pinGlyph(c)}${esc(c.title)}${inside}</span>${pill(c)}<span class="w">${ago(c.mtime)}</span><button class="btn sm" type="button" data-open="${c.id}">Open</button>${moreBtn(c)}</li>`;
   }
 
   // Git facts. A tile shows its repo in one dim line; the project header has a Repository row with actions.
@@ -214,8 +231,18 @@ const CZ = (() => {
   const emptyText = (p) => p.is_group ? "Group · add a folder in Edit to start chats here."
     : p.misc ? "Laptop jobs and ad-hoc work land here." : "Start the first chat for this project.";
 
+  // One Home card for a chat. The Pinned row and Continue share it.
+  const homeCard = (c) => { const p = proj(c.project); return `
+        <article class="card" style="--c:${p.color}">
+          <div class="top"><span class="dot"></span>${esc(p.name)}<span style="flex:1"></span>${pill(c)}</div>
+          <div class="ttl" title="${esc(c.title)}">${pinGlyph(c)}${esc(c.title)}</div>
+          <div class="act"><button class="btn primary sm" type="button" data-open="${c.id}">Open</button><span class="note">${ago(c.mtime)} · ${c.msgs} prompts</span>${moreBtn(c)}</div>
+        </article>`; };
+
   function renderHome() {
-    const recent = [...data.chats].filter(visible).sort((a, b) => b.mtime - a.mtime).slice(0, 3);
+    const shown = data.chats.filter(visible).sort(byPinnedThenNewest);
+    const pinned = shown.filter((c) => c.pinned);
+    const recent = shown.filter((c) => !c.pinned).slice(0, 3);
     const { act, idle, misc } = ordered();
     const tiles = [...act, ...misc, ...idle].map((p) => {
       const cs = subChats(p.key).filter(matches);
@@ -230,13 +257,9 @@ const CZ = (() => {
       </article>`;
     }).join("");
     $("main").innerHTML = `
-      <div class="sect"><h4>Continue where you left off</h4></div>
-      <div class="cards">${recent.map((c) => { const p = proj(c.project); return `
-        <article class="card" style="--c:${p.color}">
-          <div class="top"><span class="dot"></span>${esc(p.name)}<span style="flex:1"></span>${pill(c)}</div>
-          <div class="ttl" title="${esc(c.title)}">${esc(c.title)}</div>
-          <div class="act"><button class="btn primary sm" type="button" data-open="${c.id}">Open</button><span class="note">${ago(c.mtime)} · ${c.msgs} prompts</span></div>
-        </article>`; }).join("") || `<p class="note">No chats match “${esc(query)}”.</p>`}</div>
+      ${pinned.length ? `<div class="sect"><h4>Pinned</h4></div><div class="cards">${pinned.map(homeCard).join("")}</div>` : ""}
+      ${recent.length || !pinned.length ? `<div class="sect"><h4>Continue where you left off</h4></div>
+      <div class="cards">${recent.map(homeCard).join("") || `<p class="note">No chats match “${esc(query)}”.</p>`}</div>` : ""}
       <div class="sect"><h4>Projects</h4></div>
       <div class="cards">${tiles}</div>
       ${query ? "" : renderSuggestions()}`;
@@ -250,6 +273,12 @@ const CZ = (() => {
       trail.map((t) => `<span class="sep" aria-hidden="true">›</span><button class="crumb" type="button" data-view="${t.key}">${esc(t.name)}</button>`).join("") +
       `<span class="sep" aria-hidden="true">›</span><span class="crumb cur" aria-current="page">${esc(p.name)}</span></nav>`;
   }
+
+  // "n archived" under a project's chats, opening the Archived page filtered to it.
+  const archivedLink = (p) => {
+    const n = data.chats.filter((c) => c.archived && c.project === p.key).length;
+    return n ? `<p class="note"><button class="dimlink" type="button" data-archived-view="${p.key}">${n} archived</button></p>` : "";
+  };
 
   function renderProject(p) {
     const group = !!p.is_group;
@@ -276,9 +305,9 @@ const CZ = (() => {
         <button class="ptab" role="tab" type="button" data-ptab="memory" aria-selected="${projTab === "memory"}">Memory (${p.memory_count || 0})${p.has_claude_md ? `<span class="tdot" title="Has project instructions (CLAUDE.md)"></span>` : ""}</button>
       </nav>`;
     const chatList = cs.length ? `<div class="list">${cs.map((c) => `
-        <div class="row"><div style="min-width:0"><div class="t" title="${esc(c.title)}">${esc(c.title)}</div><div class="sub">${c.msgs} prompts${c.project !== p.key ? ` · <span class="in">in ${esc(proj(c.project).name)}</span>` : ""}</div></div>
+        <div class="row"><div style="min-width:0"><div class="t" title="${esc(c.title)}">${pinGlyph(c)}${esc(c.title)}</div><div class="sub">${c.msgs} prompts${c.project !== p.key ? ` · <span class="in">in ${esc(proj(c.project).name)}</span>` : ""}</div></div>
           <span class="pillcell">${pill(c)}</span><span class="w">${ago(c.mtime)}</span>
-          <span class="acts"><button class="btn sm primary" type="button" data-open="${c.id}">Open</button><button class="btn sm ghost" type="button" data-move="${c.id}">Move…</button></span></div>`).join("")}</div>`
+          <span class="acts"><button class="btn sm primary" type="button" data-open="${c.id}">Open</button>${moreBtn(c)}</span></div>`).join("")}</div>`
       : `<p class="note">${query ? `No chats match “${esc(query)}”.` : group ? "No chats yet. Start one in a sub-project, or add a folder in Edit." : "No chats yet. Use New chat to start one in this project's folder."}</p>`;
     const folderBtns = group ? "" : `<button class="btn" type="button" data-folder="${p.key}">Open folder</button><button class="btn primary" type="button" data-new="${p.key}">＋ New chat</button>`;
     const where = group ? `<div class="path">Group · add a folder in Edit to start chats here</div>`
@@ -289,13 +318,18 @@ const CZ = (() => {
         ${where}</div>
       ${subs}
       ${tabs}
-      ${!group && projTab === "memory" ? CZ.memory.html(p) : chatList}`;
+      ${!group && projTab === "memory" ? CZ.memory.html(p) : chatList + archivedLink(p)}`;
   }
 
   // The project the user is looking at: a project key, "home", or the project of the open terminal tab.
-  const currentProjectKey = () => (view.startsWith("term:") ? (CZ.term.projectOf(view.slice(5)) || "home") : view);
+  const currentProjectKey = () => (view.startsWith("term:") ? (CZ.term.projectOf(view.slice(5)) || "home") : CZ.chats.onArchived(view) ? "home" : view);
   const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project });
   const openNew = (p) => CZ.term.open("new", p.key, { title: p.name, color: p.color, projectKey: p.key });
+  // Move a chat to another project. The picker opens from the chat's ⋯ menu.
+  const moveChat = (anchorEl, c) => {
+    const { act, idle, misc } = ordered();
+    showMenu(anchorEl, "Move to project", flatten([...act, ...idle, ...misc]).filter((p) => p.key !== c.project), (p) => run(api.move(c, p)).then(render));
+  };
 
   function render() {
     const d = new Date(data.now);
@@ -309,11 +343,13 @@ const CZ = (() => {
       if (termKey) view = "home";  // the tab was closed or the page reloaded
       $("main").hidden = false;
       CZ.term.hide();
-      if (view === "home") renderHome(); else renderProject(proj(view));
+      if (view === "home") renderHome();
+      else if (CZ.chats.onArchived(view)) $("main").innerHTML = CZ.chats.archivedPage();
+      else renderProject(proj(view));
     }
     CZ.term.renderTabs();
     const live = Object.values(data.live || {});
-    $("foot").innerHTML = `<span>${data.chats.length} chats · ${data.projects.length} projects</span>` +
+    $("foot").innerHTML = `<span>${data.chats.filter((c) => !c.archived).length} chats · ${data.projects.length} projects</span>` +
       (live.length ? `<span class="live">● ${live.length} running in the background</span>` : "") +
       `<span>Open starts Claude Code in a tab here</span>`;
   }
@@ -337,7 +373,7 @@ const CZ = (() => {
 
   document.addEventListener("click", (e) => {
     const m = $("menu");
-    if (!m.hidden && !e.target.closest("#menu") && !e.target.closest("[data-move]") && !e.target.closest("#newchat")) m.hidden = true;
+    if (!m.hidden && !e.target.closest("#menu") && !e.target.closest("[data-chatmenu]") && !e.target.closest("#newchat")) m.hidden = true;
     const t = e.target.closest("[data-toggle]");
     if (t) { toggleFold(t.dataset.toggle); return; }
     const b = e.target.closest("button"); if (!b) return;
@@ -350,12 +386,6 @@ const CZ = (() => {
     if (b.dataset.new) { openNew(proj(b.dataset.new)); return; }
     if (b.dataset.folder) { run(api.folder(proj(b.dataset.folder))); return; }
     if (b.dataset.openurl) { run(api.openUrl(b.dataset.openurl)); return; }
-    if (b.dataset.move) {
-      const c = data.chats.find((x) => x.id === b.dataset.move);
-      const { act, idle, misc } = ordered();
-      showMenu(b, "Move to project", flatten([...act, ...idle, ...misc]).filter((p) => p.key !== c.project), (p) => run(api.move(c, p)).then(render));
-      return;
-    }
     if (b.dataset.rail === "archived") { archivedOpen = !archivedOpen; renderRail(); return; }
     if (b.hasAttribute("data-add-project")) { CZ.projects.openAdd(); return; }
     if (b.dataset.edit) { CZ.projects.openEdit(proj(b.dataset.edit)); return; }
@@ -395,7 +425,7 @@ const CZ = (() => {
   else start();
 
   return {
-    $, esc, ago, api, isApp, toast, run, render, load,
+    $, esc, ago, api, isApp, toast, run, render, load, pill, pinGlyph, moreBtn, moveChat,
     getData: () => data,
     setData: (d) => { data = d; },
     getView: () => view,

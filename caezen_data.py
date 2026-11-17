@@ -20,6 +20,7 @@ DATA_DIR = Path(os.environ.get("CAEZEN_HOME_DATA") or Path.home() / ".claude" / 
 PROJECTS_FILE = DATA_DIR / "projects.json"
 PROJECTS_EXAMPLE = APP_DIR / "projects.example.json"
 ASSIGN_FILE = DATA_DIR / "assign.json"
+CHAT_STATE_FILE = DATA_DIR / "chat-state.json"  # per-chat pinned and archived flags, see caezen_chats
 CHAT_HELPER = APP_DIR / "scripts" / "list_chats.py"
 CLAUDE_PROJECTS = Path.home() / ".claude" / "projects"
 CHAT_CACHE = DATA_DIR / "chats-cache.json"
@@ -65,10 +66,27 @@ class Live:
     status: str  # "busy" means working; anything else means open
 
 
+# States that mean a background session has finished, whatever its status says.
+FINISHED_STATES = ("done", "stopped", "failed", "exited")
+
+
+@dataclass(frozen=True)
+class Job:
+    """A background session's record from `claude agents --json --all`. Finished records have no status."""
+    short_id: str
+    status: str  # "busy" or "idle" while the session is alive; "" once it has finished
+    state: str  # e.g. "working", "blocked", "done"
+
+    @property
+    def running(self) -> bool:
+        return self.status in ("busy", "idle") and self.state not in FINISHED_STATES
+
+
 @dataclass
 class Snapshot:
     chats: list = field(default_factory=list)
-    live: dict = field(default_factory=dict)  # Claude session id -> Live
+    live: dict = field(default_factory=dict)  # Claude session id -> Live, running background sessions only
+    jobs: dict = field(default_factory=dict)  # Claude session id -> Job, every background record
     errors: list = field(default_factory=list)
 
 
@@ -211,31 +229,36 @@ def load_chats(run: Runner = subprocess.run) -> tuple:
 
 
 def load_live(run: Runner = subprocess.run) -> tuple:
-    """Returns ({Claude session id: Live} for background sessions, error or None)."""
+    """Returns ({session id: Live} for running background sessions, {session id: Job} for every background
+    record, error or None). --all includes the finished ones, so a stopped chat can be removed from the list."""
     try:
-        proc = run(["claude", "agents", "--json"], capture_output=True, text=True, encoding="utf-8",
+        proc = run(["claude", "agents", "--json", "--all"], capture_output=True, text=True, encoding="utf-8",
                    errors="replace", timeout=30)
     except FileNotFoundError:
-        return {}, "claude was not found on PATH"
+        return {}, {}, "claude was not found on PATH"
     except (OSError, subprocess.SubprocessError) as exc:
-        return {}, f"Live sessions unavailable: {exc}"
+        return {}, {}, f"Live sessions unavailable: {exc}"
     if proc.returncode != 0:
-        return {}, "claude agents --json failed"
+        return {}, {}, "claude agents --json failed"
     try:
         rows = json.loads(proc.stdout)
     except ValueError:
-        return {}, "claude agents --json returned invalid JSON"
-    live = {}
+        return {}, {}, "claude agents --json returned invalid JSON"
+    live, jobs = {}, {}
     for row in rows if isinstance(rows, list) else []:
         if isinstance(row, dict) and row.get("kind") == "background" and row.get("sessionId"):
-            live[str(row["sessionId"])] = Live(str(row.get("id") or ""), str(row.get("status") or ""))
-    return live, None
+            sid = str(row["sessionId"])
+            job = Job(str(row.get("id") or ""), str(row.get("status") or ""), str(row.get("state") or ""))
+            jobs[sid] = job
+            if job.running:
+                live[sid] = Live(job.short_id, job.status)
+    return live, jobs, None
 
 
 def load_snapshot() -> Snapshot:
     chats, chat_err = load_chats()
-    live, live_err = load_live()
-    return Snapshot(chats=chats, live=live, errors=[e for e in (chat_err, live_err) if e])
+    live, jobs, live_err = load_live()
+    return Snapshot(chats=chats, live=live, jobs=jobs, errors=[e for e in (chat_err, live_err) if e])
 
 
 def load_overrides(path: Path = ASSIGN_FILE) -> tuple:

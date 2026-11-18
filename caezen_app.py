@@ -15,6 +15,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from caezen_app_agents import AgentActions
 from caezen_app_alerts import AlertActions
 from caezen_app_chats import ChatActions
 from caezen_app_git import GitActions
@@ -119,7 +120,7 @@ def _project_json(p: Project) -> dict:
 
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
-          ChatActions, AlertActions, TaskActions, RelocateActions):
+          ChatActions, AgentActions, AlertActions, TaskActions, RelocateActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
@@ -212,7 +213,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
                            {key: m["memory_count"] for key, m in memory.items()})
         return {
             "projects": [{**_project_json(p), **memory[p.key], **tree[p.key], "git": self._git_facts(p),
-                          "health": self._health_facts(p)} for p in projects],
+                          "health": self._health_facts(p), "agent_count": self._agent_count(p)} for p in projects],
             "chats": chats,
             "live": live,
             "suggestions": find_suggestions(self._apps_root, projects),
@@ -427,7 +428,6 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             return _fail(f"No memory folder for {project.name} yet.")
         self._launch(["explorer.exe", str(mem)])
         return _ok(f"Opened {project.name} memory folder in Explorer")
-
 
     # ----- helpers -----
 

@@ -68,6 +68,8 @@ const CZ = (() => {
     sampleStates(d);
     relink(d);
     d.projects.forEach((p) => { if (!p.misc && !p.is_group && !p.git) p.git = SAMPLE_GIT; });
+    const withAgents = d.projects.find((p) => p.path && !p.misc && !p.is_group); // preview: agents.js samples this one
+    d.projects.forEach((p) => { p.agent_count = p === withAgents ? 2 : 0; });
     return d;
   };
   const previewGit = (p) => ({ ok: true, message: "", git: p.misc || p.is_group ? { is_repo: false } : SAMPLE_GIT });
@@ -182,7 +184,8 @@ const CZ = (() => {
       `<h3>EVERYTHING ELSE</h3>${treeRows(misc, notHidden)}` +
       `<button class="rail-h" type="button" data-rail="archived" aria-expanded="${archivedOpen}"><span>Archived (${archived.length})</span><span aria-hidden="true">${archivedOpen ? "▾" : "▸"}</span></button>` +
       (archivedOpen ? (treeRows(archived, (c) => c.hidden) || `<p class="note rail-note">Nothing archived.</p>`) : "") +
-      `<button class="ritem rail-arch" type="button" data-view="archived" aria-current="${view === "archived"}"><span class="dot"></span><span class="nm">Archived chats</span><span class="ct">${data.chats.filter((c) => c.archived).length}</span></button>`;
+      `<button class="ritem rail-arch" type="button" data-view="archived" aria-current="${view === "archived"}"><span class="dot"></span><span class="nm">Archived chats</span><span class="ct">${data.chats.filter((c) => c.archived).length}</span></button>` +
+      `<button class="ritem" type="button" data-view="agents" aria-current="${view === "agents"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Agents</span></button>`;
   }
 
   // A chat row. from is the project the row sits under; a chat from a sub-project says which one.
@@ -325,6 +328,7 @@ const CZ = (() => {
   function renderProject(p) {
     const group = !!p.is_group;
     if (group && projTab === "memory") projTab = "chats";
+    if ((group || !p.agent_count) && projTab === "agents") projTab = "chats";
     const cs = subChats(p.key).filter(matches);
     const banner = !p.hidden ? "" : p.archived
       ? `<div class="banner" style="--c:${p.color}"><span>This project is archived. Its chats are hidden from Home.</span><span class="grow"></span><button class="btn primary sm" type="button" data-unarchive="${p.key}">Unarchive</button></div>`
@@ -345,6 +349,7 @@ const CZ = (() => {
     const tabs = group ? "" : `<nav class="ptabs" role="tablist" aria-label="Project sections">
         <button class="ptab" role="tab" type="button" data-ptab="chats" aria-selected="${projTab === "chats"}">Chats (${p.total_chats})</button>
         <button class="ptab" role="tab" type="button" data-ptab="memory" aria-selected="${projTab === "memory"}">Memory (${p.memory_count || 0})${p.has_claude_md ? `<span class="tdot" title="Has project instructions (CLAUDE.md)"></span>` : ""}</button>
+        ${p.agent_count ? `<button class="ptab" role="tab" type="button" data-ptab="agents" aria-selected="${projTab === "agents"}">Agents (${p.agent_count})</button>` : ""}
       </nav>`;
     const chatList = cs.length ? `<div class="list">${cs.map((c) => `
         <div class="row"><div style="min-width:0"><div class="t" title="${esc(c.title)}">${pinGlyph(c)}${esc(c.title)}</div><div class="sub">${c.msgs} prompts${c.project !== p.key ? ` · <span class="in">in ${esc(proj(c.project).name)}</span>` : ""}</div></div>
@@ -361,11 +366,11 @@ const CZ = (() => {
       ${CZTasks.formHtml(p)}
       ${subs}
       ${tabs}
-      ${!group && projTab === "memory" ? CZ.memory.html(p) : chatList + archivedLink(p)}`;
+      ${!group && projTab === "memory" ? CZ.memory.html(p) : projTab === "agents" ? CZ.agents.projectHtml(p) : chatList + archivedLink(p)}`;
   }
 
   // The project the user is looking at: a project key, "home", or the project of the open terminal tab.
-  const currentProjectKey = () => (view.startsWith("term:") ? (CZ.term.projectOf(view.slice(5)) || "home") : CZ.chats.onArchived(view) ? "home" : view);
+  const currentProjectKey = () => (view.startsWith("term:") ? (CZ.term.projectOf(view.slice(5)) || "home") : CZ.chats.onArchived(view) || view === "agents" ? "home" : view);
   const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project });
   const openNew = (p) => CZ.term.open("new", p.key, { title: p.name, color: p.color, projectKey: p.key });
   // Move a chat to another project. The picker opens from the chat's ⋯ menu.
@@ -390,6 +395,7 @@ const CZ = (() => {
       CZ.term.hide();
       if (view === "home") renderHome();
       else if (CZ.chats.onArchived(view)) $("main").innerHTML = CZ.chats.archivedPage();
+      else if (view === "agents") $("main").innerHTML = CZ.agents.page();
       else renderProject(proj(view));
     }
     CZ.term.renderTabs();
@@ -453,7 +459,7 @@ const CZ = (() => {
   $("q").addEventListener("input", (e) => { query = e.target.value.trim().toLowerCase(); if (window.CZSearch) CZSearch.query(e.target.value); render(); });
 
   async function load(isRefresh) {
-    if (isRefresh) { CZ.memory.reset(); gitPage.key = null; }
+    if (isRefresh) { CZ.memory.reset(); CZ.agents.reset(); gitPage.key = null; }
     try {
       const d = await (isRefresh ? api.refresh() : api.get());
       if (d) { data = d; if (!data.now) data.now = Date.now(); }

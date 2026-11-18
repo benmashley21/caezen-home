@@ -125,7 +125,9 @@
     const stateText = s.status === "signin" ? "Sign in to Claude Code to see usage"
       : s.status === "unavailable" && !hasReading ? "Usage unavailable" : s.status === "checking" ? "Checking usage…" : "";
     const tag = stateText ? `<span class="ustate" title="${esc(s.message || stateText)}">${esc(stateText)}</span>` : "";
-    const updated = hasReading ? `Usage updated ${ago(s.updated_at, now)}` : "";
+    // Says where the figures came from: Claude Code's status line, or the usage service (see caezen_usage's source_label).
+    const from = s.source_label ? `Usage ${s.source_label}` : "Usage updated";
+    const updated = hasReading ? `${from}, ${ago(s.updated_at, now)}` : "";
     const retrying = hasReading && s.status !== "ok" ? " · the last request failed, retrying later" : "";
     btn.title = [s.message, updated + retrying, "Click for model usage"].filter(Boolean).join(" · ");
     btn.innerHTML = `<span class="uwrap${s.stale ? " dim" : ""}">${bannerPills(s, now).join("")}</span>${tag}${todayHint()}`;

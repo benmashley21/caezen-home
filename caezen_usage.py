@@ -6,6 +6,9 @@ payload is parsed tolerantly: any key whose value has a utilization number is a 
 
 UsageMonitor holds the last reading. A poll that fails keeps the last good windows, with their age. The endpoint
 rate-limits (429 or 503): the monitor honours Retry-After, else backs off, and polls again only when it may.
+
+The reading comes from the usage feed first (caezen_usage_feed: Claude Code's status line). While that feed is
+fresh the endpoint is not asked at all; once it is stale, the endpoint is asked at most every POLL_SECONDS.
 """
 import email.utils
 import json
@@ -19,11 +22,17 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
+from caezen_usage_feed import FEED_FRESH_MS
+
 log = logging.getLogger("caezen_usage")
 
 CREDENTIALS = Path.home() / ".claude" / ".credentials.json"
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
-POLL_SECONDS = 300  # the background poll: every five minutes
+POLL_SECONDS = 1800  # the usage endpoint is asked at most every thirty minutes, and only while the feed is stale
+FEED_CHECK_SECONDS = 30  # the feed file is looked at this often (a stat; a read only when it changed)
+SOURCE_FEED, SOURCE_ENDPOINT = "claude code", "usage service"
+SOURCE_LABELS = {SOURCE_FEED: "from Claude Code's status line", SOURCE_ENDPOINT: "from Anthropic usage service"}
+FEED_NOTICE = "Claude Code's status line is supplying the figures"
 BACKOFF_SECONDS = (120, 240, 480, 900)  # after failures with no Retry-After: 2, 4, 8, then 15 minutes
 RETRY_STATUSES = (429, 503)  # the endpoint is asking for less traffic
 STALE_MS = 30 * 60 * 1000  # a reading older than this is dimmed on the page
@@ -252,24 +261,32 @@ def _redact(text: str, tokens: list) -> str:
 class UsageMonitor:
     """Holds the last usage reading and refreshes it. Refreshes never overlap; reads never wait on the network."""
 
-    def __init__(self, *, read_token=read_access_token, fetch=fetch_usage, now_ms=None, interval=POLL_SECONDS):
+    def __init__(self, *, read_token=read_access_token, fetch=fetch_usage, now_ms=None, interval=POLL_SECONDS,
+                 feed=None):
         self._read_token = read_token
         self._fetch = fetch
         self._now = now_ms or (lambda: int(time.time() * 1000))
         self._interval = interval
+        self._feed = feed  # anything with poll() -> (windows, received ms) or None: a caezen_usage_feed.FeedWatch
+        self._feed_at = None  # ms: when the feed's latest reading was received
+        self._next_poll = 0  # ms: the endpoint may be asked again from then
         self._poll_lock = threading.Lock()   # one poll at a time
         self._state_lock = threading.Lock()  # guards the fields below, so a read never waits for a poll
         self._status, self._message = "checking", "Checking usage…"
-        self._good = None  # (windows, updated_at in ms) from the last successful poll
+        self._good = None  # (windows, updated_at in ms, source) from the last reading
         self._failures = 0  # failed polls in a row, for the backoff
         self._retry_until = 0  # ms: a Retry-After the endpoint gave; a manual refresh waits until then
-        self._wait = interval  # seconds the background thread sleeps before its next poll
+        self._wait = interval  # seconds the endpoint waits after a poll, before the next one may be asked
         self._thread = None
         self._stop = threading.Event()
 
     def refresh(self, manual: bool = False) -> str:
         """Asks the endpoint once. A manual refresh inside a Retry-After window asks nothing and returns the notice
-        "Claude asked to wait N min"; otherwise the notice is "" and a request was made."""
+        "Claude asked to wait N min"; otherwise the notice is "" and a request was made. While the feed is fresh
+        nothing is asked: the notice says the status line is supplying the figures."""
+        self._adopt_feed()
+        if self._feed_fresh():
+            return FEED_NOTICE if manual else ""
         if manual:
             minutes = self.manual_wait_minutes()
             if minutes:
@@ -297,8 +314,37 @@ class UsageMonitor:
                 self._record("unavailable", "Usage unavailable (unexpected error)")
             else:
                 self._succeeded()
-                self._record("ok", "", good=(windows, self._now()))
+                self._record("ok", "", good=(windows, self._now(), SOURCE_ENDPOINT))
+            with self._state_lock:
+                self._next_poll = self._now() + max(self._interval, self._wait) * 1000
         return ""
+
+    def tick(self) -> None:
+        """One step of the background loop: adopt a changed feed, and ask the endpoint only when the feed is not fresh
+        and the endpoint may be asked again."""
+        self._adopt_feed()
+        with self._state_lock:
+            due = self._now() >= self._next_poll
+        if due and not self._feed_fresh():
+            self.refresh()
+
+    def _adopt_feed(self) -> None:
+        """Takes a feed reading that is newer than the reading held. An older feed never replaces a newer reading."""
+        reading = self._feed.poll() if self._feed is not None else None
+        if reading is None:
+            return
+        rate_limits, received = reading
+        with self._state_lock:
+            if self._feed_at is None or received > self._feed_at:
+                self._feed_at = received
+            good = self._good
+        if good is None or received > good[1]:
+            self._record("ok", "", good=(parse_windows(rate_limits), received, SOURCE_FEED))
+
+    def _feed_fresh(self) -> bool:
+        with self._state_lock:
+            at = self._feed_at
+        return at is not None and self._now() - at <= FEED_FRESH_MS
 
     def _back_off(self, now: int, retry_after) -> None:
         """A Retry-After sets the wait and the manual window; otherwise the wait doubles from two minutes, to fifteen."""
@@ -361,8 +407,10 @@ class UsageMonitor:
             seconds = None if w["resets_at"] is None else (parse_iso_ms(w["resets_at"]) - now) / 1000
             windows.append({**w, "resets_in": format_resets_in(seconds)})
         updated = good[1] if good else None
+        source = good[2] if good else None
         return {"ok": status == "ok", "status": status, "message": message, "updated_at": updated, "windows": windows,
-                "stale": updated is not None and now - updated > STALE_MS}  # a reading over 30 minutes old is dimmed
+                "stale": updated is not None and now - updated > STALE_MS,  # a reading over 30 minutes old is dimmed
+                "source": source, "source_label": SOURCE_LABELS.get(source)}
 
     def start(self) -> None:
         """Polls now, then every interval seconds, on a daemon thread. A second call does nothing."""
@@ -376,6 +424,7 @@ class UsageMonitor:
         self._stop.set()
 
     def _run(self) -> None:
+        check = min(FEED_CHECK_SECONDS, self._interval)
         while not self._stop.is_set():
-            self.refresh()
-            self._stop.wait(self.wait_seconds())
+            self.tick()
+            self._stop.wait(check)

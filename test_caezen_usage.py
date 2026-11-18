@@ -305,7 +305,7 @@ def test_a_poll_before_any_reading_says_checking():
 
 def test_start_polls_on_a_background_thread_and_stop_ends_it():
     fetch = fake_fetch(*[(200, payload())] * 50)
-    m = UsageMonitor(read_token=sequence(*[SENTINEL] * 50), fetch=fetch, now_ms=lambda: NOW, interval=0.01)
+    m = UsageMonitor(read_token=sequence(*[SENTINEL] * 50), fetch=fetch, now_ms=lambda: int(time.time() * 1000), interval=0.01)
     m.start()
     m.start()  # a second start does not add a thread
     deadline = time.time() + 5

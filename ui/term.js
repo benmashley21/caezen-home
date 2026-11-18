@@ -139,8 +139,18 @@
 
   // ----- actions -----
 
+  // The live tab for a chat or project, if one is open: focusExisting callers show it rather than attach again.
+  function tabFor(kind, ident) {
+    for (const tab of tabs.values()) if (tab.kind === kind && tab.ident === ident && !tab.ended) return tab;
+    return null;
+  }
+
   async function open(kind, ident, meta) {
     // kind "chat": ident is the chat id. kind "new": ident is the project key.
+    if (meta.focusExisting) {
+      const existing = tabFor(kind, ident);
+      if (existing) { CZ.setView(`term:${existing.sid}`); CZ.render(); return; }
+    }
     let r;
     if (CZ.isApp()) {
       r = await window.pywebview.api.term_open(kind, ident);
@@ -288,5 +298,5 @@
     new ResizeObserver(scheduleResize).observe($("termwrap"));
   }
 
-  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf };
+  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor };
 })();

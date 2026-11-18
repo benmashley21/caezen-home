@@ -34,6 +34,19 @@ const CZAlerts = (() => {
     if (row) row.outerHTML = needsHtml();
   }
 
+  // Open on a Needs row: the chat in an in-app terminal tab (re-using its tab if one is open), never a Windows Terminal window.
+  function openNeed(sid) {
+    const chat = chatOf(sid);
+    const row = needs().find((r) => r.sid === sid);
+    const project = chat && CZ.getData().projects.find((p) => p.key === chat.project);
+    CZ.term.open("chat", sid, {
+      title: (chat && chat.title) || (row && row.title) || "Chat",
+      color: project && project.color,
+      projectKey: chat && chat.project,
+      focusExisting: true,
+    });
+  }
+
   function markDots() {
     const count = {};
     needs().forEach((r) => {
@@ -126,7 +139,7 @@ const CZAlerts = (() => {
     document.addEventListener("keydown", (e) => { if (e.key === "Escape") openGear(false); });
     document.addEventListener("click", (e) => {
       const open = e.target.closest("[data-need-open]");
-      if (open) { CZ.api.open({ id: open.dataset.needOpen, title: "" }).then((r) => CZ.run(Promise.resolve(r))); return; }
+      if (open) { openNeed(open.dataset.needOpen); return; }
       const dismiss = e.target.closest("[data-need-dismiss]");
       if (dismiss) call("dismiss_need", dismiss.dataset.needDismiss).then(() => poll());
     });

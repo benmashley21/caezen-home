@@ -21,6 +21,7 @@ from caezen_app_git import GitActions
 from caezen_app_health import HealthActions
 from caezen_app_memory_write import MemoryWriteActions
 from caezen_app_projects import ProjectActions
+from caezen_app_relocate import RelocateActions
 from caezen_app_search import SearchActions
 from caezen_app_startup import StartupActions
 from caezen_app_tasks import TaskActions
@@ -117,7 +118,7 @@ def _project_json(p: Project) -> dict:
 
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
-          ChatActions, AlertActions, TaskActions):
+          ChatActions, AlertActions, TaskActions, RelocateActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
@@ -296,8 +297,12 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         """(claude args, folder, title, attached) for a chat: attach if it is live, else resume."""
         _, snap = self._current()
         chat = next((c for c in snap.chats if c.id == chat_id), None)
-        if chat is None:
-            raise ActionError("Couldn't find that chat. Try Refresh.")
+        if chat is None:  # a live background chat with no chat row: its job record is enough to attach it
+            job = snap.jobs.get(chat_id)
+            if job is None or not job.running or not SAFE_ID.match(job.short_id):
+                raise ActionError("Couldn't find that chat. Try Refresh.")
+            cwd = job.cwd if _isdir(job.cwd) else str(Path.home())
+            return ["attach", job.short_id], cwd, job.name.strip() or f"Background chat {job.short_id}", True
         live = snap.live.get(chat.id)
         if live is not None and live.short_id:
             if not SAFE_ID.match(live.short_id):
@@ -335,7 +340,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         if not claude:
             raise ActionError("claude was not found on PATH.")
         try:
-            session = self._terms.start(kind, title, [claude, *args], cwd, attached=attached, ident=ident)
+            session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident)
         except Exception as exc:
             log.exception("could not start claude in a terminal")
             raise ActionError(f"Couldn't start Claude Code: {exc}") from exc
@@ -434,7 +439,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             "wt.exe", "-w", "0", "nt", "--title", _tab_title(title), "--suppressApplicationTitle",
             "-d", cwd, "pwsh", "-NoLogo", "-NoExit", "-Command", command,
         ]
-        self._launch(argv, cwd=cwd)
+        self._launch(argv, cwd=self._trusted(cwd))
 
     def _launch(self, argv: list, cwd: str = None) -> None:
         log.info("launch %s", argv[0])
@@ -467,6 +472,7 @@ def main() -> int:
         term_server = None
     api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server,
               git=GitCache(), health=HealthCache(), startup=Startup(*default_paths()), sync=sync)
+    api._trust_projects_at_start()  # underscore: not published to the page
     api._start_usage_polling()  # underscore: not published to the page
     api._start_alerts(ToastNotifier(ICON_PATH).show)  # the 30 s job poll and the usage toasts
     window = webview.create_window(

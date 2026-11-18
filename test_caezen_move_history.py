@@ -204,12 +204,12 @@ def test_a_copy_that_fails_midway_is_removed_by_undo_and_a_retry_is_not_blocked(
     match = find_matches(root, [(OLD, NEW)])[0]
     real_copy = history._copy_jsonl
 
-    def disk_full_on_the_subagent_file(s, d, renames):
+    def disk_full_on_the_subagent_file(s, d, renames, exact=False):
         if s.name == "agent.jsonl":
             with open(long_path(d), "wb") as fh:
                 fh.write(b'{"partial"')  # a torn line, left behind by the failed write
             raise OSError(28, "disk full")
-        return real_copy(s, d, renames)
+        return real_copy(s, d, renames, exact)
 
     monkeypatch.setattr(history, "_copy_jsonl", disk_full_on_the_subagent_file)
     undo = Undo()

@@ -4,8 +4,10 @@ The access token is read from Claude Code's credentials file for each request. I
 returned, and every message built from a failure is scrubbed of it. The endpoint is undocumented, so the
 payload is parsed tolerantly: any key whose value has a utilization number is a window.
 
-UsageMonitor holds the last reading. A poll that fails keeps the last good windows, with their age.
+UsageMonitor holds the last reading. A poll that fails keeps the last good windows, with their age. The endpoint
+rate-limits (429 or 503): the monitor honours Retry-After, else backs off, and polls again only when it may.
 """
+import email.utils
 import json
 import logging
 import math
@@ -21,7 +23,10 @@ log = logging.getLogger("caezen_usage")
 
 CREDENTIALS = Path.home() / ".claude" / ".credentials.json"
 USAGE_URL = "https://api.anthropic.com/api/oauth/usage"
-POLL_SECONDS = 60
+POLL_SECONDS = 300  # the background poll: every five minutes
+BACKOFF_SECONDS = (120, 240, 480, 900)  # after failures with no Retry-After: 2, 4, 8, then 15 minutes
+RETRY_STATUSES = (429, 503)  # the endpoint is asking for less traffic
+STALE_MS = 30 * 60 * 1000  # a reading older than this is dimmed on the page
 TIMEOUT_SECONDS = 15
 SIGN_IN_MESSAGE = "Sign in to Claude Code to see usage"
 EXPIRED_MESSAGE = "Claude Code needs to refresh its sign-in — open Claude Code"
@@ -48,6 +53,32 @@ class SignInExpired(SignInNeeded):
 
 class UsageUnavailable(Exception):
     """The endpoint gave no usable answer. The message is user-facing and never holds a token."""
+
+
+class RateLimited(UsageUnavailable):
+    """The endpoint answered 429 or 503. retry_after is the seconds it asked us to wait, or None when it said nothing."""
+
+    def __init__(self, message: str, retry_after=None):
+        super().__init__(message)
+        self.retry_after = retry_after
+
+
+def parse_retry_after(value, now_s: float):
+    """Seconds to wait for a Retry-After value: a number of seconds, or an HTTP date. None when it is neither."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    if text.isdigit():
+        return int(text)
+    try:
+        when = email.utils.parsedate_to_datetime(text)
+    except (TypeError, ValueError):
+        return None
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    return max(0, int(when.timestamp() - now_s))
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -89,6 +120,8 @@ def fetch_usage(token: str, timeout: float = TIMEOUT_SECONDS) -> tuple:
     except urllib.error.HTTPError as exc:
         if 300 <= exc.code < 400:
             raise UsageUnavailable("unexpected redirect") from None
+        if exc.code in RETRY_STATUSES:
+            raise RateLimited(f"HTTP {exc.code}", parse_retry_after((exc.headers or {}).get("Retry-After"), time.time())) from None
         return exc.code, None
     except (urllib.error.URLError, OSError) as exc:  # URLError and socket timeouts are both OSErrors
         reason = getattr(exc, "reason", None) or exc
@@ -228,25 +261,72 @@ class UsageMonitor:
         self._state_lock = threading.Lock()  # guards the fields below, so a read never waits for a poll
         self._status, self._message = "checking", "Checking usage…"
         self._good = None  # (windows, updated_at in ms) from the last successful poll
+        self._failures = 0  # failed polls in a row, for the backoff
+        self._retry_until = 0  # ms: a Retry-After the endpoint gave; a manual refresh waits until then
+        self._wait = interval  # seconds the background thread sleeps before its next poll
         self._thread = None
         self._stop = threading.Event()
 
-    def refresh(self) -> None:
+    def refresh(self, manual: bool = False) -> str:
+        """Asks the endpoint once. A manual refresh inside a Retry-After window asks nothing and returns the notice
+        "Claude asked to wait N min"; otherwise the notice is "" and a request was made."""
+        if manual:
+            minutes = self.manual_wait_minutes()
+            if minutes:
+                return f"Claude asked to wait {minutes} min"
         with self._poll_lock:
             tokens = []  # every token read this time, so a message can be scrubbed of them
+            now = self._now()
             try:
                 windows = self._poll(tokens)
             except SignInNeeded as exc:
                 self._record("signin", str(exc), good=None)
+            except RateLimited as exc:
+                message = _redact(str(exc), tokens) or "unexpected reply"
+                log.warning("usage unavailable: %s", message)
+                self._back_off(now, exc.retry_after)
+                self._record("unavailable", f"Usage unavailable ({message})")
             except UsageUnavailable as exc:
                 message = _redact(str(exc), tokens) or "unexpected reply"
                 log.warning("usage unavailable: %s", message)
+                self._back_off(now, None)
                 self._record("unavailable", f"Usage unavailable ({message})")
             except Exception as exc:  # the type only: the text of an unexpected error could hold anything
                 log.error("usage poll failed: %s", type(exc).__name__)
+                self._back_off(now, None)
                 self._record("unavailable", "Usage unavailable (unexpected error)")
             else:
+                self._succeeded()
                 self._record("ok", "", good=(windows, self._now()))
+        return ""
+
+    def _back_off(self, now: int, retry_after) -> None:
+        """A Retry-After sets the wait and the manual window; otherwise the wait doubles from two minutes, to fifteen."""
+        with self._state_lock:
+            self._failures += 1
+            if retry_after:
+                self._wait = retry_after
+                self._retry_until = now + retry_after * 1000
+            else:
+                self._wait = BACKOFF_SECONDS[min(self._failures, len(BACKOFF_SECONDS)) - 1]
+
+    def _succeeded(self) -> None:
+        with self._state_lock:
+            self._failures = 0
+            self._retry_until = 0
+            self._wait = self._interval
+
+    def wait_seconds(self) -> float:
+        """How long the background thread sleeps before its next poll."""
+        with self._state_lock:
+            return self._wait
+
+    def manual_wait_minutes(self) -> int:
+        """Minutes left in a Retry-After window (rounded up), or 0 when a manual refresh may ask now."""
+        with self._state_lock:
+            until = self._retry_until
+        left = until - self._now()
+        return math.ceil(left / 60_000) if left > 0 else 0
 
     def _poll(self, tokens: list) -> list:
         token = self._read_token()
@@ -258,6 +338,8 @@ class UsageMonitor:
             status, body = self._fetch(token)
             if status in AUTH_REFUSED:
                 raise SignInNeeded(SIGN_IN_MESSAGE)
+        if status in RETRY_STATUSES:
+            raise RateLimited(f"HTTP {status}")
         if status != 200:
             raise UsageUnavailable(f"HTTP {status}")
         if not isinstance(body, dict):
@@ -278,8 +360,9 @@ class UsageMonitor:
         for w in good[0] if good else []:
             seconds = None if w["resets_at"] is None else (parse_iso_ms(w["resets_at"]) - now) / 1000
             windows.append({**w, "resets_in": format_resets_in(seconds)})
-        return {"ok": status == "ok", "status": status, "message": message,
-                "updated_at": good[1] if good else None, "windows": windows}
+        updated = good[1] if good else None
+        return {"ok": status == "ok", "status": status, "message": message, "updated_at": updated, "windows": windows,
+                "stale": updated is not None and now - updated > STALE_MS}  # a reading over 30 minutes old is dimmed
 
     def start(self) -> None:
         """Polls now, then every interval seconds, on a daemon thread. A second call does nothing."""
@@ -295,4 +378,4 @@ class UsageMonitor:
     def _run(self) -> None:
         while not self._stop.is_set():
             self.refresh()
-            self._stop.wait(self._interval)
+            self._stop.wait(self.wait_seconds())

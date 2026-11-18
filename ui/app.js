@@ -371,7 +371,8 @@ const CZ = (() => {
   // Move a chat to another project. The picker opens from the chat's ⋯ menu.
   const moveChat = (anchorEl, c) => {
     const { act, idle, misc } = ordered();
-    showMenu(anchorEl, "Move to project", flatten([...act, ...idle, ...misc]).filter((p) => p.key !== c.project), (p) => run(api.move(c, p)).then(render));
+    showMenu(anchorEl, "Move to project", flatten([...act, ...idle, ...misc]).filter((p) => p.key !== c.project),
+      (p) => CZ.chats.moveTo(c, p, () => run(api.move(c, p)).then(render)));
   };
 
   function render() {

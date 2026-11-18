@@ -76,6 +76,8 @@ class Job:
     short_id: str
     status: str  # "busy" or "idle" while the session is alive; "" once it has finished
     state: str  # e.g. "working", "blocked", "done"
+    name: str = ""  # the job's name, which is its title when the transcript has no prompt
+    cwd: str = ""  # the folder the job runs in: where Open resumes or attaches it
 
     @property
     def running(self) -> bool:
@@ -196,8 +198,9 @@ def ago(mtime_ms: int, now_ms: int) -> str:
     return f"{when.day} {when:%b}"
 
 
-def load_chats(run: Runner = subprocess.run) -> tuple:
-    """Returns (chats newest first, error or None). Runs the existing list_chats.py helper."""
+def load_chats(run: Runner = subprocess.run, jobs: dict = None) -> tuple:
+    """Returns (chats newest first, error or None). Runs the existing list_chats.py helper. jobs (session id -> Job)
+    names a background chat that has no prompt, and gives its folder when the helper has none."""
     cmd = [sys.executable, "-I", str(CHAT_HELPER), str(CLAUDE_PROJECTS), str(CHAT_CACHE)]
     try:
         proc = run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
@@ -212,19 +215,25 @@ def load_chats(run: Runner = subprocess.run) -> tuple:
         return [], "Chat list was not valid JSON"
     if not isinstance(rows, list):
         return [], "Chat list was not a JSON array"
+    jobs = jobs or {}
     chats = []
     for row in rows:
         if not isinstance(row, dict):
             continue
-        title = str(row.get("title") or "").strip()
         cid = str(row.get("id") or "")
-        if not cid or not title or title.casefold() == SELF_TITLE.casefold():
-            continue
+        job = jobs.get(cid)
         try:
             mtime, msgs = int(row.get("mtime") or 0), int(row.get("msgs") or 0)
         except (TypeError, ValueError):
             continue
-        chats.append(Chat(cid, title, mtime, msgs, str(row.get("cwd") or "")))
+        # A chat counts with a real prompt. With none, only a background job's record can list it, under its name.
+        if not cid or (msgs < 1 and job is None):
+            continue
+        title = str(row.get("title") or "").strip() or (job.name.strip() if job else "")
+        if not title or title.casefold() == SELF_TITLE.casefold():
+            continue
+        cwd = str(row.get("cwd") or "") or (job.cwd if job else "")
+        chats.append(Chat(cid, title, mtime, msgs, cwd))
     return chats, None
 
 
@@ -248,7 +257,8 @@ def load_live(run: Runner = subprocess.run) -> tuple:
     for row in rows if isinstance(rows, list) else []:
         if isinstance(row, dict) and row.get("kind") == "background" and row.get("sessionId"):
             sid = str(row["sessionId"])
-            job = Job(str(row.get("id") or ""), str(row.get("status") or ""), str(row.get("state") or ""))
+            job = Job(str(row.get("id") or ""), str(row.get("status") or ""), str(row.get("state") or ""),
+                      name=str(row.get("name") or ""), cwd=str(row.get("cwd") or ""))
             jobs[sid] = job
             if job.running:
                 live[sid] = Live(job.short_id, job.status)
@@ -256,8 +266,8 @@ def load_live(run: Runner = subprocess.run) -> tuple:
 
 
 def load_snapshot() -> Snapshot:
-    chats, chat_err = load_chats()
     live, jobs, live_err = load_live()
+    chats, chat_err = load_chats(jobs=jobs)  # the job records name the background chats with no prompt
     return Snapshot(chats=chats, live=live, jobs=jobs, errors=[e for e in (chat_err, live_err) if e])
 
 

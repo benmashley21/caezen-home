@@ -1,6 +1,7 @@
 /* Usage in the top banner: Claude's session and weekly limits, and a popover that breaks tokens down by model.
-   Python reads the limits every minute and keeps the last good reading; this page asks for it every 30 seconds
-   and works out the countdowns itself. In the preview, sample numbers stand in. */
+   Python reads the limits every five minutes, backs off when the endpoint rate-limits, and keeps the last good reading;
+   this page looks at that reading every 30 seconds and works out the countdowns itself. In the preview, sample numbers
+   stand in. */
 (() => {
   const CZ = window.CZ;
   const $ = CZ.$;
@@ -13,7 +14,8 @@
   const METRIC_KEY = "caezen.usageMetric";
   const MAX_PILLS = 4;  // banner limits; Session and Week always show, and any bar at 70% or more
   const FOOTNOTE = "Estimated: each model's tokens weighted by its API price. Anthropic doesn't publish the exact subscription weighting.";
-  const state = { snap: null, win: "session", metric: loadMetric(), mix: null, today: null, mixSeq: 0, lastPoll: 0 };
+  const state = { snap: null, win: "session", metric: loadMetric(), mix: null, today: null, mixSeq: 0, lastRequest: 0 };
+  const FOCUS_REFRESH_MS = 2 * MIN;  // coming back to the window asks the endpoint only if the last request is this old
 
   // The app calls Python; the preview answers with sample numbers.
   const call = (name, args, sample) => (CZ.isApp() ? window.pywebview.api[name](...args) : Promise.resolve(sample()));
@@ -117,13 +119,16 @@
     const s = state.snap;
     const now = Date.now();
     if (!s) { btn.innerHTML = `<span class="ustate">Checking usage…</span>`; return; }
-    const stale = s.status !== "ok";
+    // The last good reading stays on screen through a failed poll; "Usage unavailable" shows only when there is none.
+    // Pills dim once that reading is older than 30 minutes.
+    const hasReading = !!s.updated_at;
     const stateText = s.status === "signin" ? "Sign in to Claude Code to see usage"
-      : s.status === "unavailable" ? "Usage unavailable" : s.status === "checking" ? "Checking usage…" : "";
+      : s.status === "unavailable" && !hasReading ? "Usage unavailable" : s.status === "checking" ? "Checking usage…" : "";
     const tag = stateText ? `<span class="ustate" title="${esc(s.message || stateText)}">${esc(stateText)}</span>` : "";
-    const updated = s.updated_at ? `Usage updated ${ago(s.updated_at, now)}` : "";
-    btn.title = [s.message, updated, "Click for model usage"].filter(Boolean).join(" · ");
-    btn.innerHTML = `<span class="uwrap${stale ? " dim" : ""}">${bannerPills(s, now).join("")}</span>${tag}${todayHint()}`;
+    const updated = hasReading ? `Usage updated ${ago(s.updated_at, now)}` : "";
+    const retrying = hasReading && s.status !== "ok" ? " · the last request failed, retrying later" : "";
+    btn.title = [s.message, updated + retrying, "Click for model usage"].filter(Boolean).join(" · ");
+    btn.innerHTML = `<span class="uwrap${s.stale ? " dim" : ""}">${bannerPills(s, now).join("")}</span>${tag}${todayHint()}`;
   }
 
   function renderMix() {
@@ -170,12 +175,14 @@
     } catch (e) { /* the hint stays as it was */ }
   }
 
-  // Asks for the reading: refresh=true also makes Python poll the endpoint now.
+  // Asks for the reading: refresh=true also makes Python ask the endpoint now, unless it asked us to wait (then the
+  // reply carries a notice, shown as a toast).
   async function poll(refresh) {
-    state.lastPoll = Date.now();
+    if (refresh) state.lastRequest = Date.now();
     try {
       const snap = await call(refresh ? "usage_refresh" : "usage", [], sampleUsage);
       if (snap) { state.snap = snap; renderBanner(); }
+      if (snap && snap.notice) CZ.toast(snap.notice);
     } catch (e) { /* keep the last reading on screen */ }
   }
 
@@ -216,8 +223,8 @@
   });
   document.addEventListener("click", (e) => { if (!e.target.closest("#usage")) setOpen(false); });
   document.addEventListener("keydown", (e) => { if (e.key === "Escape") setOpen(false); });
-  // Coming back to the window: refresh if the last look is more than 30 seconds old.
-  window.addEventListener("focus", () => { if (Date.now() - state.lastPoll > 30000) poll(true); });
+  // Coming back to the window asks the endpoint only when the last request is at least two minutes old.
+  window.addEventListener("focus", () => { if (Date.now() - state.lastRequest > FOCUS_REFRESH_MS) poll(true); });
 
   const start = () => {
     buildPopover();

@@ -144,6 +144,38 @@ def mark_trusted(config: Path, folder: str) -> bool:
     return True
 
 
+def is_trusted(config: Path, folder: str) -> bool:
+    """True when Claude Code's config marks folder trusted. A missing or unreadable config is not trusted."""
+    try:
+        data = json.loads(Path(config).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    projects = data.get("projects") if isinstance(data, dict) else None
+    if not isinstance(projects, dict):
+        return False
+    wanted = Path(folder).as_posix().casefold()
+    row = next((v for k, v in projects.items() if str(k).casefold() == wanted), None)
+    return isinstance(row, dict) and row.get("hasTrustDialogAccepted") is True
+
+
+def ensure_trusted(config: Path, folder: str, home: Path) -> bool:
+    """Marks folder trusted, so a chat there does not ask. Returns True when it is trusted afterwards.
+
+    The home folder is never marked: Claude Code does not keep trust for it. Nothing is written when the folder
+    is already trusted. The written flag is read back, so a rewrite by Claude Code that drops it is logged.
+    """
+    if not folder or norm_folder(folder) == norm_folder(str(home)):
+        return False
+    if is_trusted(config, folder):
+        return True
+    if not mark_trusted(config, folder):
+        return False
+    if not is_trusted(config, folder):
+        log.warning("folder trust for %s did not stick in %s", folder, config)
+        return False
+    return True
+
+
 def _clean_field(field: str, value):
     if field == "name":
         name = " ".join(str(value or "").split())
@@ -228,6 +260,11 @@ class ProjectStore:
         self._claude_config = Path(claude_config) if claude_config else None  # None: leave trust alone
         self._which = which
         self._run = run
+
+    @property
+    def claude_config(self) -> Path | None:
+        """Claude Code's config, where folder trust is kept; None when this session leaves trust alone."""
+        return self._claude_config
 
     def rows_as_projects(self) -> list:
         return load_projects(self.path)

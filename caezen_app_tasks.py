@@ -33,7 +33,7 @@ class TaskActions:
         if not claude:
             return _refused("claude was not found on PATH.")
         title = task_title(project.name, text)
-        ok, message = run_claude(self._claude_run, bg_argv(claude, title, text), cwd=project.path)
+        ok, message = run_claude(self._claude_run, bg_argv(claude, title, text), cwd=self._trusted(project.path))
         if not ok:
             return _refused(message)
         return {"ok": True, "message": f"Started “{title}” — it'll show here and in Claude's ← list",

@@ -35,9 +35,19 @@ class HistoryMatch:
     new: str
 
 
-def rewrite_line(text: str, renames) -> tuple:
-    """(line, changed). Only "cwd" string values under a moved folder change; the rest of the line is kept."""
+def _map_exact(value: str, renames) -> str:
+    """value, moved only when it is exactly one of the old folders (case-insensitive). A folder below it is not moved."""
+    for old, new in renames:
+        if clean(value).lower() == clean(old).lower():
+            return clean(new)
+    return value
+
+
+def rewrite_line(text: str, renames, exact: bool = False) -> tuple:
+    """(line, changed). Only "cwd" string values under a moved folder change; the rest of the line is kept.
+    With exact=True a value changes only when it equals an old folder, so a folder below it is left alone."""
     changed = False
+    mapping = _map_exact if exact else map_under
 
     def repl(match):
         nonlocal changed
@@ -45,7 +55,7 @@ def rewrite_line(text: str, renames) -> tuple:
             value = json.loads('"' + match.group(2) + '"')
         except ValueError:
             return match.group(0)
-        mapped = map_under(value, renames)
+        mapped = mapping(value, renames)
         if mapped == value:
             return match.group(0)
         changed = True
@@ -139,12 +149,12 @@ def conflicts(match: HistoryMatch) -> list:
             if kind != "dir" and os.path.exists(long_path(match.dst / rel))]
 
 
-def _copy_jsonl(src: Path, dst: Path, renames) -> None:
+def _copy_jsonl(src: Path, dst: Path, renames, exact: bool = False) -> None:
     count = 0
     with open(long_path(src), "rb") as fin, open(long_path(dst), "wb") as fout:
         for raw in fin:
             count += 1
-            text, did = rewrite_line(raw.decode("utf-8", "surrogateescape"), renames)
+            text, did = rewrite_line(raw.decode("utf-8", "surrogateescape"), renames, exact)
             if did:
                 try:
                     json.loads(text)
@@ -157,7 +167,7 @@ def _copy_jsonl(src: Path, dst: Path, renames) -> None:
         raise HistoryError(f"{src.name} came out with {written} lines, not {count}")
 
 
-def _copy_tree(src: Path, dst: Path, renames, created: list, sizes: dict) -> None:
+def _copy_tree(src: Path, dst: Path, renames, created: list, sizes: dict, exact: bool = False) -> None:
     """Copies src into dst. Each destination is recorded in created before it is written, so a copy that fails
     part-way (a torn file included) is still removed by the undo."""
     for entry in os.scandir(long_path(src)):
@@ -169,10 +179,10 @@ def _copy_tree(src: Path, dst: Path, renames, created: list, sizes: dict) -> Non
             if not os.path.exists(long_path(d)):
                 created.append(d)
                 os.mkdir(long_path(d))
-            _copy_tree(s, d, renames, created, sizes)
+            _copy_tree(s, d, renames, created, sizes, exact)
         elif entry.name.endswith(".jsonl"):
             created.append(d)
-            _copy_jsonl(s, d, renames)
+            _copy_jsonl(s, d, renames, exact)
             sizes[norm_key(s)] = (os.stat(long_path(s)).st_size, os.stat(long_path(d)).st_size, d)
         else:
             created.append(d)

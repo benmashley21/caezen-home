@@ -1,8 +1,10 @@
 """List Claude Code chats for the Caezen Home pane.
 
 Usage: python -I list_chats.py <projects dir> <cache file>
-Prints a JSON array, newest first: {id, title, mtime, msgs, cwd}.
-Titles are cached by file size + mtime, so only changed transcripts are re-read.
+Prints a JSON array, newest first: {id, title, mtime, msgs, cwd}. Rows with no real prompt and no title are
+included too; caezen_data decides which of them to list (a background chat keeps its job name).
+Titles are cached by file size + mtime, so only changed transcripts are re-read. CACHE_VERSION is part of the
+cache key: bump it whenever scan() changes, so every cached title is read again.
 """
 import glob
 import json
@@ -10,6 +12,19 @@ import os
 import sys
 
 TITLE_KEYS = ('"custom-title"', '"ai-title"', '"summary"')
+CACHE_VERSION = "2"
+OBSERVER_FOLDER = ".claude-mem"  # the app's own observer sessions run here; they are never listed
+
+
+def is_observer(cwd, home):
+    """True when cwd is the observer folder under home, or inside it. A sibling such as .claude-memory is not."""
+    if not cwd:
+        return False
+    def norm(path):
+        return path.replace("/", "\\").rstrip("\\").casefold()
+    target = norm(os.path.join(home, OBSERVER_FOLDER))
+    here = norm(cwd)
+    return here == target or here.startswith(target + "\\")
 
 
 def scan(path):
@@ -54,13 +69,14 @@ def main():
             cache = json.load(fh)
     except (OSError, ValueError):
         cache = {}
+    home = os.path.expanduser("~")
     fresh, out = {}, []
     for path in glob.glob(os.path.join(root, "*", "*.jsonl")):
         try:
             st = os.stat(path)
         except OSError:
             continue
-        key = f"{st.st_size}:{int(st.st_mtime)}"
+        key = f"{CACHE_VERSION}:{st.st_size}:{int(st.st_mtime)}"
         hit = cache.get(path)
         data = hit["data"] if hit and hit.get("key") == key else None
         if data is None:
@@ -69,7 +85,7 @@ def main():
             except OSError:
                 continue
         fresh[path] = {"key": key, "data": data}
-        if data["msgs"] < 2 or not data["title"]:
+        if is_observer(data["cwd"], home):
             continue
         sid = os.path.splitext(os.path.basename(path))[0]
         out.append({"id": sid, "title": data["title"], "mtime": int(st.st_mtime * 1000), "msgs": data["msgs"], "cwd": data["cwd"]})

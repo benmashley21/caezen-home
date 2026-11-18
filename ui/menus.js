@@ -32,5 +32,5 @@ const CZMenus = (() => {
     { label: "Collapse all", run: () => CZ.setFolds(true) },
   ]);
 
-  window.CZMenus = { projectActions, railOptions };
+  return { projectActions, railOptions };
 })();

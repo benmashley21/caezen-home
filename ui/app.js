@@ -18,14 +18,12 @@ const CZ = (() => {
   function saveCollapsed() {
     try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed])); } catch (e) { /* in-memory only */ }
   }
-  // Project order: custom (projects.json), recent activity, or A–Z. Remembered per viewer; recent until a custom order is made.
-  const SORT_KEY = "caezen.projectSort";
-  let sortMode = (() => {
-    try { const v = localStorage.getItem(SORT_KEY); return CZSort.MODES.includes(v) ? v : "recent"; } catch (e) { return "recent"; }
-  })();
+  // Project order: custom (projects.json), recent activity, or A–Z. The app always opens on Custom, the user's own
+  // arrangement; another order picked from the Projects ⋯ menu lasts until the window closes.
+  const DEFAULT_SORT = "custom";
+  let sortMode = DEFAULT_SORT;
   function setSortMode(mode) {
-    sortMode = mode;
-    try { localStorage.setItem(SORT_KEY, mode); } catch (e) { /* not remembered */ }
+    if (CZSort.MODES.includes(mode)) sortMode = mode;
   }
   // Collapse all folds every project that has sub-projects; Expand all opens them all.
   function setFolds(collapse) {

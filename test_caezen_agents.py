@@ -327,3 +327,18 @@ def test_refuses_a_missing_file_and_an_empty_path(tmp_path):
 
     assert agent_file_path(str(home / ".claude" / "agents" / "ghost.md"), folders) is None
     assert agent_file_path("", folders) is None
+
+
+# ----- stamp: the editor refuses to save over a file that changed since the page read it -----
+
+
+def test_each_card_carries_a_stamp_that_changes_with_the_file(tmp_path):
+    folder = tmp_path / "agents"
+    path = _agent(folder / "x.md", "x", "sonnet")
+    before = scan_agents(folder)[0]["stamp"]
+
+    assert len(before) == 64 and scan_agents(folder)[0]["stamp"] == before
+
+    path.write_text(path.read_text(encoding="utf-8") + "\nmore\n", encoding="utf-8")
+
+    assert scan_agents(folder)[0]["stamp"] != before

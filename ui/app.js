@@ -308,7 +308,7 @@ const CZ = (() => {
   function renderProject(p) {
     const group = !!p.is_group;
     if (group && projTab === "memory") projTab = "chats";
-    if ((group || !p.agent_count) && projTab === "agents") projTab = "chats";
+    if ((group || !p.path) && projTab === "agents") projTab = "chats";
     const cs = subChats(p.key).filter(matches);
     const banner = !p.hidden ? "" : p.archived
       ? `<div class="banner" style="--c:${p.color}"><span>This project is archived. Its chats are hidden from Home.</span><span class="grow"></span><button class="btn primary sm" type="button" data-unarchive="${p.key}">Unarchive</button></div>`
@@ -327,7 +327,7 @@ const CZ = (() => {
     const tabs = group ? "" : `<nav class="ptabs" role="tablist" aria-label="Project sections">
         <button class="ptab" role="tab" type="button" data-ptab="chats" aria-selected="${projTab === "chats"}">Chats (${p.total_chats})</button>
         <button class="ptab" role="tab" type="button" data-ptab="memory" aria-selected="${projTab === "memory"}">Memory (${p.memory_count || 0})${p.has_claude_md ? `<span class="tdot" title="Has project instructions (CLAUDE.md)"></span>` : ""}</button>
-        ${p.agent_count ? `<button class="ptab" role="tab" type="button" data-ptab="agents" aria-selected="${projTab === "agents"}">Agents (${p.agent_count})</button>` : ""}
+        ${p.path ? `<button class="ptab" role="tab" type="button" data-ptab="agents" aria-selected="${projTab === "agents"}">Agents (${p.agent_count || 0})</button>` : ""}
       </nav>`;
     const chatList = cs.length ? `<div class="rows">${cs.map((c) => chatRow(c, c.project !== p.key)).join("")}</div>`
       : `<p class="note">${query ? `No chats match “${esc(query)}”.` : group ? "No chats yet. Start one in a sub-project, or add a folder in Edit." : "No chats yet. Use New chat to start one in this project's folder."}</p>`;

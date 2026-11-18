@@ -5,6 +5,7 @@ An agent is a Markdown file whose frontmatter has name, description, model, effo
 plugin. Nothing here writes to them. The model ladder comes from ~/.claude/scripts/set-tier.ps1, the script that
 sets each global agent's model, so the drift check compares a file with the tier it should follow.
 """
+import hashlib
 import json
 import re
 from pathlib import Path
@@ -83,13 +84,28 @@ def _tools(fields: dict, extra: dict):
 
 def _card(path, name: str, **values) -> dict:
     card = {"name": name, "description": "", "model": None, "effort": None, "tools": None, "path": str(path),
-            "body": "", "expected_model": None, "drift": False, "overrides_global": False}
+            "body": "", "expected_model": None, "drift": False, "overrides_global": False, "stamp": ""}
     card.update(values)
     return card
 
 
+def file_stamp(path) -> str:
+    """A SHA-256 of the file's bytes. The editor sends it back so a save can refuse a file changed since the page read it."""
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return ""
+
+
 def _agent_from_file(path: Path):
     """The card for one Markdown file, or None when it has no frontmatter (so it is not an agent)."""
+    card = _parsed_card(path)
+    if card is not None:
+        card["stamp"] = file_stamp(path)
+    return card
+
+
+def _parsed_card(path: Path):
     try:
         text = _read_text(path)
     except OSError as exc:

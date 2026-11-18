@@ -36,6 +36,14 @@ def test_stamp_writes_the_app_id_and_it_reads_back(tmp_path):
     assert ssa.read_app_id(lnk) == "Caezen.Home"
 
 
+def test_stamp_can_write_a_variant_app_id_for_the_new_look_window(tmp_path):
+    lnk = make_lnk(tmp_path)
+
+    ssa.stamp(lnk, "Caezen.Home.newlook")
+
+    assert ssa.read_app_id(lnk) == "Caezen.Home.newlook"
+
+
 def test_stamp_leaves_the_shortcut_target_alone(tmp_path):
     lnk = make_lnk(tmp_path)
     before = target_of(lnk)

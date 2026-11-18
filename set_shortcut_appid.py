@@ -13,13 +13,13 @@ APP_ID = "Caezen.Home"
 GPS_READWRITE = 0x00000002  # SHGetPropertyStoreFromParsingName flag
 
 
-def stamp(path: Path) -> None:
+def stamp(path: Path, app_id: str = APP_ID) -> None:
     from pythoncom import VT_LPWSTR
     from win32com.propsys import propsys, pscon
 
     store = propsys.SHGetPropertyStoreFromParsingName(
         str(path), None, GPS_READWRITE, propsys.IID_IPropertyStore)
-    store.SetValue(pscon.PKEY_AppUserModel_ID, propsys.PROPVARIANTType(APP_ID, VT_LPWSTR))
+    store.SetValue(pscon.PKEY_AppUserModel_ID, propsys.PROPVARIANTType(app_id, VT_LPWSTR))
     store.Commit()
 
 

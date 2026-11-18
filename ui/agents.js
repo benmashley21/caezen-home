@@ -106,7 +106,7 @@
         <div class="mpath">${esc(a.path)}</div><div class="mactions"><button class="btn sm ghost" type="button" data-agentopen="${esc(a.path)}">Open file</button></div></div>` : "";
     return `<section class="mcard agent-card">
       <button class="mhead" type="button" data-agent="${esc(a.path)}" aria-expanded="${open}">
-        <span class="mname">${esc(a.name)}</span>${model}<span class="chev" aria-hidden="true">${open ? "▾" : "▸"}</span>
+        <span class="mname">${esc(a.name)}</span>${model}<span class="chev" aria-hidden="true" style="transform:rotate(${open ? 90 : 0}deg)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-chev"/></svg></span>
         ${a.description ? `<span class="mdesc">${esc(a.description)}</span>` : ""}
         <span class="agent-flags">${flags}</span>
       </button>${detail}</section>`;
@@ -131,7 +131,7 @@
     const n = groups.reduce((total, g) => total + g.agents.length, 0);
     const body = groups.length ? groups.map((g) => `<div class="agent-group"><h5>${esc(g.plugin)}</h5>${g.agents.map(card).join("")}</div>`).join("")
       : `<p class="note">No enabled plugin adds agents.</p>`;
-    return `<section class="sect"><button class="btn sm ghost" type="button" data-agentplugins aria-expanded="${state.plugins}">${state.plugins ? "▾" : "▸"} From plugins (${n})</button></section>
+    return `<section class="sect"><button class="btn sm ghost" type="button" data-agentplugins aria-expanded="${state.plugins}"><span class="chev" aria-hidden="true" style="transform:rotate(${state.plugins ? 90 : 0}deg)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-chev"/></svg></span> From plugins (${n})</button></section>
       ${state.plugins ? body : ""}`;
   }
 

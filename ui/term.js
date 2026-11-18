@@ -258,13 +258,13 @@
       <div class="tab" role="tab" aria-selected="${t.sid === active}" style="--c:${t.color}">
         <button class="tab-main" type="button" data-tab-go="${t.sid}" title="${esc(tooltip(t))}">
           <span class="dot"></span><span class="tt">${esc(t.title)}${t.ended ? " · ended" : ""}</span></button>
-        ${t.preview ? "" : `<button class="tab-btn pop" type="button" data-pop="${t.sid}" title="Open this chat in Windows Terminal">Pop out</button>`}
-        <button class="tab-btn" type="button" data-close-tab="${t.sid}" aria-label="Close ${esc(t.title)}" title="${esc(tooltip(t))}">✕</button>
+        ${t.preview ? "" : `<button class="tab-btn pop" type="button" data-pop="${t.sid}" title="Open this chat in Windows Terminal" aria-label="Pop out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-external"/></svg></button>`}
+        <button class="tab-btn" type="button" data-close-tab="${t.sid}" aria-label="Close ${esc(t.title)}" title="${esc(tooltip(t))}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
       </div>`).join("");
     $("tabs").innerHTML =
       `<button class="tab home" type="button" data-view="home" role="tab" aria-selected="${!onTerminal}">Home</button>` +
       items +
-      (active ? `<button class="btn ghost sm tab-rail" type="button" data-rail-show>☰ Projects</button>` : "");
+      (active ? `<button class="btn ghost sm tab-rail" type="button" data-rail-show><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg>Projects</button>` : "");
   }
 
   // ----- events -----

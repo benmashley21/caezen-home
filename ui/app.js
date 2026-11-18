@@ -5,7 +5,6 @@ const CZ = (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  const DAYS = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
   const COLLAPSED_KEY = "caezen.railCollapsed";
 
   let data = { projects: [], chats: [], live: {}, suggestions: [], now: Date.now() };
@@ -125,13 +124,17 @@ const CZ = (() => {
     return data.chats.filter((c) => keys.has(c.project) && !c.archived).sort(byPinnedThenNewest);
   };
   const liveOf = (c) => data.live[c.id];
+  // The icon set: one SVG sprite in index.html, drawn at 16px with the same stroke everywhere.
+  const ic = (id, cls = "") => `<svg class="i${cls ? " " + cls : ""}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-${id}"/></svg>`;
+  // Status words: Needs you (red), Working (amber, with a spinner) and Stopped (muted). A finished chat shows nothing.
+  const needsYou = (c) => (data.needs || []).some((r) => r.sid === c.id && r.kind === "needs_input");
   const pill = (c) => {
-    const l = liveOf(c);
-    if (l) return `<span class="pill ${l.status === "busy" ? "busy" : "open"}">${l.status === "busy" ? "Working" : "Open"}</span>`;
-    return c.job ? `<span class="pill stopped">${c.job.state === "done" ? "Done" : "Stopped"}</span>` : "";
+    if (needsYou(c)) return `<span class="st needs">${ic("alert")}Needs you</span>`;
+    if (liveOf(c) && liveOf(c).status === "busy") return `<span class="st working"><span class="spin" aria-hidden="true"></span>Working</span>`;
+    return c.job && c.job.state !== "done" && !liveOf(c) ? `<span class="st stopped">Stopped</span>` : "";
   };
-  const pinGlyph = (c) => (c.pinned ? `<svg class="pin" viewBox="0 0 16 16" width="12" height="12" role="img" aria-label="Pinned" focusable="false" fill="currentColor"><path d="M5 1h6v1.5L10 4v4l2 2v1H8.5v4h-1v-4H4v-1l2-2V4L5 2.5z"/></svg>` : "");
-  const moreBtn = (c) => `<button class="more" type="button" data-chatmenu="${c.id}" aria-haspopup="menu" aria-label="Actions for ${esc(c.title)}" title="Chat actions">⋯</button>`;
+  const pinGlyph = (c) => (c.pinned ? `<span class="pin" role="img" aria-label="Pinned" title="Pinned">${ic("pin")}</span>` : "");
+  const moreBtn = (c) => `<button class="more" type="button" data-chatmenu="${c.id}" aria-haspopup="menu" aria-label="Actions for ${esc(c.title)}" title="Chat actions">${ic("more")}</button>`;
   const matches = (c) => !query || c.title.toLowerCase().includes(query) || proj(c.project).name.toLowerCase().includes(query);
   const visible = (c) => !c.archived && !isHidden(proj(c.project)) && matches(c);
   // The projects in list and, under each, its visible sub-projects, depth first. level is the indent.
@@ -165,7 +168,7 @@ const CZ = (() => {
       const kids = childrenOf(p).filter(shown);
       const open = !collapsed.has(p.key);
       const caret = kids.length
-        ? `<button class="caret" type="button" data-toggle="${p.key}" aria-expanded="${open}" aria-label="${open ? "Fold" : "Unfold"} ${esc(p.name)}">${open ? "▾" : "▸"}</button>`
+        ? `<button class="caret" type="button" data-toggle="${p.key}" aria-expanded="${open}" aria-label="${open ? "Fold" : "Unfold"} ${esc(p.name)}">${ic("chev")}</button>`
         : `<span class="caret-sp" aria-hidden="true"></span>`;
       const row = `<div class="trow" style="--d:${Math.min(depth, 5)}"${CZRail.rowAttrs(p, sortMode)}>${caret}<button class="ritem${p.total_chats ? "" : " idle"}" type="button" data-view="${p.key}" style="--c:${p.color}" aria-current="${view === p.key}"><span class="dot"></span><span class="nm">${esc(p.name)}</span><span class="need-dot" data-dot="${p.key}" hidden></span><span class="ct">${p.total_chats || ""}</span></button>${CZRail.moreBtn(p, sortMode)}</div>`;
       return row + (kids.length && open ? treeRows(kids, shown, depth + 1) : "");
@@ -177,21 +180,25 @@ const CZ = (() => {
     const archived = archivedRoots();
     const notHidden = (c) => !c.hidden;
     $("rail").innerHTML =
-      `<button class="ritem" type="button" data-view="home" aria-current="${view === "home"}" style="--c:var(--brand)"><span class="dot"></span><span class="nm">Home</span><span class="ct">${data.chats.filter((c) => !c.archived).length}</span></button>` +
-      `<h3>PROJECTS</h3>${CZRail.toolbar(sortMode)}${treeRows(act, notHidden)}` +
-      `<button class="ritem ritem-add" type="button" data-add-project>＋ Add project</button>` +
-      (idle.length ? `<h3>NO CHATS YET</h3>${treeRows(idle, notHidden)}` : "") +
-      `<h3>EVERYTHING ELSE</h3>${treeRows(misc, notHidden)}` +
-      `<button class="rail-h" type="button" data-rail="archived" aria-expanded="${archivedOpen}"><span>Archived (${archived.length})</span><span aria-hidden="true">${archivedOpen ? "▾" : "▸"}</span></button>` +
+      `<button class="ritem" type="button" data-view="home" aria-current="${view === "home"}" style="--c:var(--accent)"><span class="dot"></span><span class="nm">All chats</span><span class="ct">${data.chats.filter((c) => !c.archived).length}</span></button>` +
+      `<h3><span>Projects</span><button class="icon-btn" type="button" data-railmenu aria-haspopup="menu" aria-label="Project list options" title="Sort, fold and unfold">${ic("more")}</button></h3>` +
+      treeRows(act, notHidden) +
+      `<button class="ritem ritem-add" type="button" data-add-project>${ic("plus")}<span class="nm">Add project</span></button>` +
+      (idle.length ? `<h3><span>No chats yet</span></h3>${treeRows(idle, notHidden)}` : "") +
+      `<h3><span>Everything else</span></h3>${treeRows(misc, notHidden)}` +
+      `<button class="rail-h" type="button" data-rail="archived" aria-expanded="${archivedOpen}"><span class="cv">${ic("chev")}</span><span>Archived (${archived.length})</span></button>` +
       (archivedOpen ? (treeRows(archived, (c) => c.hidden) || `<p class="note rail-note">Nothing archived.</p>`) : "") +
       `<button class="ritem rail-arch" type="button" data-view="archived" aria-current="${view === "archived"}"><span class="dot"></span><span class="nm">Archived chats</span><span class="ct">${data.chats.filter((c) => c.archived).length}</span></button>` +
       `<button class="ritem" type="button" data-view="agents" aria-current="${view === "agents"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Agents</span></button>`;
   }
 
-  // A chat row. from is the project the row sits under; a chat from a sub-project says which one.
-  function chatLi(c, from) {
-    const inside = from && c.project !== from ? `<span class="in">in ${esc(proj(c.project).name)}</span>` : "";
-    return `<li><span class="t" title="${esc(c.title)}">${pinGlyph(c)}${esc(c.title)}${inside}</span>${pill(c)}<span class="w">${ago(c.mtime)}</span><button class="btn sm" type="button" data-open="${c.id}">Open</button>${moreBtn(c)}</li>`;
+  // One chat row: the whole row opens the chat (click or Enter). Columns: title, project, status, time, more.
+  function chatRow(c, showProject) {
+    const p = proj(c.project);
+    const where = showProject ? `<span class="pj"><i style="--c:${p.color}"></i><span>${esc(p.name)}</span></span>` : "<span></span>";
+    return `<div class="row" role="button" tabindex="0" data-openrow="${c.id}" title="${esc(c.title)}">` +
+      `<span class="tt">${pinGlyph(c)}<span>${esc(c.title)}</span></span>${where}<span>${pill(c)}</span>` +
+      `<span class="w">${ago(c.mtime)}</span>${moreBtn(c)}</div>`;
   }
 
   // Git facts. A tile shows its repo in one dim line; the project header has a Repository row with actions.
@@ -211,7 +218,6 @@ const CZ = (() => {
     if (h.prs && h.prs.length) parts.push(`${h.prs.length} PR${h.prs.length === 1 ? "" : "s"}`);
     return parts;
   }
-  const healthLine = (h) => { const parts = healthParts(h); return parts.length ? `<div class="health">${esc(parts.join(" · "))}</div>` : ""; };
   function healthSection(h) {
     if (!h || h.pending) return "";
     const prs = h.prs || [];
@@ -220,11 +226,6 @@ const CZ = (() => {
     const list = prs.length ? `<ul class="prs">${prs.map((pr) => `<li><span>#${pr.number} ${esc(pr.title)}${pr.draft ? ` <span class="chip-s">draft</span>` : ""}</span>
         <button class="btn sm" type="button" data-openurl="${esc(pr.url)}">Open on GitHub</button></li>`).join("")}</ul>` : "";
     return `<div class="health-sect"><h4>Health</h4>${summary ? `<p class="note">${esc(summary)}</p>` : ""}${list}</div>`;
-  }
-
-  function repoTag(git) {
-    if (!git || !git.is_repo || !git.owner) return "";
-    return `<div class="repo" title="${esc(git.remote_display || "")}">${git.host === "github.com" ? GH_MARK : ""}<span>${repoName(git)}</span>${git.visibility === "PRIVATE" ? repoChip("private") : ""}</div>`;
   }
 
   // A small repo chip for a sub-project tile.
@@ -270,44 +271,23 @@ const CZ = (() => {
         </article>`).join("")}</div>`;
   }
 
-  const emptyText = (p) => p.is_group ? "Group · add a folder in Edit to start chats here."
-    : p.misc ? "Laptop jobs and ad-hoc work land here." : "Start the first chat for this project.";
-
-  // One Home card for a chat. The Pinned row and Continue share it.
-  const homeCard = (c) => { const p = proj(c.project); return `
-        <article class="card" style="--c:${p.color}">
-          <div class="top"><span class="dot"></span>${esc(p.name)}<span style="flex:1"></span>${pill(c)}</div>
-          <div class="ttl" title="${esc(c.title)}">${pinGlyph(c)}${esc(c.title)}</div>
-          <div class="act"><button class="btn primary sm" type="button" data-open="${c.id}">Open</button><span class="note">${ago(c.mtime)} · ${c.msgs} prompts</span>${moreBtn(c)}</div>
-        </article>`; };
-
+  const DAY_MS = 86400000;
+  // Home: every chat in one list. Pinned first, then Today, This week and Older by last activity.
   function renderHome() {
     const shown = data.chats.filter(visible).sort(byPinnedThenNewest);
     const pinned = shown.filter((c) => c.pinned);
-    const recent = shown.filter((c) => !c.pinned).slice(0, 3);
-    const { act, idle, misc } = ordered();
-    const tiles = [...act, ...idle, ...misc].map((p) => {
-      const cs = subChats(p.key).filter(matches);
-      if (query && !cs.length) return "";
-      const kids = childrenOf(p).filter((c) => !c.hidden);
-      return `<article class="ptile" style="--c:${p.color}">
-        <header><span class="dot"></span><button class="name" type="button" data-view="${p.key}">${esc(p.name)}</button><span class="need-dot" data-dot="${p.key}" hidden></span><span class="meta">${cs.length ? `${cs.length} chat${cs.length > 1 ? "s" : ""}` : "No chats yet"}${p.memory_count ? ` · ${p.memory_count} ${p.memory_count === 1 ? "memory" : "memories"}` : ""}</span></header>
-        ${repoTag(p.git)}
-        ${healthLine(p.health)}
-        ${kids.length ? `<div class="kids">${kids.map((k) => `<button class="kid" type="button" data-view="${k.key}" style="--c:${k.color}"><span class="dot"></span>${esc(k.name)}</button>`).join("")}</div>` : ""}
-        ${cs.length ? `<ul>${cs.slice(0, 3).map((c) => chatLi(c, p.key)).join("")}</ul>` : `<div class="empty">${emptyText(p)}</div>`}
-        <footer>${p.is_group ? "" : `<button class="btn sm primary" type="button" data-new="${p.key}">＋ New chat</button><button class="btn sm ghost" type="button" data-folder="${p.key}">Open folder</button><button class="btn sm ghost" type="button" data-task-toggle="${p.key}">＋ Task</button>`}${cs.length > 3 ? `<button class="btn sm ghost" type="button" data-view="${p.key}">All ${cs.length} →</button>` : ""}</footer>
-        ${CZTasks.formHtml(p, true)}
-      </article>`;
-    }).join("");
-    $("main").innerHTML = `
-      ${CZAlerts.needsHtml()}
-      ${pinned.length ? `<div class="sect"><h4>Pinned</h4></div><div class="cards">${pinned.map(homeCard).join("")}</div>` : ""}
-      ${recent.length || !pinned.length ? `<div class="sect"><h4>Continue where you left off</h4></div>
-      <div class="cards">${recent.map(homeCard).join("") || `<p class="note">No chats match “${esc(query)}”.</p>`}</div>` : ""}
-      <div class="sect"><h4>Projects</h4></div>
-      <div class="cards">${tiles}</div>
-      ${query ? "" : renderSuggestions()}`;
+    const rest = shown.filter((c) => !c.pinned);
+    const start = new Date(data.now); start.setHours(0, 0, 0, 0);
+    const groups = [
+      ["Pinned", pinned],
+      ["Today", rest.filter((c) => c.mtime >= start)],
+      ["This week", rest.filter((c) => c.mtime < start && c.mtime >= start - 6 * DAY_MS)],
+      ["Older", rest.filter((c) => c.mtime < start - 6 * DAY_MS)],
+    ];
+    const body = groups.filter(([, cs]) => cs.length).map(([name, cs]) =>
+      `<h4 class="grp-h">${name}<span class="ct">${cs.length}</span></h4><div class="rows">${cs.map((c) => chatRow(c, true)).join("")}</div>`).join("");
+    const empty = `<p class="note">${query ? `No chats match “${esc(query)}”.` : "No chats yet. Start one from a project."}</p>`;
+    $("main").innerHTML = `${CZAlerts.needsHtml()}${body || empty}${query ? "" : renderSuggestions()}`;
   }
 
   // Breadcrumbs: Home, then each project above this one, then this one (not a link).
@@ -333,8 +313,6 @@ const CZ = (() => {
     const banner = !p.hidden ? "" : p.archived
       ? `<div class="banner" style="--c:${p.color}"><span>This project is archived. Its chats are hidden from Home.</span><span class="grow"></span><button class="btn primary sm" type="button" data-unarchive="${p.key}">Unarchive</button></div>`
       : `<div class="banner" style="--c:${p.color}"><span>Hidden because a project above it is archived. Unarchive that project to show this one.</span></div>`;
-    const archiveBtn = p.misc || p.hidden ? "" : `<button class="btn" type="button" data-archive="${p.key}">Archive</button>`;
-    const subBtn = p.misc || p.hidden ? "" : `<button class="btn" type="button" data-subadd="${p.key}">＋ Sub-project</button>`;
     const kids = childrenOf(p).filter((c) => !c.hidden);
     const subs = !kids.length ? "" : `<div class="sect"><h4>Sub-projects</h4><span class="note">${kids.length} inside ${esc(p.name)}</span></div>
       <div class="cards">${kids.map((k) => `
@@ -343,7 +321,7 @@ const CZ = (() => {
           <div class="ttl" title="${esc(k.name)}">${esc(k.name)}</div>
           ${repoBadge(k.git)}
           <div class="act"><span class="note">${k.total_chats} ${k.total_chats === 1 ? "chat" : "chats"}</span><span style="flex:1"></span>
-            ${k.is_group ? "" : `<button class="btn sm primary" type="button" data-new="${k.key}">＋ New chat</button>`}
+            ${k.is_group ? "" : `<button class="btn sm primary" type="button" data-new="${k.key}">${ic("plus")}New chat</button>`}
             <button class="btn sm ghost" type="button" data-view="${k.key}">Open</button></div>
         </article>`).join("")}</div>`;
     const tabs = group ? "" : `<nav class="ptabs" role="tablist" aria-label="Project sections">
@@ -351,18 +329,19 @@ const CZ = (() => {
         <button class="ptab" role="tab" type="button" data-ptab="memory" aria-selected="${projTab === "memory"}">Memory (${p.memory_count || 0})${p.has_claude_md ? `<span class="tdot" title="Has project instructions (CLAUDE.md)"></span>` : ""}</button>
         ${p.agent_count ? `<button class="ptab" role="tab" type="button" data-ptab="agents" aria-selected="${projTab === "agents"}">Agents (${p.agent_count})</button>` : ""}
       </nav>`;
-    const chatList = cs.length ? `<div class="list">${cs.map((c) => `
-        <div class="row"><div style="min-width:0"><div class="t" title="${esc(c.title)}">${pinGlyph(c)}${esc(c.title)}</div><div class="sub">${c.msgs} prompts${c.project !== p.key ? ` · <span class="in">in ${esc(proj(c.project).name)}</span>` : ""}</div></div>
-          <span class="pillcell">${pill(c)}</span><span class="w">${ago(c.mtime)}</span>
-          <span class="acts"><button class="btn sm primary" type="button" data-open="${c.id}">Open</button>${moreBtn(c)}</span></div>`).join("")}</div>`
+    const chatList = cs.length ? `<div class="rows">${cs.map((c) => chatRow(c, c.project !== p.key)).join("")}</div>`
       : `<p class="note">${query ? `No chats match “${esc(query)}”.` : group ? "No chats yet. Start one in a sub-project, or add a folder in Edit." : "No chats yet. Use New chat to start one in this project's folder."}</p>`;
-    const folderBtns = group ? "" : `<button class="btn" type="button" data-folder="${p.key}">Open folder</button><button class="btn primary" type="button" data-new="${p.key}">＋ New chat</button>`;
+    const repo = group ? null : gitFor(p);
+    const url = repo && repo.web_url ? repo.web_url : "";
+    const folderBtn = group ? "" : `<button class="btn ghost" type="button" data-folder="${p.key}" aria-label="Open folder" title="Open folder">${ic("folder")}</button>`;
+    const ghBtn = url ? `<button class="btn ghost" type="button" data-openurl="${esc(url)}" aria-label="Open on GitHub" title="Open on GitHub">${ic("gh")}</button>` : "";
+    const newBtn = group ? "" : `<button class="btn primary" type="button" data-new="${p.key}">${ic("plus")}New chat</button>`;
+    const menuBtn = `<button class="ibtn" type="button" data-projactions="${p.key}" aria-haspopup="menu" aria-label="Project actions" title="More">${ic("more")}</button>`;
     const where = group ? `<div class="path">Group · add a folder in Edit to start chats here</div>`
-      : `<div class="path">${esc(p.path)}</div>${repoRow(gitFor(p))}${healthSection(p.health)}`;
+      : `<div class="path"><span>${esc(p.path)}</span><button type="button" data-copypath="${esc(p.path)}" aria-label="Copy path" title="Copy path">${ic("copy")}</button></div>${repoRow(gitFor(p))}${healthSection(p.health)}`;
     $("main").innerHTML = `${crumbs(p)}${banner}
-      <div class="phead" style="--c:${p.color}"><span class="dot"></span><h2>${esc(p.name)}</h2><span class="grow"></span>
-        <button class="btn" type="button" data-edit="${p.key}">Edit</button>${subBtn}${archiveBtn}${folderBtns}
-        ${where}</div>
+      <div class="phead" style="--c:${p.color}"><div class="ptitle"><span class="dot"></span><h2>${esc(p.name)}</h2></div>
+        <div class="acts">${folderBtn}${ghBtn}${menuBtn}${newBtn}</div>${where}</div>
       ${CZTasks.formHtml(p)}
       ${subs}
       ${tabs}
@@ -381,8 +360,6 @@ const CZ = (() => {
   };
 
   function render() {
-    const d = new Date(data.now);
-    $("date").textContent = `${DAYS[d.getDay()]} ${d.getDate()} ${MONTHS[d.getMonth()]}`;
     renderRail();
     if (window.CZSearch && CZSearch.takes()) { CZSearch.render(); return; } // "Inside chats" results replace the view
     const termKey = view.startsWith("term:") ? view.slice(5) : "";
@@ -399,10 +376,10 @@ const CZ = (() => {
       else renderProject(proj(view));
     }
     CZ.term.renderTabs();
-    const live = Object.values(data.live || {});
+    const working = Object.values(data.live || {}).filter((l) => l.status === "busy").length;
     $("foot").innerHTML = `<span>${data.chats.filter((c) => !c.archived).length} chats · ${data.projects.length} projects</span>` +
-      (live.length ? `<span class="live">● ${live.length} running in the background</span>` : "") +
-      `<span>Open starts Claude Code in a tab here</span>`;
+      (working ? `<span class="live">● ${working} working</span>` : "") +
+      `<span class="src" id="usrc">${esc(CZ.usageSource || "")}</span>`;
   }
 
   function showMenu(anchor, label, items, onPick) {
@@ -427,6 +404,8 @@ const CZ = (() => {
     if (!m.hidden && !e.target.closest("#menu") && !e.target.closest("[data-chatmenu]") && !e.target.closest("#newchat")) m.hidden = true;
     const t = e.target.closest("[data-toggle]");
     if (t) { toggleFold(t.dataset.toggle); return; }
+    const row = e.target.closest("[data-openrow]");
+    if (row && !e.target.closest("button")) { const c = data.chats.find((x) => x.id === row.dataset.openrow); if (c) openChat(c); return; }
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.ptab) { projTab = b.dataset.ptab; render(); return; }
     if (b.dataset.view) {
@@ -437,8 +416,10 @@ const CZ = (() => {
     if (b.dataset.new) { openNew(proj(b.dataset.new)); return; }
     if (b.dataset.folder) { run(api.folder(proj(b.dataset.folder))); return; }
     if (b.dataset.openurl) { run(api.openUrl(b.dataset.openurl)); return; }
+    if (b.dataset.copypath) { copyText(b.dataset.copypath); return; }
     if (b.dataset.rail === "archived") { archivedOpen = !archivedOpen; renderRail(); return; }
-    if (b.dataset.fold) { setFolds(b.dataset.fold === "collapse"); return; }
+    if (b.hasAttribute("data-railmenu")) { CZMenus.railOptions(b); return; }
+    if (b.dataset.projactions) { CZMenus.projectActions(b, proj(b.dataset.projactions)); return; }
     if (b.dataset.projmenu) { CZRail.projectMenu(b, b.dataset.projmenu); return; }
     if (b.hasAttribute("data-add-project")) { CZ.projects.openAdd(); return; }
     if (b.dataset.edit) { CZ.projects.openEdit(proj(b.dataset.edit)); return; }
@@ -446,16 +427,19 @@ const CZ = (() => {
     if (b.dataset.archive) { CZ.projects.setArchived(b.dataset.archive, true); return; }
     if (b.dataset.unarchive) { CZ.projects.setArchived(b.dataset.unarchive, false); return; }
     if (b.dataset.suggest !== undefined) { CZ.projects.openSuggestion(+b.dataset.suggest); return; }
-    if (b.id === "newchat") {
-      const key = currentProjectKey();
-      if (key !== "home" && !proj(key).is_group) { openNew(proj(key)); return; }
-      const { act, idle, misc } = ordered();
-      showMenu(b, "New chat in…", flatten([...act, ...idle, ...misc]).filter((p) => !p.is_group), openNew);
-      return;
-    }
-    if (b.id === "refresh") { load(true); CZ.usage.refresh(); }
+    if (b.id === "newchat") { newChatFromHere(b); }
   });
-  document.addEventListener("keydown", (e) => { if (e.key === "Escape") $("menu").hidden = true; });
+  // New chat starts in the project on screen or the open tab; from Home it asks which project.
+  function newChatFromHere(anchor) {
+    const key = currentProjectKey();
+    if (key !== "home" && !proj(key).is_group) { openNew(proj(key)); return; }
+    const { act, idle, misc } = ordered();
+    showMenu(anchor, "New chat in…", flatten([...act, ...idle, ...misc]).filter((p) => !p.is_group), openNew);
+  }
+  function copyText(text) {
+    try { navigator.clipboard.writeText(text).then(() => toast("Path copied"), () => toast("Couldn't copy the path")); }
+    catch (e) { toast("Couldn't copy the path"); }
+  }
   $("q").addEventListener("input", (e) => { query = e.target.value.trim().toLowerCase(); if (window.CZSearch) CZSearch.query(e.target.value); render(); });
 
   async function load(isRefresh) {
@@ -479,7 +463,8 @@ const CZ = (() => {
   else start();
 
   return {
-    $, esc, ago, api, isApp, toast, run, render, load, pill, pinGlyph, moreBtn, moveChat, showMenu, setSortMode,
+    $, esc, ago, api, isApp, toast, run, render, load, pill, pinGlyph, moreBtn, moveChat, showMenu, setSortMode, chatRow, ic,
+    newChatFromHere, openChat, setFolds, getSortMode: () => sortMode,
     getData: () => data,
     setData: (d) => { data = d; },
     getView: () => view,

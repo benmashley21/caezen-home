@@ -5,19 +5,10 @@
 (() => {
   const CZ = window.CZ;
   const rail = CZ.$("rail");
-  const LABELS = { custom: "Custom", recent: "Recent activity", az: "A–Z" };
   let dragKey = null;
 
   const isCustom = (mode) => mode === "custom";
   const byKey = (key) => CZ.tree.byKey(key);
-
-  // The sort picker and the fold buttons, at the top of the Projects section.
-  function toolbar(mode) {
-    const options = CZSort.MODES.map((m) => `<option value="${m}"${m === mode ? " selected" : ""}>${LABELS[m]}</option>`).join("");
-    return `<div class="sortbar"><select id="psort" aria-label="Sort projects" title="Sort projects">${options}</select>` +
-      `<button class="icon-btn" type="button" data-fold="expand" title="Expand all" aria-label="Expand all">⊞</button>` +
-      `<button class="icon-btn" type="button" data-fold="collapse" title="Collapse all" aria-label="Collapse all">⊟</button></div>`;
-  }
 
   // Only in Custom order can a row be dragged: in the other orders the drop would not show.
   const rowAttrs = (p, mode) => (isCustom(mode) && !p.misc ? ` draggable="true" data-drag="${p.key}"` : "");
@@ -67,11 +58,6 @@
     row.title = state === "drop-no" ? "Projects move under another only in Edit → Inside" : "";
   }
 
-  rail.addEventListener("change", (e) => {
-    if (e.target.id !== "psort") return;
-    CZ.setSortMode(e.target.value);
-    CZ.render();
-  });
   rail.addEventListener("dragstart", (e) => {
     const row = rowOf(e);
     if (!row) return;
@@ -106,5 +92,5 @@
     markDrop(null);
   });
 
-  window.CZRail = { toolbar, rowAttrs, moreBtn, projectMenu };
+  window.CZRail = { rowAttrs, moreBtn, projectMenu };
 })();

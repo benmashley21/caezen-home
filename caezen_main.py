@@ -1,0 +1,90 @@
+"""Start-up for the Caezen Home window: picks the variant, claims its single-instance mutex, shares the data with the
+claude-memory copy (main window only), then opens the window. `python caezen_app.py [--variant <name>]` runs main().
+
+A variant runs beside the main window on the same data folder. It keeps out of what would clash: no claude-memory
+sync, no Windows toasts (the main window raises them), and no Start-with-Windows shortcut. Its log is its own file.
+Shared data files are re-read before each write (see the variant tests).
+"""
+import logging
+import os
+import secrets
+import sys
+
+from caezen_app import UI_PATH, Api, _close_allowed
+from caezen_data import DATA_DIR, PROJECTS_FILE, ensure_data_dir
+from caezen_git import GitCache
+from caezen_health import HealthCache
+from caezen_notify import ToastNotifier
+from caezen_projects import CLAUDE_CONFIG, ProjectStore
+from caezen_startup import Startup, default_paths
+from caezen_sync import default_sync
+from caezen_term import TermManager
+from caezen_term_server import TermServer
+from caezen_variant import VariantError, parse_variant
+from caezen_win import (
+    ICON_PATH, LOG_PATH, _on_loaded, _on_shown, claim_single_instance, set_app_user_model_id, setup_logging,
+    window_background,
+)
+
+log = logging.getLogger("caezen_app")
+
+
+def _no_toast(title: str, body: str) -> bool:
+    """A variant does not raise Windows toasts; the main window does."""
+    return False
+
+
+def main(argv: list = None) -> int:
+    ensure_data_dir()  # the log and projects.json live here, so it must exist first
+    try:
+        variant = parse_variant(sys.argv[1:] if argv is None else argv, os.environ)
+    except VariantError as exc:
+        print(f"Caezen Home: {exc}", file=sys.stderr)
+        return 2
+    setup_logging(DATA_DIR / f"caezen_app-{variant.name}.log" if variant.is_variant else LOG_PATH)
+    if not claim_single_instance(variant.mutex_name):
+        log.info("%s is already running; exiting", variant.title)
+        return 0
+    sync = None if variant.is_variant else default_sync(DATA_DIR)
+    if sync is None:
+        log.info("%s: the claude-memory data sync is left to the main window", variant.title)
+    else:
+        try:
+            log.info("Caezen Home data sync: %s", sync.reconcile())  # newer copy wins; before anything reads the data
+        except Exception:
+            log.exception("Caezen Home data sync failed; using the local data")
+    set_app_user_model_id(variant.app_user_model_id)
+    import webview  # imported here so the unit tests never load the GUI stack
+
+    terms = TermManager()
+    term_server = TermServer(terms, token=secrets.token_urlsafe(32))
+    try:
+        term_server.start()
+    except Exception:
+        log.exception("terminal server did not start; terminal tabs will be unavailable")
+        term_server = None
+    # A variant gets a Startup with no paths, so its Start-with-Windows toggle can't touch the main window's shortcut.
+    startup = Startup() if variant.is_variant else Startup(*default_paths())
+    api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server,
+              git=GitCache(), health=HealthCache(), startup=startup, sync=sync, variant=variant.name)
+    api._trust_projects_at_start()  # underscore: not published to the page
+    api._start_usage_polling()  # underscore: not published to the page
+    api._start_alerts(_no_toast if variant.is_variant else ToastNotifier(ICON_PATH).show)  # 30 s job poll, usage toasts
+    window = webview.create_window(
+        variant.title, UI_PATH.as_uri(), js_api=api,
+        width=1200, height=800, min_size=(760, 520), resizable=True,
+        background_color=window_background(),
+    )
+    api._folder_picker = lambda start: window.create_file_dialog(webview.FOLDER_DIALOG, directory=start)
+    window.events.loaded += lambda: _on_loaded(window)
+    window.events.shown += lambda: _on_shown(window, variant.title)
+    window.events.closing += lambda: _close_allowed(api)  # a False return keeps the window open
+    try:
+        webview.start(gui="edgechromium", icon=str(ICON_PATH))
+    except Exception:
+        log.exception("window stopped with an error")
+        return 1
+    finally:
+        api._shutdown()  # ends every terminal and the socket server
+    log.info("window closed")
+    return 0

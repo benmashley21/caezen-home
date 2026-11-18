@@ -8,6 +8,7 @@ import json
 import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 
 import pytest
@@ -109,3 +110,49 @@ def test_a_transcript_with_no_real_prompt_is_still_reported_with_no_title(tmp_pa
     rows = run_helper(root, tmp_path / "cache.json", home)
 
     assert [(r["id"], r["title"], r["msgs"]) for r in rows] == [("eeee5555", "", 0)]
+
+
+def ms(iso: str) -> int:
+    return round(datetime.fromisoformat(iso.replace("Z", "+00:00")).timestamp() * 1000)
+
+
+def test_last_active_is_the_last_message_timestamp_not_the_file_mtime(tmp_path):
+    # A relocation rewrites the file, so its mtime says nothing about when the chat was last used.
+    root, home = tmp_path / "projects", tmp_path / "home"
+    path = write_transcript(root, "p", "ffff6666",
+                            jl({"type": "user", "timestamp": "2026-11-10T09:00:00.000Z", "cwd": "C:\\x",
+                                "message": {"role": "user", "content": "hello there"}}),
+                            jl({"type": "assistant", "timestamp": "2026-11-10T09:05:30.500Z",
+                                "message": {"role": "assistant", "content": "hi"}}),
+                            jl({"type": "last-prompt", "lastPrompt": "hi"}))  # no timestamp: skipped
+    os.utime(path, (1_790_000_000, 1_790_000_000))
+
+    rows = run_helper(root, tmp_path / "cache.json", home)
+
+    assert rows[0]["mtime"] == ms("2026-11-10T09:05:30.500Z")
+
+
+def test_a_transcript_with_no_timestamp_falls_back_to_the_file_mtime(tmp_path):
+    root, home = tmp_path / "projects", tmp_path / "home"
+    path = write_transcript(root, "p", "gggg7777", user_line("no stamps here", "C:\\x"))
+    os.utime(path, (1_700_000_000, 1_700_000_000))
+
+    rows = run_helper(root, tmp_path / "cache.json", home)
+
+    assert rows[0]["mtime"] == 1_700_000_000_000
+
+
+def test_a_cache_from_before_the_timestamp_rule_is_read_again(tmp_path):
+    root, home, cache = tmp_path / "projects", tmp_path / "home", tmp_path / "cache.json"
+    path = write_transcript(root, "p", "hhhh8888",
+                            jl({"type": "user", "timestamp": "2026-11-12T08:00:00.000Z", "cwd": "C:\\x",
+                                "message": {"role": "user", "content": "stamped"}}))
+    os.utime(path, (1_790_000_000, 1_790_000_000))
+    st = path.stat()
+    old_key = f"2:{st.st_size}:{int(st.st_mtime)}"  # the version-2 cache key, which has no stamp
+    cache.write_text(json.dumps({str(path): {"key": old_key, "data": {"title": "stamped", "msgs": 1, "cwd": "C:\\x"}}}),
+                     encoding="utf-8")
+
+    rows = run_helper(root, cache, home)
+
+    assert rows[0]["mtime"] == ms("2026-11-12T08:00:00.000Z")

@@ -14,6 +14,7 @@ import time
 from collections import Counter
 from pathlib import Path
 
+from caezen_app_agent_write import AgentWriteActions
 from caezen_app_agents import AgentActions
 from caezen_app_alerts import AlertActions
 from caezen_app_chats import ChatActions
@@ -110,7 +111,7 @@ def _project_json(p: Project) -> dict:
 
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
-          ChatActions, AgentActions, AlertActions, TaskActions, RelocateActions):
+          ChatActions, AgentActions, AgentWriteActions, AlertActions, TaskActions, RelocateActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,

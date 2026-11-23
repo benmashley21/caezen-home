@@ -118,7 +118,10 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 /* Shell: sidebar, main, and the terminal panel */
 .shell { flex: 1; position: relative; display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 0 }
 @media (max-width: 760px) { .shell { grid-template-columns: minmax(0, 1fr) } .rail { display: none } }
-.rail { background: var(--side); border-right: 1px solid var(--line); overflow-y: auto; padding: 8px 6px }
+.rail { background: var(--side); border-right: 1px solid var(--line); overflow: hidden; display: flex; flex-direction: column; min-height: 0 }
+.rail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 6px }
+.rail-foot { flex: none; border-top: 1px solid var(--line); background: var(--side); padding: 4px 6px 8px }
+.rail-foot-list { max-height: min(30vh, 220px); overflow-y: auto }
 .rail h3 { font: 600 12px var(--f-ui); color: var(--ink-3); margin: 14px 8px 4px; display: flex; align-items: center; justify-content: space-between }
 .rail h3:first-of-type { margin-top: 4px }
 .ritem { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px; text-align: left; background: transparent; border: 0; color: var(--ink); border-radius: 5px }
@@ -129,11 +132,10 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .ritem .ct { color: var(--ink-3); font-size: 12px }
 .ritem.idle .nm { color: var(--ink-3) }
 .ritem-add { color: var(--ink-2); font-size: 13px; margin-top: 2px }
-.rail-h { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px; background: transparent; border: 0; color: var(--ink-3); font: 600 12px var(--f-ui); border-radius: 5px; text-align: left; margin-top: 10px }
+.rail-h { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px; background: transparent; border: 0; color: var(--ink-3); font: 600 12px var(--f-ui); border-radius: 5px; text-align: left }
 .rail-h:hover { color: var(--ink); background: var(--hover) }
 .rail-h .cv { display: grid; place-items: center; width: 14px }
 .rail-note { padding: 4px 8px; font-size: 12px }
-.rail-arch { margin-top: 10px; border-top: 1px solid var(--line); border-radius: 0; padding-top: 4px }
 .rail-arch .dot { background: var(--ink-3) }
 .trow { display: flex; align-items: center; gap: 0; min-width: 0; padding-left: calc(var(--d, 0) * 14px) }
 .trow .ritem { flex: 1 1 auto; width: auto; min-width: 0 }
@@ -314,11 +316,11 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .shell.term-mode { grid-template-columns: minmax(0, 1fr) }
 .shell.term-mode .rail { display: none }
 @media (max-width: 760px) {
-  .shell.term-mode.rail-show .rail { display: block; position: absolute; top: 0; bottom: 0; left: 0; width: 236px; z-index: 12; box-shadow: 0 8px 24px rgba(0, 0, 0, .25) }
+  .shell.term-mode.rail-show .rail { display: flex; position: absolute; top: 0; bottom: 0; left: 0; width: 236px; z-index: 12; box-shadow: 0 8px 24px rgba(0, 0, 0, .25) }
 }
 @media (min-width: 761px) {
   .shell.term-mode.rail-show { grid-template-columns: 236px minmax(0, 1fr) }
-  .shell.term-mode.rail-show .rail { display: block }
+  .shell.term-mode.rail-show .rail { display: flex }
 }
 .term-wrap { position: relative; min-height: 0; min-width: 0; background: var(--term-bg) }
 .term-pane { position: absolute; inset: 0 }

@@ -401,3 +401,7 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .rail-h .cv svg { width: 12px; height: 12px; transition: transform .12s }
 .rail-h[aria-expanded="true"] .cv svg { transform: rotate(90deg) }
 .ubtn .uhint { display: none }
+
+/* Visually hidden text for screen readers; the Cloud chats link icon in the sidebar */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap }
+.ritem .ct .i { width: 13px; height: 13px; vertical-align: -2px }

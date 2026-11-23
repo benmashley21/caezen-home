@@ -122,6 +122,8 @@ const CZ = (() => {
     return data.chats.filter((c) => keys.has(c.project) && !c.archived).sort(byPinnedThenNewest);
   };
   const liveOf = (c) => data.live[c.id];
+  // Cloud chats live at claude.ai/code; Claude Code offers no way to list them here, so the sidebar links out.
+  const CLOUD_URL = "https://claude.ai/code";
   // The icon set: one SVG sprite in index.html, drawn at 16px with the same stroke everywhere.
   const ic = (id, cls = "") => `<svg class="i${cls ? " " + cls : ""}" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-${id}"/></svg>`;
   // Status words: Needs you (red), Working (amber, with a spinner) and Stopped (muted). A finished chat shows nothing.
@@ -187,7 +189,8 @@ const CZ = (() => {
       `<button class="rail-h" type="button" data-rail="archived" aria-expanded="${archivedOpen}"><span class="cv">${ic("chev")}</span><span>Archived (${archived.length})</span></button>` +
       (archivedOpen ? (treeRows(archived, (c) => c.hidden) || `<p class="note rail-note">Nothing archived.</p>`) : "") +
       `<button class="ritem rail-arch" type="button" data-view="archived" aria-current="${view === "archived"}"><span class="dot"></span><span class="nm">Archived chats</span><span class="ct">${data.chats.filter((c) => c.archived).length}</span></button>` +
-      `<button class="ritem" type="button" data-view="agents" aria-current="${view === "agents"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Agents</span></button>`;
+      `<button class="ritem" type="button" data-view="agents" aria-current="${view === "agents"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Agents</span></button>` +
+      `<button class="ritem" type="button" data-openurl="${CLOUD_URL}" title="Opens ${CLOUD_URL.replace("https://", "")} in your browser" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Cloud chats</span><span class="ct" aria-hidden="true">${ic("external")}</span><span class="sr">(opens in your browser)</span></button>`;
   }
 
   // One chat row: the whole row opens the chat (click or Enter). Columns: title, project, status, time, more.

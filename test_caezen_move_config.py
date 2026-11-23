@@ -13,7 +13,7 @@ from caezen_move_config import (
     update_folder_trust, update_memory_links, update_terminal_profiles,
 )
 from caezen_move_history import find_matches
-from caezen_move_paths import Undo
+from caezen_move_paths import Undo, norm_key
 from caezen_move_roots import MoveRoots
 
 
@@ -125,7 +125,8 @@ def _jobs(short_tmp: Path, roots: MoveRoots, old: Path):
     return session, affected, untouched
 
 
-def test_background_chats_follow_the_move_and_adjust_the_offset(short_tmp):
+def test_background_chats_follow_the_move_and_adjust_the_offset(either_tmp):
+    short_tmp = either_tmp
     roots = _roots(short_tmp)
     old = roots.apps_root / "ZETA_WORK1"
     new = roots.apps_root / "GRP" / "ZETA_WORK1"
@@ -135,7 +136,7 @@ def test_background_chats_follow_the_move_and_adjust_the_offset(short_tmp):
     assert background_files(roots, [(str(old), str(new))], matches) == [affected]
 
     dst_session = matches[0].dst / "session.jsonl"
-    sizes = {str(session).lower(): (1000, 1100, dst_session)}
+    sizes = {norm_key(session): (1000, 1100, dst_session)}  # keyed as the history copy keys it, however spelled
     assert update_background_chats(roots, [(str(old), str(new))], matches, sizes, Undo()) == 1
     state = json.loads(affected.read_text(encoding="utf-8"))
     assert state["cwd"] == str(new)

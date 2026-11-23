@@ -17,6 +17,7 @@ const CZReopen = (() => {
   const MAX_TITLES = 5;
 
   let offer = null;         // {chats: [{id, title, project}], active} while the banner is up
+  let deciding = true;      // from page load until the offer fetch settles: the old list is left alone meanwhile
   let busy = false;         // reopening in progress: the list is not saved until it is done, so a half-restored set never replaces it
   let touched = false;      // the person has changed the tabs on this page: only then may the list be saved
   let held = [];            // chats a Reopen could not open: kept in the saved list in their place, so a hiccup costs nothing
@@ -47,7 +48,7 @@ const CZReopen = (() => {
   function flush() {
     clearTimeout(timer);
     timer = 0;
-    if (!isApp() || busy || !touched || offer || !CZ.term) return;
+    if (!isApp() || busy || deciding || !touched || offer || !CZ.term) return;
     const snap = CZ.term.snapshot();
     const { ids, active } = withHeld(snap.ids, snap.active);
     const key = JSON.stringify([ids, active]);
@@ -60,11 +61,14 @@ const CZReopen = (() => {
     } catch (e) { retry(); }
   }
 
-  function changed() {
+  // kind "open" / "close" is the person opening or closing a chat themselves: working instead of answering the offer
+  // counts as "Not now", so the offer goes and saving starts. Switching or moving tabs does not answer it.
+  function changed(kind) {
     if (!isApp() || busy) return;
     touched = true;
+    if (offer && (kind === "open" || kind === "close")) { offer = null; paint(); }
     clearTimeout(timer);
-    if (!offer) timer = setTimeout(flush, SAVE_MS);  // while the offer waits, the old list is left alone
+    if (!offer && !deciding) timer = setTimeout(flush, SAVE_MS);  // while the offer waits, the old list is left alone
   }
 
   // ----- the offer -----
@@ -173,8 +177,10 @@ const CZReopen = (() => {
   }
 
   // The page data (projects, chats) arrives a moment after the scripts run; adopted tabs need it for their colour.
+  // app.js starts with empty lists, so "loaded" means something is in them (a machine with neither waits the full 5 s).
   async function dataReady() {
-    for (let i = 0; i < 100 && !(CZ.getData() && CZ.getData().projects); i += 1) await sleep(50);
+    const loaded = () => { const d = CZ.getData(); return !!d && ((d.projects || []).length > 0 || (d.chats || []).length > 0); };
+    for (let i = 0; i < 100 && !loaded(); i += 1) await sleep(50);
   }
 
   async function start() {
@@ -184,10 +190,14 @@ const CZReopen = (() => {
     document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); });
     try {
       await dataReady();
-      if (CZ.term && CZ.term.adopt) await CZ.term.adopt();  // sessions that outlived a page reload become tabs again
       const r = await fetchOffer();
-      if (r && r.ok !== false && r.enabled !== false) setOffer(r);
+      const ok = r && r.ok !== false && r.enabled !== false;
+      // sessions that outlived a page reload become tabs again, in their old order
+      if (CZ.term && CZ.term.adopt) await CZ.term.adopt(ok ? { order: (r.chats || []).map((c) => c.id), active: r.active } : null);
+      if (ok) setOffer(r);
     } catch (e) { /* no offer: nothing is lost */ }
+    deciding = false;
+    if (!offer && touched) changed();  // tabs were changed while the offer was being fetched
   }
 
   if (isApp() || window.CAEZEN_SNAPSHOT) start();

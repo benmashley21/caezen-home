@@ -32,7 +32,8 @@
   }
 
   // reopen.js remembers the open chat tabs: it is told whenever they change (opened, closed, moved, ended, brought to front).
-  const notifyChange = () => { if (CZ.reopen) CZ.reopen.changed(); };
+  // kind "open" or "close": a chat opened or closed on purpose. Anything else (switching, moving, ending) is a lesser change.
+  const notifyChange = (kind) => { if (CZ.reopen) CZ.reopen.changed(kind); };
 
   // What is worth reopening next start: chat tabs in order (not new chats without an id, or previews). An ended tab stays
   // in the list until the person closes it: a lost connection or a crashed Claude is not a decision to forget the chat.
@@ -58,10 +59,12 @@
   // ----- tabs -----
 
   function addTab(meta) {
+    if (tabs.has(meta.sid)) return tabs.get(meta.sid);  // the same session reported twice (adopted, then answered by term_open)
     const pane = document.createElement("div");
     pane.className = "term-pane";
     pane.hidden = true;
-    const tab = { ...meta, pane, term: null, fit: null, ws: null, opened: false, ended: false, closing: false, lastSize: "" };
+    const tab = { ...meta, pane, term: null, fit: null, ws: null, opened: false, ended: false, closing: false,
+      lastSize: meta.size ? `${meta.size.cols}x${meta.size.rows}` : "" };
     if (meta.preview) {
       pane.innerHTML = `<div class="term-note"><p>The terminal opens here in the app.</p></div>`;
     } else {
@@ -73,7 +76,10 @@
       pane.append(holder, endBox);
       tab.holder = holder;
       tab.endBox = endBox;
-      tab.term = new Terminal({ fontFamily: FONT, fontSize: 13, cursorBlink: true, scrollback: 5000, theme: THEME });
+      // An adopted session replays output drawn for the pty's own size, so the terminal starts at that size; the fit
+      // on first show then resizes it, which makes Claude repaint.
+      const size = meta.size ? { cols: meta.size.cols, rows: meta.size.rows } : {};
+      tab.term = new Terminal({ fontFamily: FONT, fontSize: 13, cursorBlink: true, scrollback: 5000, theme: THEME, ...size });
       tab.fit = new FitAddon.FitAddon();
       tab.term.loadAddon(tab.fit);
       tab.term.onData((data) => send(tab, { type: "input", data }));
@@ -82,7 +88,7 @@
     tabs.set(meta.sid, tab);
     order.push(meta.sid);
     if (!meta.preview) connect(tab);
-    if (!meta.adopted) notifyChange();
+    if (!meta.adopted) notifyChange("open");
     return tab;
   }
 
@@ -97,7 +103,7 @@
     order = order.filter((id) => id !== sid);
     if (active === sid) active = null;
     if (lastChat === tab.ident) lastChat = null;
-    notifyChange();
+    notifyChange("close");
   }
 
   // ----- connection -----
@@ -189,7 +195,8 @@
 
   // After a page reload the terminals are still running in the app but the page has no tabs for them. Take each running
   // one back as a tab (the socket replays its output), so it is neither lost nor started a second time.
-  async function adopt() {
+  // `saved` ({order, active}, from the saved list) puts the tabs back in their old order and active chat.
+  async function adopt(saved) {
     if (!CZ.isApp()) return 0;
     let r;
     try { r = await window.pywebview.api.term_list(); } catch (e) { return 0; }
@@ -203,8 +210,14 @@
       const key = chat ? chat.project : row.kind === "new" ? row.ident : null;
       const proj = projects.find((p) => p.key === key);
       addTab({ sid: row.session_id, kind: row.kind, ident: row.ident, title: row.title, color: proj ? proj.color : "#5b96ad",
-        projectKey: key, attached: !!row.attached, preview: false, adopted: true });
+        projectKey: key, attached: !!row.attached, preview: false, adopted: true,
+        size: row.cols > 0 && row.rows > 0 ? { cols: row.cols, rows: row.rows } : null });
       n += 1;
+    }
+    if (n && saved && Array.isArray(saved.order)) {
+      const rank = (sid) => { const t = tabs.get(sid); const i = t && t.kind === "chat" ? saved.order.indexOf(t.ident) : -1; return i < 0 ? saved.order.length : i; };
+      order = order.map((sid, i) => [sid, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
+      if (saved.active && tabFor("chat", saved.active)) lastChat = saved.active;
     }
     if (n) renderTabs();
     return n;

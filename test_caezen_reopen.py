@@ -17,7 +17,7 @@ const same = (got, want, what) => assert.strictEqual(JSON.stringify(got), JSON.s
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // A page just big enough for term.js and reopen.js: elements remember innerHTML, hidden and listeners.
-function page({ app = true, snapshot = null, offer = null, termOk = true, live = [], saveResults = [] } = {}) {
+function page({ app = true, snapshot = null, offer = null, termOk = true, live = [], saveResults = [], data = null, offerLate = false } = {}) {
   const els = {};
   const mk = (id) => ({ id, hidden: true, innerHTML: "", handlers: {}, attrs: {}, style: {}, parentNode: { appendChild() {} },
     addEventListener(t, f) { this.handlers[t] = f; }, setAttribute(k, v) { this.attrs[k] = v; }, hasAttribute(k) { return k in this.attrs; },
@@ -27,16 +27,18 @@ function page({ app = true, snapshot = null, offer = null, termOk = true, live =
   let n = 0;
   const api = { save_open_tabs: (ids, active) => { saved.push([ids, active]); return Promise.resolve(saveResults.length ? saveResults.shift() : { ok: true }); },
     term_list: async () => ({ ok: true, data: live }),
-    open_tabs_offer: () => Promise.resolve(offer),
+    open_tabs_offer: () => (offerLate ? new Promise((r) => { page.resolveOffer = () => r(offer); }) : Promise.resolve(offer)),
     term_open: async (kind, ident) => { n += 1; return { ok: true, session_id: `s${n}`, title: ident, attached: false }; },
     term_close: async () => ({ ok: true }),
     term_info: async () => (termOk ? { ok: true, port: 1, token: "t" } : { ok: false, message: "down" }), term_focus() {} };
   const view = { v: "home" };
+  const box = { data: data || { projects: [{ key: "p1", color: "#123" }], chats: [{ id: "c2", project: "p1" }] } };
+  const termOpts = [];
   const opened = [];
   const toasts = [];
   const CZ = { $: (id) => (els[id] = els[id] || mk(id)), esc: (s) => s, isApp: () => app, toast: (m) => toasts.push(m),
-    getView: () => view.v, setView: (v) => { view.v = v; }, render() {}, getData: () => ({ projects: [{ key: "p1", color: "#123" }] }), api: {} };
-  const Term = function () { this.loadAddon = () => {}; this.onData = () => {}; this.dispose = () => {}; this.open = () => {}; this.focus = () => {}; };
+    getView: () => view.v, setView: (v) => { view.v = v; }, render() {}, getData: () => box.data, api: {} };
+  const Term = function (opts) { termOpts.push(opts); this.loadAddon = () => {}; this.onData = () => {}; this.dispose = () => {}; this.open = () => {}; this.focus = () => {}; };
   const handlers = {};
   const ctx = { window: { CZ, addEventListener: (t, f) => { handlers[t] = f; }, CAEZEN_SNAPSHOT: snapshot, pywebview: app ? { api } : undefined },
     document: { createElement: () => mk("x"), addEventListener: (t, f) => { handlers[t] = f; }, visibilityState: "visible", getElementById: (id) => CZ.$(id), activeElement: null },
@@ -45,7 +47,7 @@ function page({ app = true, snapshot = null, offer = null, termOk = true, live =
   ctx.window.window = ctx.window;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(process.argv[1] + "/term.js", "utf8"), ctx);
-  return { ctx, CZ, els, saved, api, view, opened, toasts, handlers, term: CZ.term };
+  return { ctx, CZ, els, saved, api, view, opened, toasts, handlers, box, termOpts, term: CZ.term };
 }
 const load = (p) => vm.runInContext(fs.readFileSync(process.argv[1] + "/reopen.js", "utf8"), p.ctx);
 // Stand-in for term.open: records the call and "adds" a tab, the way term.js would report it.
@@ -229,7 +231,8 @@ function fakeOpen(p, failIds = []) {
     const p = page({ offer }); load(p); await wait(20);  // offer pending: ignored, then the window closes
     p.handlers.pagehide();
     assert.strictEqual(p.saved.length, 0, "no save while the offer is pending");
-    const t = await p.term.open("chat", "z1", { title: "Z" });  // a deliberate change, still pending
+    p.CZ.term = { snapshot: () => ({ ids: ["z1"], active: null }) };
+    p.CZ.reopen.changed();  // a tab switch, say: not an answer to the offer
     await wait(700);
     assert.strictEqual(p.saved.length, 0, "no save while the offer is pending, even after a tab change");
     p.CZ.reopen.hideOffer();  // Not now: the person's own change is saved now
@@ -283,13 +286,78 @@ function fakeOpen(p, failIds = []) {
   // ---- terminals that survived a page reload are re-adopted, never resumed twice ----
   {
     const live = [{ session_id: "s9", title: "Live one", kind: "chat", status: "running", attached: true, ident: "c2" },
-      { session_id: "s8", title: "Gone", kind: "chat", status: "exited", attached: false, ident: "c1" }];
+      { session_id: "s8", title: "Gone", kind: "chat", status: "ended", attached: false, ident: "c1" }];
     const p = page({ live, offer }); load(p); await wait(60);
     same(p.term.snapshot().ids, ["c2"], "the running session is a tab again; the exited one is not");
     await wait(700);
     assert.strictEqual(p.saved.length, 0, "adopting is not a deliberate change: nothing saved");
     assert.ok(!p.els.reopenbanner.innerHTML.includes("Chat 2"), "a chat that is already open is not offered: " + p.els.reopenbanner.innerHTML);
     assert.ok(p.els.reopenbanner.innerHTML.includes("Reopen 3 chats"), p.els.reopenbanner.innerHTML);
+  }
+
+  // ---- adopting: data that arrives late, kind "new", order and active from the saved list, pty size, races ----
+  {
+    const live = [{ session_id: "s9", title: "Live one", kind: "chat", status: "running", attached: true, ident: "c2", cols: 100, rows: 30 }];
+    const p = page({ live, data: { projects: [], chats: [] } }); load(p);
+    await wait(120);
+    same(p.term.snapshot().ids, [], "adoption waits for the page data");
+    p.box.data = { projects: [{ key: "p1", color: "#abc" }], chats: [{ id: "c2", project: "p1" }] };
+    await wait(200);
+    same(p.term.snapshot().ids, ["c2"]);
+    const tab = p.term.tabFor("chat", "c2");
+    same([tab.projectKey, tab.color], ["p1", "#abc"], "colour and project resolved from the loaded data");
+    same([p.termOpts[0].cols, p.termOpts[0].rows], [100, 30], "the terminal is sized to the pty before the replay");
+  }
+  {
+    const live = [{ session_id: "s7", title: "Newbie", kind: "new", status: "running", attached: false, ident: "p1", cols: 80, rows: 24 }];
+    const p = page({ live }); load(p); await wait(60);
+    const tab = p.term.tabFor("new", "p1");
+    assert.ok(tab, "a new-chat session is adopted too");
+    same([tab.projectKey, tab.color], ["p1", "#123"]);
+    same(p.term.snapshot().ids, [], "but it is not a chat to reopen");
+  }
+  {
+    const live = ["c1", "c2", "c3"].reverse().map((id, i) => ({ session_id: "s" + (i + 5), title: id, kind: "chat", status: "running", attached: false, ident: id }));
+    const p = page({ live, offer: { ok: true, enabled: true, active: "c2", chats: ["c1", "c2", "c3", "c4"].map((id) => ({ id, title: id, project: "p1" })) } });
+    load(p); await wait(60);
+    same(p.term.snapshot(), { ids: ["c1", "c2", "c3"], active: "c2" }, "saved order and active chat are restored");
+  }
+  {
+    const live = [{ session_id: "s1", title: "Live", kind: "chat", status: "running", attached: false, ident: "c5" }];
+    const p = page({ live }); load(p); await wait(60);
+    await p.term.open("chat", "c5", { title: "Live" });  // term_open answers with the same session id
+    same(p.term.snapshot().ids, ["c5"], "the same session is never two tabs");
+  }
+  // ---- start-up: the offer is still being fetched ----
+  {
+    const p = page({ offer, offerLate: true }); load(p); await wait(20);
+    await p.term.open("chat", "z1", { title: "Z" });
+    await wait(700);
+    assert.strictEqual(p.saved.length, 0, "no save before the offer fetch settles");
+    page.resolveOffer(); await wait(20);
+    assert.ok(!p.els.reopenbanner.hidden, "the offer still shows");
+    assert.strictEqual(p.saved.length, 0, "and nothing was overwritten");
+  }
+  {
+    const p = page({ offer: { ok: true, enabled: true, chats: [] }, offerLate: true }); load(p); await wait(20);
+    await p.term.open("chat", "z1", { title: "Z" });
+    page.resolveOffer(); await wait(700);
+    same(p.saved, [[["z1"], null]], "no offer after all: the change made meanwhile is saved");
+  }
+  // ---- an unanswered offer does not block saving forever ----
+  {
+    const p = page({ offer }); load(p); await wait(20);
+    const t = await p.term.open("chat", "z1", { title: "Z" });  // working instead of answering = "Not now"
+    assert.ok(p.els.reopenbanner.hidden, "opening a chat answers the offer");
+    await wait(700);
+    same(p.saved, [[["z1"], null]]);
+    await p.term.close(t.sid); await wait(700);
+    same(p.saved.at(-1), [[], null]);
+  }
+  {
+    const p = page({ offer }); load(p); await wait(20);
+    p.CZ.reopen.changed(); await wait(20);  // only a switch or move: not an answer
+    assert.ok(!p.els.reopenbanner.hidden, "switching tabs does not dismiss the offer");
   }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

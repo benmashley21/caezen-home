@@ -74,21 +74,48 @@
 
   // The narrow title bar shows one ring in place of the meters, so it takes its colour and fill from the fullest
   // limit (warn at 70, hot at 90, like the meters), and the button's accessible name lists the figures, fullest first.
+  const clamp = (n) => Math.max(0, Math.min(100, n));
   function worst(s) {
     const ws = (s.windows || []).filter((w) => w && typeof w.utilization === "number");
     if (!ws.length) return null;
     const sorted = ws.slice().sort((a, b) => b.utilization - a.utilization);
-    const pct = Math.max(0, Math.min(100, Math.round(sorted[0].utilization)));
-    const level = pct >= 90 ? "hot" : pct >= 70 ? "warn" : "ok";
+    const top = clamp(sorted[0].utilization);
+    const level = top >= 90 ? "hot" : top >= 70 ? "warn" : "ok";
     const name = (w) => SHORT[w.key] || w.label || w.key;
-    return { pct, level, label: "Usage: " + sorted.slice(0, 3).map((w) => `${name(w)} ${Math.round(w.utilization)}%`).join(", ") };
+    return { pct: Math.round(top), level, label: "Usage: " + sorted.slice(0, 3).map((w) => `${name(w)} ${Math.round(clamp(w.utilization))}%`).join(", ") };
+  }
+
+  // The words for a snapshot with no usable figures (or a sign-in prompt).
+  function stateTextOf(s) {
+    const hasReading = !!s.updated_at;
+    return s.status === "signin" ? "Sign in to Claude Code to see usage"
+      : s.status === "unavailable" && !hasReading ? "Usage unavailable" : s.status === "checking" ? "Checking usage…" : "";
+  }
+
+  // What the ring below 760px shows: a sign-in prompt wins over older figures; a reading that is old or whose last
+  // request failed is marked out of date. Returns the level (ok/warn/hot/signin/checking/unavailable), fill, name, stale.
+  function ringState(s) {
+    const hasReading = !!s.updated_at;
+    const text = stateTextOf(s);
+    const w = hasReading ? worst(s) : null;
+    const stale = !!(w && (s.stale || s.status !== "ok"));
+    const figures = w ? w.label + (stale ? " (out of date)" : "") : s.status === "ok" && hasReading ? "Usage: no limits reported" : "";
+    const level = s.status === "signin" ? "signin" : w ? w.level : s.status === "checking" ? "checking" : "unavailable";
+    return { level, pct: s.status === "signin" || !w ? 0 : w.pct, stale, label: [text, figures].filter(Boolean).join(". ") || "Usage" };
+  }
+
+  // Meters at 70% or more sort first, fullest first, so a narrow bar that clips clips the lesser ones.
+  function hiOrder(ws) {
+    const hi = ws.map((w, i) => ({ w, i })).filter((x) => clamp(x.w.utilization) >= 70)
+      .sort((a, b) => b.w.utilization - a.w.utilization || a.i - b.i);
+    return Object.fromEntries(hi.map((x, r) => [x.w.key, r - hi.length]));
   }
 
   // A model's share under the chosen measure: its share of tokens, or of the price-weighted tokens.
   const share = (r, metric) => (metric === "raw" ? r.tokens_percent : r.weighted_percent);
   const byShare = (mix, metric) => mix.models.slice().sort((a, b) => share(b, metric) - share(a, metric));
 
-  function pill(key, w, now) {
+  function pill(key, w, now, order) {
     const label = SHORT[key] || (w && w.label) || key;
     if (!w) return `<span class="upill"><span class="ulabel">${esc(label)}</span><span class="ubar"><span class="ufill week" style="width:0"></span></span><span class="upct">–</span></span>`;
     const pct = Math.max(0, Math.min(100, w.utilization));
@@ -97,7 +124,7 @@
     const left = at ? countdown(at.getTime() - now) : "";
     const title = at ? `Resets ${at.toLocaleString()}` : "No reset time given";
     // The title bar shows the figure only; the reset time is in the tooltip and the popover.
-    return `<span class="upill${pct >= 70 ? " hi" : ""}" title="${esc(`${title}${left ? ` (${left})` : ""}${clock ? ` · ${clock}` : ""}`)}"><span class="ulabel">${esc(label)}</span>` +
+    return `<span class="upill${pct >= 70 ? " hi" : ""}"${order !== undefined ? ` style="order:${order}"` : ""} title="${esc(`${title}${left ? ` (${left})` : ""}${clock ? ` · ${clock}` : ""}`)}"><span class="ulabel">${esc(label)}</span>` +
       `<span class="ubar"><span class="ufill ${fillClass(key, pct)}" style="width:${pct}%"></span></span>` +
       `<span class="upct">${Math.round(pct)}%</span></span>`;
   }
@@ -106,9 +133,10 @@
   // the popover lists every limit.
   function bannerPills(s, now) {
     const byKey = Object.fromEntries(s.windows.map((w) => [w.key, w]));
-    const core = ["five_hour", "seven_day"].map((k) => pill(k, byKey[k], now));
     const extras = s.windows.filter((w) => w.key === "seven_day_opus" || w.key === "seven_day_sonnet" || w.key.startsWith("model:"));
-    return core.concat(extras.filter((w) => w.utilization >= 50).map((w) => pill(w.key, w, now)));
+    const shown = ["five_hour", "seven_day"].map((k) => byKey[k] || { key: k }).concat(extras.filter((w) => w.utilization >= 50));
+    const order = hiOrder(shown.filter((w) => typeof w.utilization === "number"));
+    return shown.map((w) => pill(w.key, byKey[w.key], now, order[w.key]));
   }
 
   function todayHint() {
@@ -117,6 +145,13 @@
     const top = byShare(t, state.metric)[0];
     return `<span class="uhint">Today: ${esc(top.name)} ${share(top, state.metric).toFixed(1)}%</span>`;
   }
+
+  // Where the meters are clipped by the narrow title bar, fade their last few pixels; where they all fit, leave them be.
+  function fade() {
+    const wrap = $("ubtn").querySelector(".uwrap");
+    if (wrap) wrap.classList.toggle("clip", wrap.scrollWidth > wrap.clientWidth + 1);
+  }
+  window.addEventListener("resize", fade);
 
   function renderBanner() {
     const btn = $("ubtn");
@@ -131,8 +166,7 @@
     // The last good reading stays on screen through a failed poll; "Usage unavailable" shows only when there is none.
     // Pills dim once that reading is older than 30 minutes.
     const hasReading = !!s.updated_at;
-    const stateText = s.status === "signin" ? "Sign in to Claude Code to see usage"
-      : s.status === "unavailable" && !hasReading ? "Usage unavailable" : s.status === "checking" ? "Checking usage…" : "";
+    const stateText = stateTextOf(s);
     const tag = stateText ? `<span class="ustate" title="${esc(s.message || stateText)}">${esc(stateText)}</span>` : "";
     // Says where the figures came from: Claude Code's status line, or the usage service (see caezen_usage's source_label).
     const from = s.source_label ? `Usage ${s.source_label}` : "Usage updated";
@@ -141,12 +175,14 @@
     CZ.usageSource = updated;
     const src = $("usrc"); if (src) src.textContent = updated;
     btn.title = [s.message, updated + retrying, "Click for model usage"].filter(Boolean).join(" · ");
-    const w = hasReading ? worst(s) : null;
-    // data-level picks the ring's look below 760px: ok / warn / hot from the fullest limit, else the state.
-    btn.dataset.level = w ? w.level : s.status === "signin" ? "signin" : s.status === "checking" ? "checking" : "unavailable";
-    btn.style.setProperty("--pct", w ? w.pct : 0);
-    btn.setAttribute("aria-label", w ? w.label : stateText || "Usage");
+    // data-level picks the ring's look below 760px (see ringState); data-stale dims it.
+    const ring = ringState(s);
+    btn.dataset.level = ring.level;
+    if (ring.stale) btn.dataset.stale = ""; else delete btn.dataset.stale;
+    btn.style.setProperty("--pct", ring.pct);
+    btn.setAttribute("aria-label", ring.label);
     btn.innerHTML = `<span class="uwrap${s.stale ? " dim" : ""}">${bannerPills(s, now).join("")}</span>${tag}${todayHint()}`;
+    fade();
   }
 
   function renderMix() {

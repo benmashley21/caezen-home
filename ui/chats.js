@@ -149,6 +149,7 @@
     items.push(["rename", "Rename…", ""]);
     items.push(["move", "Move…", ""]);
     anchor = btn;
+    m.dataset.owner = "chat";  // the shared #menu: Escape returns focus to `anchor` only while a chat's menu holds it
     m.setAttribute("role", "menu");
     m.innerHTML = `<div class="lbl">${esc(c.title)}</div>` + items.map(([act, label, tip]) =>
       `<button class="ritem" type="button" role="menuitem" data-act="${act}"${tip ? ` title="${esc(tip)}"` : ""}><span class="nm">${esc(label)}</span></button>`).join("");
@@ -165,6 +166,7 @@
     $("menu").hidden = true;
     if (act === "move") {
       CZ.moveChat(btn, c);
+      $("menu").dataset.owner = "chat";
       anchor = btn;  // the project list now holds the menu: Escape on it puts focus back on this chat's ⋯ button
       return;
     }
@@ -230,7 +232,7 @@
     if (e.key === "Escape" && anchor) {  // app.js has hidden the menu; put focus back on its ⋯ button
       const back = anchor;
       anchor = null;
-      if (back.isConnected) back.focus();
+      if ($("menu").dataset.owner === "chat" && back.isConnected) back.focus();
       return;
     }
     const m = $("menu");

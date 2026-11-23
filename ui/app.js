@@ -385,6 +385,7 @@ const CZ = (() => {
 
   function showMenu(anchor, label, items, onPick) {
     const m = $("menu");
+    m.dataset.owner = "app";
     m.innerHTML = `<div class="lbl">${esc(label)}</div>` + items.map((p, i) => `<button class="ritem" type="button" data-i="${i}" style="--c:${p.color};padding-left:${10 + (p.level || 0) * 14}px"><span class="dot"></span><span class="nm">${esc(p.name)}</span></button>`).join("");
     m.hidden = false;
     const r = anchor.getBoundingClientRect();

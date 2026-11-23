@@ -8,6 +8,7 @@ const CZMenus = (() => {
   // A menu of labelled actions. Each item carries its own action; `on` marks the current choice.
   function showOptions(anchor, label, items) {
     const m = $("menu");
+    m.dataset.owner = "options";
     m.innerHTML = `<div class="lbl">${esc(label)}</div>` + items.map((it, i) =>
       `<button class="ritem${it.on ? " on" : ""}" type="button" data-i="${i}"${it.on ? ' aria-current="true"' : ""}><span class="nm">${esc(it.label)}</span></button>`).join("");
     m.hidden = false;

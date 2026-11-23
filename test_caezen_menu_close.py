@@ -27,3 +27,12 @@ def test_move_list_keeps_the_chat_button_for_escape():
     move = move[:move.index("return;")]
     assert "CZ.moveChat(btn, c)" in move and "anchor = btn" in move
     assert move.index("CZ.moveChat(btn, c)") < move.index("anchor = btn")
+
+
+def test_escape_only_refocuses_the_chat_button_while_a_chat_menu_owns_the_shared_menu():
+    # #menu is shared; other menus claim it, so a stale chat anchor can't pull focus after they open.
+    chats = (UI / "chats.js").read_text(encoding="utf-8")
+    assert 'if ($("menu").dataset.owner === "chat" && back.isConnected) back.focus();' in chats
+    assert chats.count('dataset.owner = "chat"') == 2  # the ⋯ menu and its Move list
+    assert 'm.dataset.owner = "app";' in (UI / "app.js").read_text(encoding="utf-8")
+    assert 'm.dataset.owner = "options";' in (UI / "menus.js").read_text(encoding="utf-8")

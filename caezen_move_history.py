@@ -38,7 +38,7 @@ class HistoryMatch:
 def _map_exact(value: str, renames) -> str:
     """value, moved only when it is exactly one of the old folders (case-insensitive). A folder below it is not moved."""
     for old, new in renames:
-        if clean(value).lower() == clean(old).lower():
+        if norm_key(value) == norm_key(old):
             return clean(new)
     return value
 

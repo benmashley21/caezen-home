@@ -13,7 +13,7 @@ import caezen_move_git as gitfix
 import caezen_move_history as history
 from caezen_chats import safe_id
 from caezen_data import Job
-from caezen_move_paths import clean, long_path, same_or_under, suffix_under
+from caezen_move_paths import clean, long_path, norm_key, same_or_under, suffix_under
 from caezen_projects import ProjectError, clean_folder_name
 from caezen_tree import TreeError, check_parent, children_of
 
@@ -114,7 +114,7 @@ def _folder_moves(plan: Plan, rows: list, byk: dict, roots) -> None:
     except ProjectError as exc:
         plan.blockers.append(str(exc))
         return
-    if not anchor or anchor.lower() == old.lower():
+    if not anchor or norm_key(anchor) == norm_key(old):
         return
     plan.renames.append((old, anchor))
     plan.updates.append((plan.key, old, anchor))
@@ -140,19 +140,19 @@ def _folder_moves(plan: Plan, rows: list, byk: dict, roots) -> None:
                 continue
             new = ntpath.join(parent_folder, ntpath.basename(fd))
             new_paths[child] = new
-            if new.lower() != fd.lower():
+            if norm_key(new) != norm_key(fd):
                 plan.renames.append((fd, new))
                 plan.updates.append((child, fd, new))
 
 
 def _check_folders(plan: Plan, byk: dict, roots) -> None:
     # a folder can land inside a group folder or a folder that this same move creates or renames
-    planned = {new.lower() for _, new in plan.creates} | {new.lower() for _, new in plan.renames}
+    planned = {norm_key(new) for _, new in plan.creates} | {norm_key(new) for _, new in plan.renames}
     for old, new in plan.renames:
         if not os.path.isdir(long_path(old)):
             plan.blockers.append(f"Folder not found: {old}")
         parent = ntpath.dirname(new)
-        if not os.path.isdir(long_path(parent)) and parent.lower() not in planned:
+        if not os.path.isdir(long_path(parent)) and norm_key(parent) not in planned:
             plan.blockers.append(f"Location not found: {parent}")
         if os.path.lexists(long_path(new)):
             plan.blockers.append(f"A folder already exists at {new}, so nothing was moved")
@@ -161,7 +161,7 @@ def _check_folders(plan: Plan, byk: dict, roots) -> None:
         if old[:2].lower() != new[:2].lower():
             plan.blockers.append(f"{new} is on another drive, so the folder can't be moved in one step")
         for other, _ in plan.renames:
-            if other.lower() != old.lower() and same_or_under(other, old):
+            if norm_key(other) != norm_key(old) and same_or_under(other, old):
                 plan.blockers.append(f"{old} holds {other}, which also moves, so move those folders separately")
     for _, new in plan.creates:
         if not os.path.isdir(long_path(ntpath.dirname(new))):
@@ -171,7 +171,7 @@ def _check_folders(plan: Plan, byk: dict, roots) -> None:
     moving = {key for key, _, _ in plan.updates}
     for key, _, new in plan.updates:
         for other in byk.values():
-            if other["key"] not in moving and _path(other) and _path(other).lower() == new.lower():
+            if other["key"] not in moving and _path(other) and norm_key(_path(other)) == norm_key(new):
                 plan.blockers.append(f"That folder already belongs to {_name(other)}.")
     if plan.renames:
         _check_running(plan, byk, roots)

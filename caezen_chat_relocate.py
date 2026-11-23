@@ -41,10 +41,10 @@ class Plan:
 
 def default_relocate(cwd, home) -> bool:
     """Ticked by default when the chat started in the home folder, a drive root, or any user's profile folder."""
-    c = clean(cwd or "").lower()
+    c = norm_key(cwd or "") if cwd else ""
     if not c:
         return False
-    return c == clean(str(home)).lower() or bool(DRIVE_ROOT.fullmatch(c)) or bool(PROFILE.fullmatch(c))
+    return c == norm_key(home) or bool(DRIVE_ROOT.fullmatch(c)) or bool(PROFILE.fullmatch(c))
 
 
 def find_transcript(root, sid: str, old: str):
@@ -113,7 +113,7 @@ def plan_relocate(chat, project, job, roots) -> Plan:
     if not plan.old:
         plan.blockers.append("This chat has no folder on record, so it can't be moved.")
         return plan
-    if plan.old.lower() == plan.new.lower():
+    if norm_key(plan.old) == norm_key(plan.new):
         plan.noop = True
         return plan
     if job is not None and job.running:

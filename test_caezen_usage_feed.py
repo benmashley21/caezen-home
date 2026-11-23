@@ -206,11 +206,12 @@ def test_endpoint_shape_turns_epoch_resets_into_iso_and_drops_unusable_windows()
     assert [(w["key"], w["utilization"]) for w in parse_windows(shaped)] == [("five_hour", 50.0), ("model:fable", 63.0)]
 
 
-def test_a_fractional_feed_is_scaled_as_the_endpoint_is():
+def test_feed_used_percentage_is_a_percentage_and_model_scoped_a_fraction():
     shaped = endpoint_shape({"five_hour": {"used_percentage": 0.5, "resets_at": None},
-                             "seven_day": {"used_percentage": 0.25, "resets_at": None}})
+                             "seven_day": {"used_percentage": 1, "resets_at": None},
+                             "model_scoped": [{"display_name": "Fable", "utilization": 0.005}]})
 
-    assert [w["utilization"] for w in parse_windows(shaped)] == [50.0, 25.0]
+    assert [w["utilization"] for w in parse_windows(shaped)] == [0.5, 1.0, 0.5]
 
 
 def test_garbage_feed_files_are_ignored(tmp_path):

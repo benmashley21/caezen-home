@@ -176,13 +176,19 @@ def format_resets_in(seconds) -> str:
     return f"{days}d {hours}h"
 
 
-def _scaled(found: list) -> list:
-    """Rounds each utilization to one decimal. A group that reads as fractions (0-1) is taken as a fraction."""
-    if found and all(w["utilization"] <= 1.0 for w in found) and any(w["utilization"] > 0 for w in found):
-        for w in found:
-            w["utilization"] = w["utilization"] * 100
+def _rounded(found: list, fraction: bool) -> list:
+    """Rounds each utilization to one decimal, as a percentage. The scale comes from the field, never the size.
+
+    Named windows (five_hour, seven_day, ...) are 0-100 percentages: the endpoint's utilization and the status
+    line's used_percentage both, so a reading of 0.5 is 0.5%. model_scoped utilization is a 0-1 fraction (Claude
+    Code passes it through from the endpoint untouched), so it is multiplied by 100 - unless it is above 1, which
+    no fraction is: that is shown as it is (the lower reading) rather than inflated.
+    """
     for w in found:
-        w["utilization"] = round(w["utilization"], 1)
+        value = w["utilization"]
+        if fraction and value <= 1.0:
+            value = value * 100
+        w["utilization"] = round(value, 1)
     return found
 
 
@@ -247,7 +253,7 @@ def parse_windows(payload) -> list:
     """
     if not isinstance(payload, dict):
         return []
-    found = _scaled(_named_windows(payload)) + _scaled(_model_windows(payload.get(MODEL_SCOPED)))
+    found = _rounded(_named_windows(payload), fraction=False) + _rounded(_model_windows(payload.get(MODEL_SCOPED)), fraction=True)
     found.sort(key=lambda w: _rank(w["key"]))  # stable: unknown windows keep their order
     return found
 

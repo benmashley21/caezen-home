@@ -156,3 +156,19 @@ def test_model_scoped_fraction_is_shown_as_a_percentage(tmp_path):
     out = _sp.run([_sys.executable, script], input=_json.dumps(payload), capture_output=True, text=True, env=env, encoding="utf-8")
     assert out.returncode == 0
     assert "Fable 63%" in out.stdout
+
+
+def test_model_scoped_is_always_a_fraction_and_low_windows_stay_low(tmp_path):
+    import json as _json, os as _os, subprocess as _sp, sys as _sys
+    script = _os.path.join(_os.path.dirname(__file__), "scripts", "statusline_feed.py")
+    env = dict(_os.environ, CAEZEN_HOME_DATA=str(tmp_path), NO_COLOR="1")
+
+    def line(limits):
+        out = _sp.run([_sys.executable, script], input=_json.dumps({"rate_limits": limits}),
+                      capture_output=True, text=True, env=env, encoding="utf-8")
+        return out.stdout
+    # 1.0 is a full bucket (100%); a value above 1 is not a fraction and is not inflated.
+    assert "Fable 100%" in line({"model_scoped": [{"display_name": "Fable", "utilization": 1}]})
+    assert "Fable 60%" in line({"model_scoped": [{"display_name": "Fable", "utilization": 60}]})
+    # a 0.5% session is a percentage already: it is never scaled up to 50%
+    assert "Session 0%" in line({"five_hour": {"used_percentage": 0.5}})

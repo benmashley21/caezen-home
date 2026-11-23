@@ -184,8 +184,12 @@
     if (!tab) return;
     const meta = { title: tab.title, color: tab.color, projectKey: tab.projectKey };
     const { kind, ident } = tab;
+    const at = order.indexOf(sid);
     discard(sid);
+    const before = new Set(order);
     await open(kind, ident, meta);
+    const fresh = order.find((id) => !before.has(id));  // none when the open failed
+    if (fresh && at >= 0) moveTab(fresh, at);  // the new tab takes the old place
   }
 
   async function popOut(sid) {
@@ -252,11 +256,43 @@
       : "Closing this tab ends the Claude session.";
   }
 
+  const REORDER_HINT = "Drag to reorder (Ctrl+Shift+← →)";
+
+  // ----- reordering -----
+  // Pure helpers. Home is not in `order`, so it can never be moved or be moved past.
+
+  // A copy of `list` with `sid` moved so it ends at index `toIndex` of the result (clamped). Unknown id: unchanged.
+  function moveInOrder(list, sid, toIndex) {
+    const from = list.indexOf(sid);
+    if (from < 0) return list.slice();
+    const rest = list.filter((id) => id !== sid);
+    rest.splice(Math.max(0, Math.min(rest.length, toIndex)), 0, sid);
+    return rest;
+  }
+
+  // Where a dragged tab lands among the others: how many of their centres are left of the pointer.
+  function dropIndex(centres, x) {
+    let n = 0;
+    while (n < centres.length && centres[n] < x) n += 1;
+    return n;
+  }
+
+  const cssEsc = (v) => (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(v) : v);
+
+  // The button inside #tabs that has focus, as [attribute, value], so focus can follow it across a rebuild.
+  function focusedInBar() {
+    const a = document.activeElement;
+    if (!a || !a.dataset || !$("tabs").contains(a)) return null;
+    for (const k of ["tabGo", "pop", "closeTab"]) if (a.dataset[k]) return [k === "tabGo" ? "data-tab-go" : k === "pop" ? "data-pop" : "data-close-tab", a.dataset[k]];
+    return null;
+  }
+
   function renderTabs() {
+    const focused = focusedInBar();
     const onTerminal = CZ.getView().startsWith("term:");
     const items = order.map((sid) => tabs.get(sid)).map((t) => `
-      <div class="tab" role="tab" aria-selected="${t.sid === active}" style="--c:${t.color}">
-        <button class="tab-main" type="button" data-tab-go="${t.sid}" title="${esc(tooltip(t))}">
+      <div class="tab" role="tab" data-sid="${t.sid}" aria-selected="${t.sid === active}" style="--c:${t.color}">
+        <button class="tab-main" type="button" data-tab-go="${t.sid}" title="${esc(`${tooltip(t)}\n${REORDER_HINT}`)}">
           <span class="dot"></span><span class="tt">${esc(t.title)}${t.ended ? " · ended" : ""}</span></button>
         ${t.preview ? "" : `<button class="tab-btn pop" type="button" data-pop="${t.sid}" title="Open this chat in Windows Terminal" aria-label="Pop out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-external"/></svg></button>`}
         <button class="tab-btn" type="button" data-close-tab="${t.sid}" aria-label="Close ${esc(t.title)}" title="${esc(tooltip(t))}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
@@ -265,13 +301,24 @@
       `<button class="tab home" type="button" data-view="home" role="tab" aria-selected="${!onTerminal}">Home</button>` +
       items +
       (active ? `<button class="btn ghost sm tab-rail" type="button" data-rail-show><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg>Projects</button>` : "");
+    if (focused) { const f = $("tabs").querySelector(`[${focused[0]}="${cssEsc(focused[1])}"]`); if (f) f.focus({ preventScroll: true }); }
+    if (drag) {  // the bar was rebuilt under a drag: carry the drag onto the new element
+      const el = $("tabs").querySelector(`.tab[data-sid="${cssEsc(drag.sid)}"]`);
+      if (!el) endDrag(false);
+      else { drag.el = el; if (drag.moving) { el.classList.add("dragging"); markDrop(); } }
+    }
   }
 
   // ----- events -----
 
   $("tabs").addEventListener("click", (e) => {
     const go = e.target.closest("[data-tab-go]");
-    if (go) { CZ.setView(`term:${go.dataset.tabGo}`); CZ.render(); return; }
+    if (go) {
+      CZ.setView(`term:${go.dataset.tabGo}`); CZ.render();
+      const again = $("tabs").querySelector(`[data-tab-go="${cssEsc(go.dataset.tabGo)}"]`);  // the bar was rebuilt: keep keyboard focus on this tab
+      if (again && document.activeElement !== again) again.focus();
+      return;
+    }
     const pop = e.target.closest("[data-pop]");
     if (pop) { popOut(pop.dataset.pop); return; }
     const x = e.target.closest("[data-close-tab]");
@@ -282,6 +329,115 @@
       $("shell").classList.toggle("rail-show", railOpen[active]);
       scheduleResize();
     }
+  });
+
+  // Keyboard: Ctrl+Shift+Left / Right on a chat tab's main button moves it one place.
+  const live = document.createElement("div");
+  live.setAttribute("aria-live", "polite");
+  live.setAttribute("role", "status");
+  live.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap";
+  $("tabs").parentNode.appendChild(live);
+
+  function moveTab(sid, toIndex) {
+    const next = moveInOrder(order, sid, toIndex);
+    if (next.join() === order.join()) return false;
+    order = next;
+    renderTabs();
+    return true;
+  }
+
+  $("tabs").addEventListener("keydown", (e) => {
+    const go = e.target.closest && e.target.closest("[data-tab-go]");
+    if (!go || !e.ctrlKey || !e.shiftKey || e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+    e.preventDefault();
+    const sid = go.dataset.tabGo;
+    const i = order.indexOf(sid);
+    if (i < 0) return;
+    const moved = moveTab(sid, i + (e.key === "ArrowLeft" ? -1 : 1));
+    const again = $("tabs").querySelector(`[data-tab-go="${sid}"]`);
+    if (again) again.focus();
+    live.textContent = "";  // a repeat of the same text is not announced otherwise
+    if (!moved) return;     // already first or last: nothing moved, nothing to announce
+    setTimeout(() => { if (tabs.has(sid)) live.textContent = `${tabs.get(sid).title} moved to position ${order.indexOf(sid) + 1} of ${order.length}`; }, 30);
+  });
+
+  // Mouse: pointer events rather than HTML5 drag and drop. The tab holds buttons, which drag poorly, and pointer
+  // events give a click threshold, edge auto-scroll and a cancel on Escape or leaving the bar, all in plain code.
+  const DRAG_PX = 5;
+  let drag = null;
+
+  function dragCentres() {
+    return [...$("tabs").querySelectorAll(".tab[data-sid]")]
+      .filter((t) => t.dataset.sid !== drag.sid)
+      .map((t) => { const r = t.getBoundingClientRect(); return { sid: t.dataset.sid, el: t, mid: r.left + r.width / 2 }; });
+  }
+
+  function markDrop() {
+    for (const t of $("tabs").querySelectorAll(".drop-before, .drop-after")) t.classList.remove("drop-before", "drop-after");
+    if (drag.index === null) return;
+    const others = dragCentres();
+    if (drag.index < others.length) others[drag.index].el.classList.add("drop-before");
+    else if (others.length) others[others.length - 1].el.classList.add("drop-after");
+  }
+
+  // The click that follows a drag must not switch tabs. It is swallowed only when a pointerup (or its click) can still
+  // follow: a release, or Escape with the button still held. It is cleared one task after the next pointerup, and by
+  // any pointerdown or keydown, so a cancelled drag, a keyboard activation or a script's click() is never eaten.
+  let swallow = false;
+  document.addEventListener("click", (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  document.addEventListener("pointerdown", () => { swallow = false; }, true);
+  document.addEventListener("keydown", () => { swallow = false; }, true);
+  document.addEventListener("pointerup", () => { if (swallow) setTimeout(() => { swallow = false; }, 0); });
+
+  function endDrag(commit, arm, fromUp) {
+    const d = drag;
+    drag = null;
+    clearInterval(d.scroller);
+    document.removeEventListener("pointermove", onDragMove);
+    document.removeEventListener("pointerup", onDragUp);
+    document.removeEventListener("pointercancel", onDragCancel);
+    document.removeEventListener("keydown", onDragKey, true);
+    window.removeEventListener("blur", onBlur);
+    for (const t of $("tabs").querySelectorAll(".dragging, .drop-before, .drop-after")) t.classList.remove("dragging", "drop-before", "drop-after");
+    if (!d.moving) return;
+    if (commit && d.index !== null) moveTab(d.sid, d.index);
+    if (!arm) return;
+    swallow = true;
+    if (fromUp) setTimeout(() => { swallow = false; }, 0);
+  }
+
+  function onDragMove(e) {
+    if (!drag || e.pointerId !== drag.pid) return;
+    if (e.buttons === 0) { endDrag(false); return; }  // the release was missed (focus lost, pointer taken away)
+    if (!drag.moving) {
+      if (Math.abs(e.clientX - drag.x0) < DRAG_PX) return;
+      drag.moving = true;
+      drag.el.classList.add("dragging");
+    }
+    const bar = $("tabs").getBoundingClientRect();
+    const outside = e.clientY < bar.top - 30 || e.clientY > bar.bottom + 30;
+    drag.index = outside ? null : dropIndex(dragCentres().map((c) => c.mid), e.clientX);
+    drag.edge = e.clientX < bar.left + 36 ? -12 : e.clientX > bar.right - 36 ? 12 : 0;
+    markDrop();
+  }
+
+  function onDragUp(e) { if (drag && e.pointerId === drag.pid) endDrag(true, true, true); }
+  function onDragCancel(e) { if (drag && e.pointerId === drag.pid) endDrag(false); }
+  function onBlur() { if (drag) endDrag(false); }
+  function onDragKey(e) { if (e.key === "Escape") { e.stopPropagation(); endDrag(false, true); } }
+
+  $("tabs").addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || !e.target.closest) return;
+    const main = e.target.closest("[data-tab-go]");
+    if (!main || drag) return;
+    const el = main.closest(".tab");
+    drag = { sid: main.dataset.tabGo, el, pid: e.pointerId, x0: e.clientX, moving: false, index: null, edge: 0 };
+    drag.scroller = setInterval(() => { if (drag && drag.moving && drag.edge) { $("tabs").scrollLeft += drag.edge; markDrop(); } }, 16);
+    document.addEventListener("pointermove", onDragMove);
+    document.addEventListener("pointerup", onDragUp);
+    document.addEventListener("pointercancel", onDragCancel);
+    document.addEventListener("keydown", onDragKey, true);
+    window.addEventListener("blur", onBlur);
   });
 
   $("termwrap").addEventListener("click", (e) => {
@@ -298,5 +454,9 @@
     new ResizeObserver(scheduleResize).observe($("termwrap"));
   }
 
-  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor };
+  // Preview only: window.CAEZEN_SNAPSHOT.preview_tabs = [{title, color}] opens placeholder tabs, to check the tab bar.
+  const fake = window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.preview_tabs;
+  if (Array.isArray(fake) && !CZ.isApp()) fake.forEach((f, i) => addTab({ sid: `preview-fake-${i + 1}`, kind: "chat", ident: `p${i}`, title: f.title, color: f.color || "#5b96ad", preview: true }));
+
+  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, moveInOrder, dropIndex };
 })();

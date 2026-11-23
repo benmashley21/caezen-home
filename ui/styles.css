@@ -48,6 +48,10 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .tab-btn { all: unset; cursor: pointer; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 4px; color: var(--ink-3); opacity: 0 }
 .tab:hover .tab-btn, .tab[aria-selected="true"] .tab-btn, .tab-btn:focus-visible { opacity: 1 }
 .tab-btn:hover { background: var(--hover); color: var(--ink) }
+.tab.dragging { opacity: .55 }
+.tab[data-sid] .tab-main { touch-action: none; user-select: none }
+.tab.drop-before { box-shadow: inset 2px 0 0 var(--accent) }
+.tab.drop-after { box-shadow: inset -2px 0 0 var(--accent) }
 .tab-btn.pop { font-size: 11px }
 .tab-rail { margin-left: 4px; align-self: center; font-size: 12px }
 .tab.home { font-weight: 600 }

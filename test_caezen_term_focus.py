@@ -46,6 +46,7 @@ const el = () => ({
   classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
   addEventListener() {}, appendChild() {}, append() {}, remove() {}, focus() {},
   setAttribute() {}, querySelector() { return el(); }, querySelectorAll() { return []; },
+  parentNode: { appendChild() {} },
 });
 class Terminal { loadAddon() {} onData() {} write() {} open() {} focus() {} dispose() {} get cols() { return 80; } get rows() { return 24; } }
 class FitAddon { fit() {} }

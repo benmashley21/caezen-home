@@ -6,8 +6,8 @@ const path = require("path");
 
 const CUSTOM = ["Zeta Works", "Alpha Group", "Mid Site", "Misc"];
 const AZ = ["Alpha Group", "Mid Site", "Zeta Works", "Misc"];
-// Recent uses each project's first chat, which is its pinned one (Zeta 4h, Mid 6h), not its newest (Mid 20 min).
-const RECENT = ["Zeta Works", "Mid Site", "Alpha Group", "Misc"];
+// Recent ranks a project by its newest chat, pinned or not: Mid Site 20 min (c06), Zeta Works 5 h (c03), Misc 1 d.
+const RECENT = ["Mid Site", "Zeta Works", "Alpha Group", "Misc"];
 const C06 = '[data-chatmenu="c06"]';
 const C06_TITLE = "Write the release notes";
 

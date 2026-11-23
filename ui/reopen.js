@@ -1,6 +1,9 @@
 /* Caezen Home "reopen your chat tabs from last time". Two halves:
    - Saving: term.js calls CZ.reopen.changed() whenever the open chat tabs change; a debounced save sends the chat ids in
      tab order, and which chat was in front, to the app (save_open_tabs). Terminals die with the app, only the list lives on.
+     The saved list changes ONLY when the person opens, closes, reorders or switches tabs on purpose: nothing is saved
+     before such a change on this page, nor while the offer is still waiting for an answer, and adopting terminals that
+     survived a page reload is not a change.
    - Offering: at start-up the app says which saved chats still exist and are not archived (open_tabs_offer). A quiet
      banner offers to reopen them. Nothing opens until the person clicks Reopen. Preview mode reads
      window.CAEZEN_SNAPSHOT.open_tabs = {chats: [{id, title, project}], active} instead, so tests can drive it. */
@@ -15,6 +18,10 @@ const CZReopen = (() => {
 
   let offer = null;         // {chats: [{id, title, project}], active} while the banner is up
   let busy = false;         // reopening in progress: the list is not saved until it is done, so a half-restored set never replaces it
+  let touched = false;      // the person has changed the tabs on this page: only then may the list be saved
+  let held = [];            // chats a Reopen could not open: kept in the saved list in their place, so a hiccup costs nothing
+  let heldOrder = [];       // the offer's order, to put held chats back where they were
+  let heldActive = null;
   let progress = "";
   let timer = 0;
   let lastSaved = null;     // the last list sent, so an unchanged one is not sent again
@@ -23,24 +30,41 @@ const CZReopen = (() => {
 
   // ----- saving -----
 
+  // The open tabs with the held-back chats put back in the offer's order (after the chat that preceded them).
+  function withHeld(ids, active) {
+    const open = new Set(ids);
+    held = held.filter((id) => !open.has(id));  // opened by now: no longer held
+    if (!held.length) return { ids, active };
+    const out = ids.slice();
+    for (const id of heldOrder.filter((x) => held.includes(x))) {
+      let at = 0;
+      for (const prev of heldOrder.slice(0, heldOrder.indexOf(id))) { const i = out.indexOf(prev); if (i >= 0) at = i + 1; }
+      out.splice(at, 0, id);
+    }
+    return { ids: out, active: active || (held.includes(heldActive) ? heldActive : null) };
+  }
+
   function flush() {
     clearTimeout(timer);
     timer = 0;
-    if (!isApp() || busy || !CZ.term) return;
-    const { ids, active } = CZ.term.snapshot();
+    if (!isApp() || busy || !touched || offer || !CZ.term) return;
+    const snap = CZ.term.snapshot();
+    const { ids, active } = withHeld(snap.ids, snap.active);
     const key = JSON.stringify([ids, active]);
     if (key === lastSaved) return;
     lastSaved = key;
+    const retry = () => { if (lastSaved === key) lastSaved = null; };  // try again at the next change
     try {
       const p = window.pywebview.api.save_open_tabs(ids, active);
-      if (p && p.catch) p.catch(() => { lastSaved = null; });  // try again at the next change
-    } catch (e) { lastSaved = null; }
+      if (p && p.then) p.then((r) => { if (r && r.ok === false) retry(); }, retry);
+    } catch (e) { retry(); }
   }
 
   function changed() {
     if (!isApp() || busy) return;
+    touched = true;
     clearTimeout(timer);
-    timer = setTimeout(flush, SAVE_MS);
+    if (!offer) timer = setTimeout(flush, SAVE_MS);  // while the offer waits, the old list is left alone
   }
 
   // ----- the offer -----
@@ -77,6 +101,7 @@ const CZReopen = (() => {
   function hideOffer() {
     offer = null;
     paint();
+    if (touched) changed();  // tabs were changed while the offer waited: save them now
     const main = $("main");  // the banner had the focus: give it to the main pane
     if (main && !main.hidden) {
       if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
@@ -86,7 +111,10 @@ const CZReopen = (() => {
 
   function setOffer(next) {
     const chats = next && Array.isArray(next.chats) ? next.chats.filter((c) => c && c.id) : [];
-    offer = chats.length ? { chats, active: next.active || null } : null;
+    const open = (c) => !!(CZ.term && CZ.term.tabFor && CZ.term.tabFor("chat", c.id));  // already open (adopted): nothing to reopen
+    const todo = chats.filter((c) => !open(c));
+    offer = todo.length ? { chats: todo, active: next.active || null } : null;
+    lastSaved = JSON.stringify([chats.map((c) => c.id), next.active || null]);  // what is on disk, so an unchanged list is not rewritten
     paint();
     return !!offer;
   }
@@ -103,8 +131,10 @@ const CZReopen = (() => {
   async function reopenAll() {
     if (!offer || busy) return;
     const { chats, active } = offer;
+    const startView = CZ.getView();
     busy = true;
     let failed = 0;
+    const missing = [];
     let front = null;
     for (let i = 0; i < chats.length; i += 1) {
       const c = chats[i];
@@ -116,7 +146,7 @@ const CZReopen = (() => {
           title: c.title, color: project && project.color, projectKey: c.project, focusExisting: true, background: true,
         });
       } catch (e) { tab = null; }
-      if (!tab) failed += 1;
+      if (!tab) { failed += 1; missing.push(c.id); }
       else if (c.id === active) front = tab;
       if (i < chats.length - 1) await sleep(GAP_MS);
     }
@@ -124,10 +154,15 @@ const CZReopen = (() => {
     progress = "";
     offer = null;
     paint();
-    if (front) { CZ.setView(`term:${front.sid}`); CZ.render(); }
+    // Only bring the chat to the front if the person is still where they started (not in Search or another tab).
+    if (front && CZ.getView() === startView) { CZ.setView(`term:${front.sid}`); CZ.render(); }
     else CZ.render();
     if (failed) CZ.toast(`${failed} chat${failed === 1 ? "" : "s"} couldn't be reopened`);
-    flush();  // one save of the restored set
+    held = missing;
+    heldOrder = chats.map((c) => c.id);
+    heldActive = active;
+    touched = true;  // clicking Reopen is a deliberate choice about the tabs
+    flush();  // one save of the restored set, with any chat that failed to open still in it
   }
 
   function onClick(e) {
@@ -137,11 +172,19 @@ const CZReopen = (() => {
     else if (b.dataset.reopen === "skip" && !busy) hideOffer();  // the saved list stays until the tabs change
   }
 
+  // The page data (projects, chats) arrives a moment after the scripts run; adopted tabs need it for their colour.
+  async function dataReady() {
+    for (let i = 0; i < 100 && !(CZ.getData() && CZ.getData().projects); i += 1) await sleep(50);
+  }
+
   async function start() {
     const host = $("reopenbanner");
     if (host) host.addEventListener("click", onClick);
     window.addEventListener("pagehide", flush);
+    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); });
     try {
+      await dataReady();
+      if (CZ.term && CZ.term.adopt) await CZ.term.adopt();  // sessions that outlived a page reload become tabs again
       const r = await fetchOffer();
       if (r && r.ok !== false && r.enabled !== false) setOffer(r);
     } catch (e) { /* no offer: nothing is lost */ }

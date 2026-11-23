@@ -34,12 +34,13 @@
   // reopen.js remembers the open chat tabs: it is told whenever they change (opened, closed, moved, ended, brought to front).
   const notifyChange = () => { if (CZ.reopen) CZ.reopen.changed(); };
 
-  // What is worth reopening next start: live chat tabs in order (not new chats without an id, previews or ended tabs).
+  // What is worth reopening next start: chat tabs in order (not new chats without an id, or previews). An ended tab stays
+  // in the list until the person closes it: a lost connection or a crashed Claude is not a decision to forget the chat.
   function snapshot() {
     const ids = [];
     for (const sid of order) {
       const t = tabs.get(sid);
-      if (t && t.kind === "chat" && !t.preview && !t.ended && !ids.includes(t.ident)) ids.push(t.ident);
+      if (t && t.kind === "chat" && !t.preview && !ids.includes(t.ident)) ids.push(t.ident);
     }
     return { ids, active: ids.includes(lastChat) ? lastChat : null };
   }
@@ -81,7 +82,7 @@
     tabs.set(meta.sid, tab);
     order.push(meta.sid);
     if (!meta.preview) connect(tab);
-    notifyChange();
+    if (!meta.adopted) notifyChange();
     return tab;
   }
 
@@ -145,7 +146,6 @@
 
   function showEnd(tab, note) {
     tab.ended = true;
-    notifyChange();
     if (tab.endBox) {
       tab.endBox.innerHTML = `<span>${esc(note)}</span><span class="grow"></span>
         <button class="btn sm" type="button" data-term-close="${tab.sid}">Close</button>
@@ -185,6 +185,29 @@
     if (meta.background) renderTabs();
     else { CZ.setView(`term:${tab.sid}`); CZ.render(); }
     return tab;
+  }
+
+  // After a page reload the terminals are still running in the app but the page has no tabs for them. Take each running
+  // one back as a tab (the socket replays its output), so it is neither lost nor started a second time.
+  async function adopt() {
+    if (!CZ.isApp()) return 0;
+    let r;
+    try { r = await window.pywebview.api.term_list(); } catch (e) { return 0; }
+    if (!r || !r.ok) return 0;
+    const projects = (CZ.getData() || {}).projects || [];
+    const chats = (CZ.getData() || {}).chats || [];
+    let n = 0;
+    for (const row of r.data || []) {
+      if (row.status !== "running" || tabs.has(row.session_id) || (row.kind !== "chat" && row.kind !== "new")) continue;
+      const chat = row.kind === "chat" ? chats.find((c) => c.id === row.ident) : null;
+      const key = chat ? chat.project : row.kind === "new" ? row.ident : null;
+      const proj = projects.find((p) => p.key === key);
+      addTab({ sid: row.session_id, kind: row.kind, ident: row.ident, title: row.title, color: proj ? proj.color : "#5b96ad",
+        projectKey: key, attached: !!row.attached, preview: false, adopted: true });
+      n += 1;
+    }
+    if (n) renderTabs();
+    return n;
   }
 
   async function close(sid) {
@@ -487,5 +510,5 @@
   const fake = window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.preview_tabs;
   if (Array.isArray(fake) && !CZ.isApp()) fake.forEach((f, i) => addTab({ sid: `preview-fake-${i + 1}`, kind: "chat", ident: `p${i}`, title: f.title, color: f.color || "#5b96ad", preview: true }));
 
-  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, moveInOrder, dropIndex };
+  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, moveInOrder, dropIndex };
 })();

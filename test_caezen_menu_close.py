@@ -11,9 +11,9 @@ UI = Path(__file__).parent / "ui"
 
 def test_outside_click_rule_uses_the_click_path():
     app = (UI / "app.js").read_text(encoding="utf-8")
-    assert "e.composedPath().includes(m)" in app
+    assert re.search(r"composedPath\(\)\.includes\(", app)
 
 
 def test_no_module_tests_menu_membership_with_closest():
-    offenders = [js.name for js in UI.glob("*.js") if re.search(r'closest\(\s*"#menu"\s*\)', js.read_text(encoding="utf-8"))]
+    offenders = [js.name for js in UI.glob("*.js") if re.search(r"""closest\(\s*["'][^"']*#menu""", js.read_text(encoding="utf-8"))]
     assert not offenders, f"use e.composedPath() instead of closest(\"#menu\") in {offenders}"

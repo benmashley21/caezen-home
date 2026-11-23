@@ -34,8 +34,30 @@ if os.name == "nt":
     _GetLongPathNameW = ctypes.WinDLL("kernel32", use_last_error=True).GetLongPathNameW
     _GetLongPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
     _GetLongPathNameW.restype = wintypes.DWORD
+    _GetShortPathNameW = ctypes.WinDLL("kernel32", use_last_error=True).GetShortPathNameW
+    _GetShortPathNameW.argtypes = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD]
+    _GetShortPathNameW.restype = wintypes.DWORD
 else:  # no 8.3 names to expand
-    _GetLongPathNameW = None
+    _GetLongPathNameW = _GetShortPathNameW = None
+
+
+def _short_name(path: str):
+    """Windows' 8.3 form of an existing path, or None when it has none (or does not exist, or this is not Windows)."""
+    if os.name != "nt" or _GetShortPathNameW is None:
+        return None
+    src = long_path(path)
+    size = 1024
+    for _ in range(2):
+        buf = ctypes.create_unicode_buffer(size)
+        got = _GetShortPathNameW(src, buf, size)
+        if got == 0:
+            return None
+        if got < size:
+            out = buf.value
+            out = out[4:] if out.startswith("\\\\?\\") and not out.startswith("\\\\?\\UNC\\") else out
+            return None if out.lower() == path.lower() else out
+        size = got
+    return None
 
 
 def _long_name(path: str):
@@ -104,20 +126,28 @@ def _depth(text: str) -> int:
 class _Root:
     """A folder to test paths against. The spelling is kept for plain text matching; a root that is written as an
     8.3 name is also resolved to its long name, once, here (so build it while the folder still exists)."""
-    __slots__ = ("text", "lower", "depth", "aliased", "key", "key_depth")
+    __slots__ = ("text", "lower", "depth", "aliased", "key", "key_depth", "shorts")
 
-    def __init__(self, path):
+    def __init__(self, path, with_short_names=False):
         self.text = _text(path)
         self.lower = self.text.lower()
         self.depth = _depth(self.text)
         self.aliased = "~" in self.text
         self.key = canonical(self.text).lower() if self.aliased else self.lower
         self.key_depth = _depth(self.key)
+        # The folder's own 8.3 spellings, noted while it exists: once it is renamed Windows can no longer expand
+        # them, yet a cwd recorded with the short name (C:\Work\MOVED~1\sub) still belongs to it.
+        self.shorts = []
+        short = _short_name(self.text) if with_short_names and not self.aliased else None
+        if short:
+            last = ntpath.split(_text(short))[1]
+            self.shorts = [_text(short), ntpath.join(ntpath.split(self.text)[0], last)]  # all short, or only the last name
 
 
 def _below(text: str, root: _Root, memo=None):
     """What follows root in text (a backslash and the rest, or "" when they are the same folder), taken from text
-    exactly as written; None when text is not under root. text comes from _text. The same spelling is compared as
+    as written (separators, doubled or trailing slashes and dots are normalised by _text; the spelling of names is not
+    touched); None when text is not under root. text comes from _text. The same spelling is compared as
     plain text. Otherwise, when either may be an 8.3 name, both are resolved to long names and the remainder is the
     same number of trailing names of text (expanding a short name never changes how many names a path has)."""
     n = len(root.text)
@@ -125,6 +155,10 @@ def _below(text: str, root: _Root, memo=None):
         return "" if not text else None
     if text[:n].lower() == root.lower and (len(text) == n or text[n] == "\\"):
         return text[n:]
+    for alt in root.shorts:
+        m = len(alt)
+        if text[:m].lower() == alt.lower() and (len(text) == m or text[m] == "\\"):
+            return text[m:]
     if "~" not in text and not root.aliased:
         return None
     key = memo.get(text) if memo is not None else None
@@ -147,7 +181,7 @@ class Renames(list):
 
     def __init__(self, pairs=()):
         super().__init__(pairs)
-        self._roots = sorted(((_Root(old), clean(new)) for old, new in self), key=lambda pair: -pair[0].depth)
+        self._roots = sorted(((_Root(old, with_short_names=True), clean(new)) for old, new in self), key=lambda pair: -pair[0].depth)
         self._memo = {}
 
     def forget(self) -> None:

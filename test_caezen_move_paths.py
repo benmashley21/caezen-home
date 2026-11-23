@@ -76,8 +76,9 @@ from caezen_move_paths import Renames, canonical, map_under, norm_key, same_or_u
 
 
 def _long(runner_tmp) -> Path:
-    """The long-name spelling of runner_tmp (RUNNER~1 -> runneradmin): the same folder."""
-    return Path(str(runner_tmp).replace("RUNNER~1", "runneradmin"))
+    """The long-name spelling of runner_tmp (short name -> long name): the same folder. Resolved by the file system
+    (junctions and 8.3 names), not by the code under test."""
+    return Path(os.path.realpath(runner_tmp))
 
 
 def _counting(monkeypatch):
@@ -279,3 +280,38 @@ def test_diag_what_windows_says_about_temp(short_tmp):
         print(f"DIAG   _long_name: {paths._long_name(path)}")
         print(f"DIAG   canonical: {canonical(path)}")
         print(f"DIAG   norm_key: {norm_key(path)}")
+
+
+def test_a_cwd_written_with_the_old_folders_own_short_name_still_moves_after_the_rename(monkeypatch):
+    """Transcripts can name the folder by its 8.3 name (C:\\Work\\MOVED~1\\sub). Once the folder is renamed Windows can
+    no longer expand that, so the short name is noted while the folder exists."""
+    long_old = "C:\\Work\\Moved Folder"
+    exists = {long_old.lower(): "C:\\Work\\MOVED~1"}
+
+    def short_api(src, buf, size):
+        out = exists.get(src[4:].lower())
+        if out is None:
+            return 0
+        buf.value = out
+        return len(out)
+
+    monkeypatch.setattr(paths, "_GetShortPathNameW", short_api)
+    monkeypatch.setattr(paths, "_GetLongPathNameW", lambda src, buf, size: 0)  # nothing exists after the rename
+    renames = Renames([(long_old, "C:\\Work\\New")])
+    exists.clear()  # the folder has been renamed
+    assert renames.map("C:\\Work\\MOVED~1\\sub\\Chat") == "C:\\Work\\New\\sub\\Chat"
+    assert renames.map("c:/work/moved~1") == "C:\\Work\\New"
+    assert renames.map("C:\\Work\\MOVED~1-other") == "C:\\Work\\MOVED~1-other"
+    assert renames.map("C:\\Work\\Moved Folder\\sub") == "C:\\Work\\New\\sub"
+
+
+def test_a_short_name_of_the_old_folder_is_noted_for_real_when_the_volume_has_8dot3(short_tmp):
+    folder = short_tmp / "a folder with a long name"
+    folder.mkdir()
+    short = _short_form(folder)
+    if short.lower() == str(folder).lower():
+        pytest.skip("8.3 name generation is off on this volume, so there is no short form to test")
+    renames = Renames([(str(folder), str(short_tmp / "moved"))])
+    os.rename(folder, short_tmp / "gone")
+    renames.forget()
+    assert renames.map(short + "\\sub") == str(short_tmp / "moved") + "\\sub"

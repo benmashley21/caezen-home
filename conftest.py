@@ -16,6 +16,18 @@ os.environ["CAEZEN_HOME_DATA"] = _TEST_DATA
 atexit.register(shutil.rmtree, _TEST_DATA, True)
 
 
+def _rmtree(path) -> None:
+    """Removes a temp folder, read-only files included (git's object files are read-only on Windows)."""
+    def unlock(func, name, _exc):
+        try:
+            os.chmod(name, 0o700)
+            func(name)
+        except OSError:
+            pass
+
+    shutil.rmtree(path, onexc=unlock)
+
+
 @pytest.fixture
 def short_tmp(request):
     """A short temp folder. Claude's encoded folder names repeat the whole path, so pytest's long tmp_path
@@ -26,46 +38,60 @@ def short_tmp(request):
         return
     path = Path(tempfile.mkdtemp(prefix="cz"))
     yield path
-    shutil.rmtree(path, ignore_errors=True)
+    _rmtree(path)
 
 
-def _fake_8dot3_tmp(monkeypatch):
-    """A temp folder that behaves as on a GitHub Actions runner, where TEMP is under Users/RUNNER~1 and git
-    prints Users/runneradmin instead. This machine has 8.3 name generation off, so the short name is emulated:
-    a junction RUNNER~1 points at the real long folder (so both spellings work for every file call, and git
-    resolves it to the long one, as on the runner), and the long-name lookup, the one thing Windows would do
-    itself, is faked at the GetLongPathNameW boundary to expand RUNNER~1. Returns the short-spelled folder."""
-    import caezen_move_paths as paths
-    if os.name != "nt":
-        pytest.skip("8.3 short names are Windows only")
-    base = Path(tempfile.mkdtemp(prefix="cz"))
-    (base / "runneradmin").mkdir()
-    paths.make_junction(base / "RUNNER~1", base / "runneradmin")
-    real = paths._GetLongPathNameW
+LONG_NAME, ALIAS = "czlongnamefolder", "CZLONG~7"
 
-    def get_long_path_name(src, buf, size):
-        parts = src.split("\\")
-        swapped = "\\".join("runneradmin" if p.lower() == "runner~1" else p for p in parts)
-        out = ctypes.create_unicode_buffer(32768)
-        got = real(swapped, out, 32768)
-        if got == 0 or got + 1 > size:
-            return got + 1 if got else 0
-        buf.value = out.value
-        return got
 
-    monkeypatch.setattr(paths, "_GetLongPathNameW", get_long_path_name)
-    return base
+def _short_name_of(path) -> str:
+    """The 8.3 short path Windows keeps for path (the same text when the volume has none)."""
+    buf = ctypes.create_unicode_buffer(32768)
+    ctypes.windll.kernel32.GetShortPathNameW(str(path), buf, 32768)
+    return buf.value
 
 
 @pytest.fixture
 def runner_tmp(monkeypatch):
-    """short_tmp, but spelled as a runner's 8.3 short path (see _fake_8dot3_tmp)."""
-    base = _fake_8dot3_tmp(monkeypatch)
-    path = base / "RUNNER~1" / "cz"
-    path.mkdir()
-    yield path
-    os.rmdir(base / "RUNNER~1")  # the junction, not its target
-    shutil.rmtree(base, ignore_errors=True)
+    """short_tmp, but spelled with an 8.3 short name in the middle of its path, as on a GitHub Actions runner
+    (TEMP is under C:/Users/RUNNER~1, and git prints runneradmin). Works on a volume with 8.3 names and on one without.
+    With 8.3 names on, the real short name of a long folder is used, and Windows does the expanding.
+    With them off (this machine), the short name is emulated: a junction named like a short name points at the
+    long folder, so both spellings work for every file call and git resolves it to the long one, as on the runner,
+    and the long-name lookup, the one thing Windows would do itself, is faked at the GetLongPathNameW boundary."""
+    import caezen_move_paths as paths
+    if os.name != "nt":
+        pytest.skip("8.3 short names are Windows only")
+    base = Path(tempfile.mkdtemp(prefix="cz"))
+    junction = None
+    try:
+        (base / LONG_NAME).mkdir()
+        real_short = Path(_short_name_of(base / LONG_NAME)).name
+        if real_short.lower() != LONG_NAME:
+            alias = real_short  # a real 8.3 name
+        else:
+            alias = ALIAS
+            junction = base / alias
+            paths.make_junction(junction, base / LONG_NAME)
+            real = paths._GetLongPathNameW
+
+            def get_long_path_name(src, buf, size):
+                swapped = "\\".join(LONG_NAME if p.lower() == ALIAS.lower() else p for p in src.split("\\"))
+                out = ctypes.create_unicode_buffer(32768)
+                got = real(swapped, out, 32768)
+                if got == 0 or got + 1 > size:
+                    return got + 1 if got else 0
+                buf.value = out.value
+                return got
+
+            monkeypatch.setattr(paths, "_GetLongPathNameW", get_long_path_name)
+        path = base / alias / "cz"
+        path.mkdir()
+        yield path
+    finally:
+        if junction is not None and os.path.lexists(junction):
+            os.rmdir(junction)  # the junction, not its target
+        _rmtree(base)
 
 
 @pytest.fixture(params=["plain", "8dot3"])

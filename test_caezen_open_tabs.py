@@ -2,7 +2,7 @@
 import json
 
 from caezen_app import Api
-from caezen_data import Chat, Project, Snapshot
+from caezen_data import Chat, Job, Project, Snapshot
 from caezen_open_tabs import MAX_TABS, load_tabs, save_tabs, tabs_path
 
 NOW = 1_800_000_000_000
@@ -12,11 +12,11 @@ def chat(cid, title="T"):
     return Chat(id=cid, title=title, mtime=NOW - 1000, msgs=3, cwd="C:/nowhere")
 
 
-def make_api(tmp_path, chats, state=None, variant=""):
+def make_api(tmp_path, chats, state=None, variant="", jobs=None):
     state_file = tmp_path / "chat-state.json"
     if state is not None:
         state_file.write_text(json.dumps(state), encoding="utf-8")
-    api = Api(snapshot_loader=lambda: Snapshot(chats=list(chats), live={}, jobs={}, errors=[]),
+    api = Api(snapshot_loader=lambda: Snapshot(chats=list(chats), live={}, jobs=jobs or {}, errors=[]),
               projects_loader=lambda: [Project("misc", "Misc", "", "#888", misc=True)], chat_state_path=state_file, assign_path=tmp_path / "assign.json",
               now_ms=lambda: NOW, variant=variant)
     api._open_tabs_path = tabs_path(tmp_path, variant)
@@ -122,3 +122,28 @@ def test_bad_arguments_do_not_raise(tmp_path):
     api = make_api(tmp_path, [chat("a")])
     assert api.save_open_tabs("nope", 3)["ok"] is False
     assert api.open_tabs_offer()["chats"] == []
+
+
+def test_a_trailing_newline_is_not_a_safe_id(tmp_path):
+    p = tmp_path / "open-tabs.json"
+    save_tabs(p, ["a\n", "b"], None)
+    assert load_tabs(p) == (["b"], None)
+
+
+def test_save_uses_its_own_temp_file(tmp_path):
+    p = tmp_path / "open-tabs.json"
+    stale = tmp_path / "open-tabs.json.tmp"
+    stale.write_text("another writer's half-written file", encoding="utf-8")
+    save_tabs(p, ["a"], None)
+    assert stale.read_text(encoding="utf-8") == "another writer's half-written file"
+    assert load_tabs(p) == (["a"], None)
+    assert [f.name for f in tmp_path.iterdir() if f != stale and f != p] == []
+
+
+def test_offer_includes_a_running_background_chat_without_a_transcript(tmp_path):
+    jobs = {"j1": Job("j1abc", "busy", "working", name="Overnight run"), "j2": Job("j2abc", "", "done")}
+    api = make_api(tmp_path, [chat("a")], jobs=jobs)
+    api.save_open_tabs(["j1", "a", "j2"], "j1")
+    r = api.open_tabs_offer()
+    assert [(c["id"], c["title"]) for c in r["chats"]] == [("j1", "Overnight run"), ("a", "T")]
+    assert r["active"] == "j1"

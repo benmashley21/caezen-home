@@ -25,6 +25,18 @@ class OpenTabActions:
             return {"ok": False, "message": "Couldn't save the open tabs."}
         return {"ok": True, "message": ""}
 
+    @staticmethod
+    def _offer_row(chat_id: str, rows: dict, jobs: dict):
+        """One chat for the offer, or None when it is gone or archived. A running background chat with no
+        transcript row is still offered: opening it attaches (see Api._chat_target)."""
+        row = rows.get(chat_id)
+        if row is not None:
+            return None if row["archived"] else {"id": chat_id, "title": row["title"], "project": row["project"]}
+        job = jobs.get(chat_id)
+        if job is not None and job.running:
+            return {"id": chat_id, "title": job.name.strip() or f"Background chat {job.short_id}", "project": ""}
+        return None
+
     def open_tabs_offer(self) -> dict:
         """The saved chats that still exist and are not archived, in saved order, for the start-up offer."""
         none = {"ok": True, "enabled": True, "chats": [], "active": None}
@@ -38,8 +50,7 @@ class OpenTabActions:
             overrides, _ = load_overrides(self._assign_path)
             state, _ = load_state(self._chat_state_path)
             rows = {c["id"]: c for c in chat_rows(snap.chats, projects, overrides, state, snap.jobs)}
-            chats = [{"id": i, "title": rows[i]["title"], "project": rows[i]["project"]}
-                     for i in ids if i in rows and not rows[i]["archived"]]
+            chats = [c for c in (self._offer_row(i, rows, snap.jobs) for i in ids) if c]
             return {**none, "chats": chats, "active": active if active in {c["id"] for c in chats} else None}
         except Exception:
             log.exception("could not build the reopen offer")

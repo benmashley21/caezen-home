@@ -7,10 +7,13 @@ Only ids are kept; titles and whether a chat still exists come from the live cha
 import json
 import os
 import re
+import tempfile
+import threading
 from pathlib import Path
 
 MAX_TABS = 50
-SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
+SAFE_ID = re.compile(r"[A-Za-z0-9_-]+")
+_write_lock = threading.Lock()  # the debounce timer and a window-close flush can both save
 
 
 def tabs_path(data_dir: Path, variant: str = "") -> Path:
@@ -21,7 +24,7 @@ def clean_ids(ids) -> list:
     """The ids that are safe strings, first occurrence only, in order, at most MAX_TABS."""
     out = []
     for i in ids if isinstance(ids, list) else []:
-        if isinstance(i, str) and SAFE_ID.match(i) and i not in out:
+        if isinstance(i, str) and SAFE_ID.fullmatch(i) and i not in out:
             out.append(i)
     return out[:MAX_TABS]
 
@@ -32,9 +35,18 @@ def save_tabs(path: Path, ids, active) -> None:
     tabs = clean_ids(ids)
     data = {"tabs": tabs, "active": active if active in tabs else None}
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    with _write_lock:
+        fd, name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=path.parent)  # a name no other writer shares
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2)
+            os.replace(name, path)
+        except BaseException:
+            try:
+                os.unlink(name)
+            except OSError:
+                pass
+            raise
 
 
 def load_tabs(path: Path) -> tuple:

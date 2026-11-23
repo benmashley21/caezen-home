@@ -124,7 +124,8 @@ class TermManager:
         with self._lock:
             sessions = list(self._sessions.values())
         return [
-            {"session_id": s.id, "title": s.title, "kind": s.kind, "status": s.status, "attached": s.attached}
+            {"session_id": s.id, "title": s.title, "kind": s.kind, "status": s.status, "attached": s.attached,
+             "ident": s.ident}
             for s in sessions
         ]
 

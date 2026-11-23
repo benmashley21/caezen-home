@@ -6,6 +6,7 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <title>Caezen Home</title>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="formatcheck.css">
 <link rel="stylesheet" href="vendor/xterm.css">
 </head>
 <body>
@@ -42,6 +43,7 @@
 </header>
 
 <div id="interrupted" role="alert" hidden></div>
+<div id="fmtbanner" hidden></div>
 <div class="shell" id="shell">
   <nav class="rail" id="rail" aria-label="Projects"></nav>
   <main class="main" id="main"></main>
@@ -239,5 +241,6 @@ window.CAEZEN_SNAPSHOT = window.CAEZEN_SNAPSHOT || null;
 <script src="term.js"></script>
 <script src="usage.js"></script>
 <script src="search.js"></script>
+<script src="formatcheck.js"></script>
 </body>
 </html>

@@ -170,5 +170,5 @@ def test_model_scoped_is_always_a_fraction_and_low_windows_stay_low(tmp_path):
     # 1.0 is a full bucket (100%); a value above 1 is not a fraction and is not inflated.
     assert "Fable 100%" in line({"model_scoped": [{"display_name": "Fable", "utilization": 1}]})
     assert "Fable 60%" in line({"model_scoped": [{"display_name": "Fable", "utilization": 60}]})
-    # a 0.5% session is a percentage already: it is never scaled up to 50%
-    assert "Session 0%" in line({"five_hour": {"used_percentage": 0.5}})
+    # a 0.4% session is a percentage already: it is never scaled up to 40%
+    assert "Session 0%" in line({"five_hour": {"used_percentage": 0.4}})

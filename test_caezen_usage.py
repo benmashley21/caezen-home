@@ -101,11 +101,17 @@ def test_a_mixed_endpoint_payload_scales_each_field_alone():
     assert [w["utilization"] for w in found] == [18.0, 0.5, 63.0]
 
 
-def test_a_window_marked_percent_is_never_scaled():
-    found = parse_windows({"five_hour": {"utilization": 0.5, "unit": "percent"},
-                           "seven_day": {"utilization": 1, "unit": "percent"}})
-    assert [w["utilization"] for w in found] == [0.5, 1.0]
-    assert all("unit" not in w for w in found)
+def test_named_percent_is_set_by_the_caller_and_never_by_a_payload():
+    body = {"five_hour": {"utilization": 0.5, "unit": "percent"}, "seven_day": {"utilization": 1}}
+    assert [w["utilization"] for w in parse_windows(body)] == [50.0, 100.0]  # a unit in the body is ignored
+    assert [w["utilization"] for w in parse_windows(body, named_percent=True)] == [0.5, 1.0]
+    assert all("unit" not in w for w in parse_windows(body))
+
+
+def test_readings_are_clamped_to_zero_to_one_hundred():
+    body = {"five_hour": {"utilization": -0.2}, "seven_day": {"utilization": 250}}
+    assert [w["utilization"] for w in parse_windows(body)] == [0.0, 100.0]
+    assert [w["utilization"] for w in parse_windows(body, named_percent=True)] == [0.0, 100.0]
 
 
 def test_labels_map_the_known_windows_and_title_case_the_rest():

@@ -48,6 +48,7 @@ LABELS = {
 ORDER = {key: i for i, key in enumerate(LABELS)}  # the known windows lead, in this order
 MODEL_SCOPED = "model_scoped"  # per-model weekly limits: a list, or an object keyed by model id
 MODEL_PREFIX = "model:"
+ENDPOINT_NAMED_PERCENT = False  # the endpoint's named-window utilization is a 0-1 fraction; flip if live data says percent
 AUTH_REFUSED = (401, 403)
 _KEEP = object()  # _record's "leave the last good reading alone" marker
 
@@ -176,19 +177,20 @@ def format_resets_in(seconds) -> str:
     return f"{days}d {hours}h"
 
 
-def _rounded(found: list) -> list:
+def _rounded(found: list, percent: bool) -> list:
     """Rounds each utilization to one decimal, as a percentage. The scale comes from the field, never the size.
 
     `utilization` (the endpoint's named windows and model_scoped, and the feed's model_scoped) is a 0-1 fraction:
-    Claude Code itself turns it into used_percentage with x100. A window marked unit "percent" (the feed's
-    used_percentage, see caezen_usage_feed.endpoint_shape) is already 0-100 and is never scaled, so 0.5 is 0.5%.
-    A utilization above 1 is no fraction, so it is taken as a percentage (the lower reading) and clamped to 100.
+    Claude Code itself turns it into used_percentage with x100. With percent=True (the feed's used_percentage,
+    see caezen_usage_feed.endpoint_shape) the values are already 0-100 and are never scaled, so 0.5 is 0.5%.
+    A utilization above 1 is no fraction, so it is taken as a percentage (the lower reading). Every reading is
+    clamped to 0-100.
     """
     for w in found:
         value = w["utilization"]
-        if w.pop("unit", None) != "percent":
-            value = value * 100 if value <= 1.0 else min(value, 100.0)
-        w["utilization"] = round(value, 1)
+        if not percent and value <= 1.0:
+            value = value * 100
+        w["utilization"] = round(min(max(value, 0.0), 100.0), 1)
     return found
 
 
@@ -205,7 +207,7 @@ def _named_windows(payload: dict) -> list:
         if not _usable(util):
             continue
         when = value.get("resets_at")
-        found.append({"key": str(key), "utilization": float(util), "unit": value.get("unit"),
+        found.append({"key": str(key), "utilization": float(util),
                       "resets_at": when if parse_iso_ms(when) is not None else None,
                       "label": label_for(str(key))})
     return found
@@ -246,14 +248,16 @@ def _rank(key: str) -> int:
     return len(ORDER) if key.startswith(MODEL_PREFIX) else len(ORDER) + 1  # model bars, then other windows
 
 
-def parse_windows(payload) -> list:
+def parse_windows(payload, named_percent: bool = ENDPOINT_NAMED_PERCENT) -> list:
     """The windows in a usage reply: [{key, label, utilization (0-100), resets_at (ISO or None)}].
 
+    named_percent says the named windows' utilization is already a percentage (the feed's used_percentage); it
+    is set only by the feed path, never by anything in a payload. model_scoped is always a fraction.
     Named windows come first in a fixed order, then one window per model in model_scoped, then any other window.
     """
     if not isinstance(payload, dict):
         return []
-    found = _rounded(_named_windows(payload)) + _rounded(_model_windows(payload.get(MODEL_SCOPED)))
+    found = _rounded(_named_windows(payload), named_percent) + _rounded(_model_windows(payload.get(MODEL_SCOPED)), False)
     found.sort(key=lambda w: _rank(w["key"]))  # stable: unknown windows keep their order
     return found
 
@@ -345,7 +349,7 @@ class UsageMonitor:
                 self._feed_at = received
             good = self._good
         if good is None or received > good[1]:
-            self._record("ok", "", good=(parse_windows(rate_limits), received, SOURCE_FEED))
+            self._record("ok", "", good=(parse_windows(rate_limits, named_percent=True), received, SOURCE_FEED))
 
     def _feed_fresh(self) -> bool:
         with self._state_lock:

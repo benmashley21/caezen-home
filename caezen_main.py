@@ -17,6 +17,7 @@ from caezen_git import GitCache
 from caezen_health import HealthCache
 from caezen_notify import ToastNotifier
 from caezen_projects import CLAUDE_CONFIG, ProjectStore
+from caezen_smoke import OFFSCREEN, Smoke, report_path
 from caezen_startup import Startup, default_paths
 from caezen_sync import default_sync
 from caezen_term import TermManager
@@ -71,11 +72,15 @@ def main(argv: list = None) -> int:
     api._trust_projects_at_start()  # underscore: not published to the page
     api._start_usage_polling()  # underscore: not published to the page
     api._start_alerts(_no_toast if variant.is_variant else ToastNotifier(ICON_PATH).show)  # 30 s job poll, usage toasts
+    smoke_path = report_path(sys.argv[1:] if argv is None else argv, os.environ)  # smoke run: check the page, then close
+    where = {"x": OFFSCREEN[0], "y": OFFSCREEN[1]} if smoke_path else {}
     window = webview.create_window(
         variant.title, UI_PATH.as_uri(), js_api=api,
         width=1200, height=800, min_size=(760, 520), resizable=True,
-        background_color=window_background(),
+        background_color=window_background(), **where,
     )
+    if smoke_path:
+        Smoke(window, smoke_path)
     api._folder_picker = lambda start: window.create_file_dialog(webview.FOLDER_DIALOG, directory=start)
     window.events.loaded += lambda: _on_loaded(window)
     window.events.shown += lambda: _on_shown(window, variant.title)

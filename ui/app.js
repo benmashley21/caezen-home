@@ -402,7 +402,10 @@ const CZ = (() => {
 
   document.addEventListener("click", (e) => {
     const m = $("menu");
-    if (!m.hidden && !e.target.closest("#menu") && !e.target.closest("[data-chatmenu]") && !e.target.closest("#newchat")) m.hidden = true;
+    // composedPath() is fixed when the click starts, so a click on a menu item still counts as inside the menu
+    // after its handler has replaced the menu's contents (Move… swaps in the project list on the same click).
+    const inMenu = e.composedPath().includes(m);
+    if (!m.hidden && !inMenu && !e.target.closest("[data-chatmenu]") && !e.target.closest("#newchat")) m.hidden = true;
     const t = e.target.closest("[data-toggle]");
     if (t) { toggleFold(t.dataset.toggle); return; }
     const row = e.target.closest("[data-openrow]");

@@ -75,6 +75,7 @@ const CZAlerts = (() => {
     ["finished", "Notify when a chat finishes"],
     ["usage", "Usage alerts at 80% and 95%"],
     ["git_fetch", "Fetch Git repos in the background every 15 min"],
+    ["reopen_offer", "Offer to reopen chats on start"],
   ];
 
   function gearHtml() {
@@ -90,7 +91,7 @@ const CZAlerts = (() => {
     $("gear").setAttribute("aria-expanded", String(open));
     if (!open) return;
     const r = await call("alert_settings");
-    const s = (r && r.settings) || { needs_input: true, finished: true, usage: true };
+    const s = (r && r.settings) || { needs_input: true, finished: true, usage: true, reopen_offer: true };
     pop.querySelectorAll("[data-alert-set]").forEach((box) => { box.checked = !!s[box.dataset.alertSet]; });
     const st = await call("start_with_windows");
     // A variant window leaves Start with Windows to the main window, so the toggle is replaced by a note.

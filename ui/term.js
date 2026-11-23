@@ -17,6 +17,7 @@
   let active = null;       // session id being shown, or null
   let info = null;         // {port, token} from the server, fetched once
   let previewN = 0;
+  let lastChat = null;     // chat id of the chat tab last in front, kept when the view goes Home (for reopen.js)
   let resizeT = 0;
   // Per terminal session: true when its project panel is docked open. Kept in localStorage when it is allowed.
   const RAIL_KEY = "caezen.termRail";
@@ -28,6 +29,19 @@
   function saveRail() {
     for (const sid of Object.keys(railOpen)) if (!tabs.has(sid)) delete railOpen[sid];  // forget closed tabs
     try { localStorage.setItem(RAIL_KEY, JSON.stringify(railOpen)); } catch (e) { /* in-memory only */ }
+  }
+
+  // reopen.js remembers the open chat tabs: it is told whenever they change (opened, closed, moved, ended, brought to front).
+  const notifyChange = () => { if (CZ.reopen) CZ.reopen.changed(); };
+
+  // What is worth reopening next start: live chat tabs in order (not new chats without an id, previews or ended tabs).
+  function snapshot() {
+    const ids = [];
+    for (const sid of order) {
+      const t = tabs.get(sid);
+      if (t && t.kind === "chat" && !t.preview && !t.ended && !ids.includes(t.ident)) ids.push(t.ident);
+    }
+    return { ids, active: ids.includes(lastChat) ? lastChat : null };
   }
 
   // ----- server -----
@@ -67,6 +81,7 @@
     tabs.set(meta.sid, tab);
     order.push(meta.sid);
     if (!meta.preview) connect(tab);
+    notifyChange();
     return tab;
   }
 
@@ -80,6 +95,8 @@
     tabs.delete(sid);
     order = order.filter((id) => id !== sid);
     if (active === sid) active = null;
+    if (lastChat === tab.ident) lastChat = null;
+    notifyChange();
   }
 
   // ----- connection -----
@@ -128,6 +145,7 @@
 
   function showEnd(tab, note) {
     tab.ended = true;
+    notifyChange();
     if (tab.endBox) {
       tab.endBox.innerHTML = `<span>${esc(note)}</span><span class="grow"></span>
         <button class="btn sm" type="button" data-term-close="${tab.sid}">Close</button>
@@ -147,9 +165,10 @@
 
   async function open(kind, ident, meta) {
     // kind "chat": ident is the chat id. kind "new": ident is the project key.
+    // meta.background: add the tab without bringing it to the front (reopen.js, restoring several at once).
     if (meta.focusExisting) {
       const existing = tabFor(kind, ident);
-      if (existing) { CZ.setView(`term:${existing.sid}`); CZ.render(); return; }
+      if (existing) { if (!meta.background) { CZ.setView(`term:${existing.sid}`); CZ.render(); } return existing; }
     }
     let r;
     if (CZ.isApp()) {
@@ -158,13 +177,14 @@
       previewN += 1;
       r = { ok: true, session_id: `preview-${previewN}`, title: meta.title, attached: false };
     }
-    if (!r || !r.ok) { CZ.toast((r && r.message) || "Couldn't open the terminal."); return; }
+    if (!r || !r.ok) { CZ.toast((r && r.message) || "Couldn't open the terminal."); return null; }
     const tab = addTab({
       sid: r.session_id, kind, ident, title: r.title || meta.title, color: meta.color,
       projectKey: meta.projectKey, attached: !!r.attached, preview: !CZ.isApp(),
     });
-    CZ.setView(`term:${tab.sid}`);
-    CZ.render();
+    if (meta.background) renderTabs();
+    else { CZ.setView(`term:${tab.sid}`); CZ.render(); }
+    return tab;
   }
 
   async function close(sid) {
@@ -220,6 +240,7 @@
     const changed = active !== sid;
     active = sid;
     reportFocus(sid);
+    if (changed) { lastChat = tab.kind === "chat" ? tab.ident : null; notifyChange(); }
     $("termwrap").hidden = false;
     $("shell").classList.add("term-mode");
     $("shell").classList.toggle("rail-show", !!railOpen[sid]);
@@ -349,6 +370,7 @@
     if (next.join() === order.join()) return false;
     order = next;
     renderTabs();
+    notifyChange();
     return true;
   }
 
@@ -465,5 +487,5 @@
   const fake = window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.preview_tabs;
   if (Array.isArray(fake) && !CZ.isApp()) fake.forEach((f, i) => addTab({ sid: `preview-fake-${i + 1}`, kind: "chat", ident: `p${i}`, title: f.title, color: f.color || "#5b96ad", preview: true }));
 
-  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, moveInOrder, dropIndex };
+  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, moveInOrder, dropIndex };
 })();

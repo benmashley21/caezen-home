@@ -1,0 +1,224 @@
+"""Node-vm scenarios for ui/reopen.js and the tab snapshot in ui/term.js: what is saved when tabs change, and how
+the start-up offer behaves. Skipped when Node is not installed."""
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+UI = Path(__file__).resolve().parent / "ui"
+NODE = shutil.which("node")
+
+CASES = r"""
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+const same = (got, want, what) => assert.strictEqual(JSON.stringify(got), JSON.stringify(want), what);
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// A page just big enough for term.js and reopen.js: elements remember innerHTML, hidden and listeners.
+function page({ app = true, snapshot = null, offer = null, termOk = true } = {}) {
+  const els = {};
+  const mk = (id) => ({ id, hidden: true, innerHTML: "", handlers: {}, attrs: {}, style: {}, parentNode: { appendChild() {} },
+    addEventListener(t, f) { this.handlers[t] = f; }, setAttribute(k, v) { this.attrs[k] = v; }, hasAttribute(k) { return k in this.attrs; },
+    focus() { this.focused = true; }, appendChild() {}, append() {}, remove() {}, contains() { return false; }, querySelector() { return null; },
+    classList: { add() {}, remove() {}, toggle() {} } });
+  const saved = [];
+  let n = 0;
+  const api = { save_open_tabs: (ids, active) => { saved.push([ids, active]); return Promise.resolve({ ok: true }); },
+    open_tabs_offer: () => Promise.resolve(offer),
+    term_open: async (kind, ident) => { n += 1; return { ok: true, session_id: `s${n}`, title: ident, attached: false }; },
+    term_close: async () => ({ ok: true }),
+    term_info: async () => (termOk ? { ok: true, port: 1, token: "t" } : { ok: false, message: "down" }), term_focus() {} };
+  const view = { v: "home" };
+  const opened = [];
+  const toasts = [];
+  const CZ = { $: (id) => (els[id] = els[id] || mk(id)), esc: (s) => s, isApp: () => app, toast: (m) => toasts.push(m),
+    getView: () => view.v, setView: (v) => { view.v = v; }, render() {}, getData: () => ({ projects: [{ key: "p1", color: "#123" }] }), api: {} };
+  const Term = function () { this.loadAddon = () => {}; this.onData = () => {}; this.dispose = () => {}; this.open = () => {}; this.focus = () => {}; };
+  const ctx = { window: { CZ, addEventListener() {}, CAEZEN_SNAPSHOT: snapshot, pywebview: app ? { api } : undefined },
+    document: { createElement: () => mk("x"), addEventListener() {}, getElementById: (id) => CZ.$(id), activeElement: null },
+    setTimeout, clearTimeout, setInterval() {}, clearInterval() {}, Promise, JSON, Terminal: Term,
+    FitAddon: { FitAddon: function () { this.fit = () => {}; } }, WebSocket: function () {}, requestAnimationFrame() {}, console };
+  ctx.window.window = ctx.window;
+  vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(process.argv[1] + "/term.js", "utf8"), ctx);
+  return { ctx, CZ, els, saved, api, view, opened, toasts, term: CZ.term };
+}
+const load = (p) => vm.runInContext(fs.readFileSync(process.argv[1] + "/reopen.js", "utf8"), p.ctx);
+// Stand-in for term.open: records the call and "adds" a tab, the way term.js would report it.
+function fakeOpen(p, failIds = []) {
+  p.CZ.term = { ...p.term, open: async (kind, ident, meta) => {
+    p.opened.push([kind, ident, meta.title, meta.color, !!meta.background]);
+    if (failIds.includes(ident)) return null;
+    return { sid: "s-" + ident };
+  } };
+}
+
+(async () => {
+  // ---- real tabs: persisted list, order and active ----
+  {
+    const p = page(); load(p);
+    const T = p.term;
+    same(T.snapshot(), { ids: [], active: null }, "empty page");
+    const t1 = await T.open("chat", "c1", { title: "One", projectKey: "p1" });
+    const t2 = await T.open("chat", "c2", { title: "Two", projectKey: "p1" });
+    await T.open("new", "p1", { title: "New chat" });
+    const t4 = await T.open("chat", "c4", { title: "Four", projectKey: "p1" });
+    T.show(t2.sid);
+    await wait(10);
+    same(T.snapshot(), { ids: ["c1", "c2", "c4"], active: "c2" }, "new chats are skipped; active is the one in front");
+    T.hide();
+    same(T.snapshot().active, "c2", "going Home keeps the last chat as the active one");
+    // reorder with the keyboard: Ctrl+Shift+Right on c1
+    p.els.tabs.handlers.keydown({ target: { closest: () => ({ dataset: { tabGo: t1.sid } }) }, ctrlKey: true, shiftKey: true, altKey: false, key: "ArrowRight", preventDefault() {} });
+    same(T.snapshot().ids, ["c2", "c1", "c4"], "reorder shows in the snapshot");
+    await wait(700);
+    same(p.saved.at(-1), [["c2", "c1", "c4"], "c2"], "reorder is saved after the debounce");
+    const before = p.saved.length;
+    await T.close(t4.sid);
+    await wait(700);
+    same(p.saved.length, before + 1);
+    same(p.saved.at(-1), [["c2", "c1"], "c2"], "close is saved");
+  }
+  {
+    // a tab that never connected is ended: not worth reopening
+    const p = page({ termOk: false }); load(p);
+    await p.term.open("chat", "c1", { title: "One" });
+    await wait(20);
+    same(p.term.snapshot().ids, [], "ended tabs are left out");
+  }
+  {
+    // preview tabs are fake
+    const p = page({ app: false, snapshot: {} }); load(p);
+    await p.term.open("chat", "c1", { title: "One" });
+    same(p.term.snapshot().ids, [], "preview tabs are left out");
+  }
+
+  // ---- saving: debounced, sent only when the list changed, nothing in preview, nothing while reopening ----
+  {
+    const p = page(); load(p);
+    let list = { ids: ["a", "b"], active: "b" };
+    p.CZ.term = { snapshot: () => list };
+    p.CZ.reopen.changed(); p.CZ.reopen.changed(); p.CZ.reopen.changed();
+    assert.strictEqual(p.saved.length, 0, "not saved on every change");
+    await wait(700);
+    same(p.saved, [[["a", "b"], "b"]], "one debounced save");
+    p.CZ.reopen.changed(); await wait(700);
+    assert.strictEqual(p.saved.length, 1, "an unchanged list is not sent again");
+    list = { ids: [], active: null };
+    p.CZ.reopen.flush();
+    same(p.saved[1], [[], null], "flush saves at once, and an empty list is a real list");
+  }
+  {
+    const p = page({ app: false, snapshot: {} }); load(p);
+    p.CZ.term = { snapshot: () => ({ ids: ["a"], active: null }) };
+    p.CZ.reopen.changed(); await wait(700);
+    assert.strictEqual(p.saved.length, 0, "preview saves nothing");
+  }
+
+  // ---- the offer ----
+  const offer = { ok: true, enabled: true, active: "c3", chats: ["c1", "c2", "c3", "c4"].map((id, i) => ({ id, title: "Chat " + (i + 1), project: "p1" })) };
+  {
+    const p = page({ offer }); load(p); await wait(20);
+    const b = p.els.reopenbanner;
+    assert.ok(!b.hidden, "offer shows");
+    assert.ok(b.innerHTML.includes("Reopen 4 chats from last time?"), b.innerHTML);
+    for (const t of ["Chat 1", "Chat 4"]) assert.ok(b.innerHTML.includes(t));
+    assert.strictEqual(p.term.snapshot().ids.length, 0, "nothing opens by itself");
+  }
+  {
+    const many = { ...offer, chats: Array.from({ length: 8 }, (_, i) => ({ id: "x" + i, title: "T" + i, project: "p1" })) };
+    const p = page({ offer: many }); load(p); await wait(20);
+    const h = p.els.reopenbanner.innerHTML;
+    assert.strictEqual((h.match(/<li>/g) || []).length, 5, "max 5 titles");
+    assert.ok(h.includes("and 3 more"), h);
+  }
+  {
+    const p = page({ offer: { ...offer, chats: [offer.chats[0]], active: null } }); load(p); await wait(20);
+    assert.ok(p.els.reopenbanner.innerHTML.includes("Reopen 1 chat from last time?"), "singular");
+  }
+  {
+    const p = page({ offer: { ok: true, enabled: false, chats: offer.chats } }); load(p); await wait(20);
+    assert.ok(p.els.reopenbanner.hidden, "setting off: no offer");
+    const q = page({ offer: { ok: true, enabled: true, chats: [] } }); load(q); await wait(20);
+    assert.ok(q.els.reopenbanner.hidden, "nothing to offer");
+  }
+  {
+    const p = page({ offer: { ok: true, chats: [{ id: "a", title: "<img src=x onerror=alert(1)>", project: "p1" }] } }); load(p); await wait(20);
+    assert.ok(!p.els.reopenbanner.innerHTML.includes("<img"), "titles are escaped");
+  }
+  {
+    const p = page({ app: false, snapshot: { open_tabs: { chats: offer.chats, active: "c1" } } }); load(p); await wait(20);
+    assert.ok(!p.els.reopenbanner.hidden, "preview: the snapshot drives the offer");
+  }
+
+  // ---- Not now ----
+  {
+    const p = page({ offer }); load(p); await wait(20);
+    fakeOpen(p);
+    const b = p.els.reopenbanner;
+    b.handlers.click({ target: { closest: () => ({ dataset: { reopen: "skip" } }) } });
+    assert.ok(b.hidden && b.innerHTML === "", "Not now hides the offer");
+    assert.strictEqual(p.opened.length, 0, "Not now opens nothing");
+    assert.strictEqual(p.saved.length, 0, "Not now does not touch the saved list");
+  }
+
+  // ---- Reopen: in saved order, background, active restored, one save at the end ----
+  {
+    const p = page({ offer }); load(p); await wait(20);
+    fakeOpen(p);
+    const b = p.els.reopenbanner;
+    const went = p.CZ.reopen.reopenAll();
+    await wait(20);
+    assert.ok(b.innerHTML.includes("Reopening 1 of 4"), "progress shows for more than 3 chats: " + b.innerHTML);
+    assert.ok(b.innerHTML.includes("disabled"), "buttons are off while reopening");
+    await went;
+    same(p.opened.map((o) => o[1]), ["c1", "c2", "c3", "c4"], "saved order");
+    assert.ok(p.opened.every((o) => o[4] && o[0] === "chat"), "every chat tab opened in the background");
+    same(p.opened[0].slice(2, 4), ["Chat 1", "#123"], "title and project colour");
+    assert.strictEqual(p.view.v, "term:s-c3", "the previously active chat is brought to the front");
+    assert.ok(b.hidden, "offer is gone");
+  }
+  {
+    const p = page({ offer: { ...offer, chats: offer.chats.slice(0, 2), active: "c1" } }); load(p); await wait(20);
+    fakeOpen(p);
+    await p.CZ.reopen.reopenAll();
+    assert.ok(!p.els.reopenbanner.innerHTML.includes("Reopening"), "no progress for 3 or fewer");
+    assert.strictEqual(p.view.v, "term:s-c1");
+  }
+  {
+    const p = page({ offer: { ...offer, active: null } }); load(p); await wait(20);
+    fakeOpen(p);
+    await p.CZ.reopen.reopenAll();
+    assert.strictEqual(p.view.v, "home", "no active chat: stay on Home, no terminal takes focus");
+  }
+  {
+    const p = page({ offer }); load(p); await wait(20);
+    fakeOpen(p, ["c3", "c2"]);
+    await p.CZ.reopen.reopenAll();
+    same(p.opened.map((o) => o[1]), ["c1", "c2", "c3", "c4"], "failures do not stop the rest");
+    assert.strictEqual(p.view.v, "home", "the active chat failed: stay on Home");
+    assert.ok(p.toasts.some((t) => t.includes("2 chats couldn't be reopened")), p.toasts.join("|"));
+  }
+  {
+    // saves are held back while reopening, then one save of the restored set
+    const p = page({ offer }); load(p); await wait(20);
+    fakeOpen(p);
+    p.CZ.term.snapshot = () => ({ ids: ["c1", "c2", "c3", "c4"], active: "c3" });
+    const went = p.CZ.reopen.reopenAll();
+    p.CZ.reopen.changed(); await wait(700);
+    assert.strictEqual(p.saved.length, 0, "no partial save while reopening");
+    await went;
+    same(p.saved, [[["c1", "c2", "c3", "c4"], "c3"]], "one save of the full set afterwards");
+  }
+  console.log("ok");
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(NODE is None, reason="Node is not installed")
+def test_reopen_scenarios():
+    done = subprocess.run([NODE, "-e", CASES, str(UI)], capture_output=True, text=True, timeout=120)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "ok"

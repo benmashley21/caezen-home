@@ -90,7 +90,7 @@ function setup({ app = false, fake = 3 } = {}) {
   const tab = (i) => tabsEl.tabEls[i];
   const ptr = (extra) => Object.assign({ button: 0, buttons: 1, pointerId: 1, clientY: 10 }, extra);
   return {
-    T, CZ, views, win, doc, tabsEl, sids, tab, live: () => doc.created.find((e) => e.attrs && e.attrs.role === "status"),
+    setApp: (v) => { app = v; }, T, CZ, views, win, doc, tabsEl, sids, tab, live: () => doc.created.find((e) => e.attrs && e.attrs.role === "status"),
     intervals: () => live.size,
     flush: () => { while (timers.length) timers.shift()(); },
     down: (i, x) => fire([win, doc, tabsEl], "pointerdown", ptr({ target: tab(i).main, clientX: x })),
@@ -143,7 +143,9 @@ const S = {
     h.down(0, 50); h.move(120);
     h.cancel(9);
     assert.strictEqual(dragging(h), 1);
-    h.up();
+    h.move(250); h.up();
+    assert.notStrictEqual(h.sids()[0], "preview-fake-1", "the drag did not commit");
+    assert.strictEqual(h.intervals(), 0);
   },
   async escape_then_release_does_not_switch() {
     const h = setup(); h.T.renderTabs();
@@ -151,8 +153,40 @@ const S = {
     h.up(); h.click(0);
     assert.deepStrictEqual(h.views, [], "click after Escape switched tab");
     h.flush();
-    h.down(1, 150); h.up(); h.click(1);
+    h.click(1);   // no pointerdown first: only the pointerup-armed clear can have released the swallow
     assert.deepStrictEqual(h.views, ["term:preview-fake-2"], "later click was eaten");
+  },
+  async cancel_then_keyboard_click_works() {
+    const h = setup(); h.T.renderTabs();
+    h.down(0, 50); h.move(120); h.cancel();
+    h.click(0);
+    assert.strictEqual(h.views.length, 1, "click eaten");
+  },
+  async blur_then_keyboard_click_works() {
+    const h = setup(); h.T.renderTabs();
+    h.down(0, 50); h.move(120); h.blur();
+    h.click(0);
+    assert.strictEqual(h.views.length, 1, "click eaten");
+  },
+  async buttons_zero_then_keyboard_click_works() {
+    const h = setup(); h.T.renderTabs();
+    h.down(0, 50); h.move(120); h.move(300, { buttons: 0 });
+    h.click(0);
+    assert.strictEqual(h.views.length, 1, "click eaten");
+  },
+  async escape_then_keydown_clears_swallow() {
+    const h = setup(); h.T.renderTabs();
+    h.down(0, 50); h.move(120); h.key("Escape");
+    h.key("Enter"); h.click(0);
+    assert.strictEqual(h.views.length, 1, "keyboard click eaten");
+  },
+  async reopen_failed_open_keeps_the_rest() {
+    const h = setup(); h.T.renderTabs();
+    h.setApp(true);
+    h.win.pywebview = { api: { term_open: async () => ({ ok: false, message: "no" }) } };
+    await h.T.reopen("preview-fake-2");
+    h.T.renderTabs();
+    same(h.sids(), ["preview-fake-1", "preview-fake-3"]);
   },
   async committed_drag_click_swallowed_once() {
     const h = setup(); h.T.renderTabs();
@@ -191,7 +225,9 @@ const S = {
   async keyboard_move_then_tab_closed() {
     const h = setup(); h.T.renderTabs();
     h.tabKey(0, "ArrowRight");
-    await h.T.close("preview-fake-1");
+    const moved = h.sids()[1];
+    assert.strictEqual(moved, "preview-fake-1");
+    await h.T.close(moved);
     h.flush();   // must not throw
   },
   async reopen_keeps_position() {
@@ -242,7 +278,9 @@ S[process.argv[2]]().then(() => console.log("ok"), (e) => { console.error(e && e
 
 SCENARIOS = [
     "cancel_then_new_drag", "blur_ends_drag", "buttons_zero_ends_drag", "other_pointer_ignored",
-    "escape_then_release_does_not_switch", "committed_drag_click_swallowed_once",
+    "escape_then_release_does_not_switch", "cancel_then_keyboard_click_works", "blur_then_keyboard_click_works",
+    "buttons_zero_then_keyboard_click_works", "escape_then_keydown_clears_swallow", "reopen_failed_open_keeps_the_rest",
+    "committed_drag_click_swallowed_once",
     "render_mid_drag_keeps_indicator", "dragged_tab_closed_mid_drag",
     "keyboard_at_ends_no_false_announcement", "keyboard_move_then_tab_closed",
     "reopen_keeps_position", "preview_ids_do_not_collide", "preview_hook_off_in_app",

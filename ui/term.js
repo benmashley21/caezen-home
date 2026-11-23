@@ -184,10 +184,12 @@
     if (!tab) return;
     const meta = { title: tab.title, color: tab.color, projectKey: tab.projectKey };
     const { kind, ident } = tab;
-    const at = order.indexOf(sid), count = order.length;
+    const at = order.indexOf(sid);
     discard(sid);
+    const before = new Set(order);
     await open(kind, ident, meta);
-    if (order.length === count && at >= 0) moveTab(order[order.length - 1], at);  // the new tab takes the old place
+    const fresh = order.find((id) => !before.has(id));  // none when the open failed
+    if (fresh && at >= 0) moveTab(fresh, at);  // the new tab takes the old place
   }
 
   async function popOut(sid) {
@@ -275,6 +277,8 @@
     return n;
   }
 
+  const cssEsc = (v) => (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(v) : v);
+
   // The button inside #tabs that has focus, as [attribute, value], so focus can follow it across a rebuild.
   function focusedInBar() {
     const a = document.activeElement;
@@ -297,9 +301,9 @@
       `<button class="tab home" type="button" data-view="home" role="tab" aria-selected="${!onTerminal}">Home</button>` +
       items +
       (active ? `<button class="btn ghost sm tab-rail" type="button" data-rail-show><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg>Projects</button>` : "");
-    if (focused) { const f = $("tabs").querySelector(`[${focused[0]}="${focused[1]}"]`); if (f) f.focus(); }
+    if (focused) { const f = $("tabs").querySelector(`[${focused[0]}="${cssEsc(focused[1])}"]`); if (f) f.focus({ preventScroll: true }); }
     if (drag) {  // the bar was rebuilt under a drag: carry the drag onto the new element
-      const el = $("tabs").querySelector(`.tab[data-sid="${drag.sid}"]`);
+      const el = $("tabs").querySelector(`.tab[data-sid="${cssEsc(drag.sid)}"]`);
       if (!el) endDrag(false);
       else { drag.el = el; if (drag.moving) { el.classList.add("dragging"); markDrop(); } }
     }
@@ -311,7 +315,7 @@
     const go = e.target.closest("[data-tab-go]");
     if (go) {
       CZ.setView(`term:${go.dataset.tabGo}`); CZ.render();
-      const again = $("tabs").querySelector(`[data-tab-go="${go.dataset.tabGo}"]`);  // the bar was rebuilt: keep keyboard focus on this tab
+      const again = $("tabs").querySelector(`[data-tab-go="${cssEsc(go.dataset.tabGo)}"]`);  // the bar was rebuilt: keep keyboard focus on this tab
       if (again && document.activeElement !== again) again.focus();
       return;
     }
@@ -376,14 +380,16 @@
     else if (others.length) others[others.length - 1].el.classList.add("drop-after");
   }
 
-  // The click that follows a drag must not switch tabs. It is swallowed only if it follows the pending pointerup:
-  // the flag is cleared one task after that pointerup, and by the next pointerdown, so a later click is never eaten.
+  // The click that follows a drag must not switch tabs. It is swallowed only when a pointerup (or its click) can still
+  // follow: a release, or Escape with the button still held. It is cleared one task after the next pointerup, and by
+  // any pointerdown or keydown, so a cancelled drag, a keyboard activation or a script's click() is never eaten.
   let swallow = false;
   document.addEventListener("click", (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
   document.addEventListener("pointerdown", () => { swallow = false; }, true);
+  document.addEventListener("keydown", () => { swallow = false; }, true);
   document.addEventListener("pointerup", () => { if (swallow) setTimeout(() => { swallow = false; }, 0); });
 
-  function endDrag(commit, fromUp) {
+  function endDrag(commit, arm, fromUp) {
     const d = drag;
     drag = null;
     clearInterval(d.scroller);
@@ -395,6 +401,7 @@
     for (const t of $("tabs").querySelectorAll(".dragging, .drop-before, .drop-after")) t.classList.remove("dragging", "drop-before", "drop-after");
     if (!d.moving) return;
     if (commit && d.index !== null) moveTab(d.sid, d.index);
+    if (!arm) return;
     swallow = true;
     if (fromUp) setTimeout(() => { swallow = false; }, 0);
   }
@@ -414,10 +421,10 @@
     markDrop();
   }
 
-  function onDragUp(e) { if (drag && e.pointerId === drag.pid) endDrag(true, true); }
+  function onDragUp(e) { if (drag && e.pointerId === drag.pid) endDrag(true, true, true); }
   function onDragCancel(e) { if (drag && e.pointerId === drag.pid) endDrag(false); }
   function onBlur() { if (drag) endDrag(false); }
-  function onDragKey(e) { if (e.key === "Escape") { e.stopPropagation(); endDrag(false); } }
+  function onDragKey(e) { if (e.key === "Escape") { e.stopPropagation(); endDrag(false, true); } }
 
   $("tabs").addEventListener("pointerdown", (e) => {
     if (e.button !== 0 || !e.target.closest) return;

@@ -16,6 +16,7 @@ import pytest
 from caezen_memory import encode
 import caezen_move
 from caezen_move import apply_move
+from caezen_move_paths import norm_key
 from caezen_move_roots import MoveRoots
 import caezen_move_config as config
 
@@ -34,6 +35,11 @@ def _git_runner(args, cwd):
 def _junction(link: Path, target: Path) -> None:
     target.mkdir(parents=True, exist_ok=True)
     subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+
+
+def _has_worktree(listed, path) -> bool:
+    """Whether git's porcelain listing names path, however either is spelled (8.3 short name or long, case, slashes)."""
+    return norm_key(path) in {norm_key(line[len("worktree "):]) for line in listed.splitlines() if line.startswith("worktree ")}
 
 
 def _sha(path: Path) -> str:
@@ -147,7 +153,7 @@ def test_a_move_renames_the_folder_and_migrates_everything_keyed_to_it(world):
     # the folder itself, with its git repo and worktree
     assert new.is_dir() and not old.exists()
     listed = _git(new, "worktree", "list", "--porcelain").stdout.replace("/", "\\")
-    assert str(new / ".claude" / "worktrees" / "x") in listed
+    assert _has_worktree(listed, new / ".claude" / "worktrees" / "x")
 
     # projects.json: the row carries its new path and parent
     rows = {r["key"]: r for r in json.loads(world["data"].joinpath("projects.json").read_text(encoding="utf-8"))}
@@ -212,7 +218,7 @@ def test_a_late_failure_rolls_every_step_back(world, monkeypatch):
     assert (world["history"] / "memory" / "note.md").read_text(encoding="utf-8") == "note"
     assert not (world["history"].parent / encode(apps / "GRP" / "ZETA_WORK1")).exists()
     listed = _git(old, "worktree", "list", "--porcelain").stdout.replace("/", "\\")
-    assert str(old / ".claude" / "worktrees" / "x") in listed
+    assert _has_worktree(listed, old / ".claude" / "worktrees" / "x")
 
 
 def test_files_open_in_the_folder_refuse_the_move_and_change_nothing(world):
@@ -334,7 +340,7 @@ def test_a_git_repair_undo_that_fails_is_reported_not_silent(world, monkeypatch)
     old = world["old"]
 
     def repair_that_only_fails_going_back(args, cwd):
-        if args[:2] == ["worktree", "repair"] and str(cwd).lower() == str(old).lower():
+        if args[:2] == ["worktree", "repair"] and norm_key(cwd) == norm_key(old):
             return subprocess.CompletedProcess(args, 1, stdout="", stderr="cannot repair")
         return _git_runner(args, cwd)
 
@@ -357,7 +363,7 @@ def test_a_failure_at_any_late_step_rolls_back_the_whole_move(world, monkeypatch
     roots = world["roots"]
     if failure == "git_repair":
         def repair_fails_in_the_new_folder(args, cwd):
-            if args[:2] == ["worktree", "repair"] and str(cwd).lower() == str(new).lower():
+            if args[:2] == ["worktree", "repair"] and norm_key(cwd) == norm_key(new):
                 return subprocess.CompletedProcess(args, 1, stdout="", stderr="repair refused")
             return _git_runner(args, cwd)
         roots = MoveRoots(**{**roots.__dict__, "git": repair_fails_in_the_new_folder})
@@ -377,7 +383,7 @@ def test_a_failure_at_any_late_step_rolls_back_the_whole_move(world, monkeypatch
     assert world["old"].is_dir() and not new.exists()
     assert not (world["history"].parent / encode(new)).exists()
     listed = _git(world["old"], "worktree", "list", "--porcelain").stdout.replace("/", "\\")
-    assert str(world["old"] / ".claude" / "worktrees" / "x") in listed
+    assert _has_worktree(listed, world["old"] / ".claude" / "worktrees" / "x")
 
 
 def test_the_interrupted_scan_finds_running_manifests_and_dismissing_marks_them_interrupted(short_tmp):
@@ -455,3 +461,25 @@ def test_the_bridge_lists_an_interrupted_move_and_dismisses_only_a_backup_folder
     assert api.dismiss_interrupted_move(str(stuck))["ok"] is True
     assert api.interrupted_moves()["data"] == []
     assert json.loads((stuck / "manifest.json").read_text(encoding="utf-8"))["status"] == "interrupted"
+
+
+def test_a_move_repairs_worktrees_when_git_names_them_in_a_different_spelling_of_the_same_folder(world, monkeypatch):
+    """The CI failure: TEMP was an 8.3 short path while git printed long names. Here git's output is rewritten to
+    an alias spelling, and the long-name lookup (faked) says the real folders are that alias."""
+    import caezen_move_paths
+    real, alias = str(world["home"].parent), "C:\\LongName"
+    monkeypatch.setattr(caezen_move_paths, "_long_name",
+                        lambda p: alias + p[len(real):] if p.lower().startswith(real.lower()) else None, raising=False)
+
+    def git_that_speaks_the_alias(args, cwd):
+        done = _git_runner([a.replace(alias, real) for a in args], str(cwd).replace(alias, real))
+        done.stdout = done.stdout.replace("/", "\\").replace(real, alias)
+        return done
+
+    roots = MoveRoots(**{**world["roots"].__dict__, "git": git_that_speaks_the_alias})
+    result = apply_move("work1", "grp", roots)
+    assert result["ok"], result["message"]
+    new = world["apps"] / "GRP" / "ZETA_WORK1"
+    listed = _git(new, "worktree", "list", "--porcelain").stdout
+    assert _has_worktree(listed, new / ".claude" / "worktrees" / "x")
+    assert "prunable" not in listed

@@ -1,6 +1,7 @@
 """Path helpers for moving project folders: Windows-style prefix checks, junctions and the undo stack.
 
-Paths compare case-insensitively with either slash. Junctions are recreated and removed, never followed, so
+Paths compare case-insensitively with either slash, and with 8.3 short names (RUNNER~1 for runneradmin) expanded, so a path
+in short form and git's long form of it are the same folder. Junctions are recreated and removed, never followed, so
 a memory folder that links into a git repo is carried over as a link and never copied through.
 """
 import ntpath
@@ -27,27 +28,70 @@ def clean(path) -> str:
     return str(path).replace("/", "\\").rstrip("\\")
 
 
+def _long_name(path: str):
+    """Windows' long-name form of an existing path (8.3 short names expanded), or None when it does not exist
+    or this is not Windows."""
+    if os.name != "nt":
+        return None
+    import ctypes
+    from ctypes import wintypes
+    func = ctypes.windll.kernel32.GetLongPathNameW
+    func.argtypes, func.restype = [wintypes.LPCWSTR, wintypes.LPWSTR, wintypes.DWORD], wintypes.DWORD
+    src = long_path(path)
+    size = 1024
+    for _ in range(2):
+        buf = ctypes.create_unicode_buffer(size)
+        got = func(src, buf, size)
+        if got == 0:
+            return None
+        if got < size:
+            out = buf.value
+            return out[4:] if out.startswith("\\\\?\\") and not out.startswith("\\\\?\\UNC\\") else out
+        size = got + 1
+    return None
+
+
+def canonical(path) -> str:
+    """path in long-name form with normal separators: 8.3 names expanded for the part that exists (the longest
+    existing prefix; the rest is kept as written), then normalised. Case is kept; compare with .lower()."""
+    text = clean(path)
+    if os.name != "nt" or not text or text.startswith("\\\\"):
+        return ntpath.normpath(text) if text else text
+    rest = []
+    probe = ntpath.normpath(text)
+    while True:
+        found = _long_name(probe + "\\" if len(probe) == 2 else probe)
+        if found:
+            return ntpath.normpath(ntpath.join(found, *reversed(rest)))
+        head, tail = ntpath.split(probe)
+        if not tail or head == probe:
+            return ntpath.normpath(text)
+        rest.append(tail)
+        probe = head
+
+
+def norm_key(path) -> str:
+    """A key that is equal for the same folder however it was written: case, slashes and 8.3 names do not matter."""
+    return canonical(path).lower().rstrip("\\")
+
+
 def same_or_under(path, root) -> bool:
     """True when path is root or sits below it. Case-insensitive; the folder boundary must be a backslash."""
-    p, r = clean(path).lower(), clean(root).lower()
+    p, r = norm_key(path), norm_key(root)
     return p == r or p.startswith(r + "\\")
 
 
 def suffix_under(path, root) -> str:
     """The part of path below root, starting with a backslash; empty when path is root."""
-    return clean(path)[len(clean(root)):]
+    return canonical(path).rstrip("\\")[len(norm_key(root)):]
 
 
 def map_under(path, pairs) -> str:
     """path, moved by the (old, new) pair whose old folder holds it (longest old first). Unchanged when none does."""
-    for old, new in sorted(pairs, key=lambda pair: -len(clean(pair[0]))):
+    for old, new in sorted(pairs, key=lambda pair: -len(norm_key(pair[0]))):
         if same_or_under(path, old):
             return clean(new) + suffix_under(path, old)
     return path
-
-
-def norm_key(path) -> str:
-    return clean(path).lower()
 
 
 def rename_path(src, dst) -> None:

@@ -502,3 +502,78 @@ def test_status_sends_a_consistent_total(root):
     rewrite(root, lambda e: dict(e, type="human") if e.get("type") == "user" else e)
     st = check(root).status()
     assert st["total"] == st["parsed"] + st["affected"] == 4
+
+
+# ----- the banner script, run under Node with stub DOM objects (skipped when Node is not installed) -----
+
+BANNER_CASES = r"""
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+
+const writes = { host: 0 };
+let focused = null, clickHandler = null;
+const buttons = {};
+const btn = (name) => (buttons[name] = buttons[name] || { dataset: { fmt: name }, focus() { focused = name; } });
+let html = "";
+const host = {
+  hidden: true,
+  get innerHTML() { return html; },
+  set innerHTML(v) { html = v; writes.host += 1; },
+  addEventListener(type, fn) { if (type === "click") clickHandler = fn; },
+  querySelector(sel) { const m = /data-fmt="(\w+)"/.exec(sel); return m ? btn(m[1]) : null; },
+};
+const main = { attrs: {}, hasAttribute(k) { return k in this.attrs; }, setAttribute(k, v) { this.attrs[k] = v; }, focus() { focused = "main"; } };
+const snap = (extra) => Object.assign({
+  status: "broken", headline: "Claude Code 2.1.330 changed its chat files: 7 of 9 chats couldn't be read, so they're missing here.",
+  version: "2.1.330", key: "broken:2.1.330", dismissed: false, files: 12, ignored: 3, parsed: 2, affected: 7, total: 9,
+  missing_fields: [], bad_lines: 0, examples: Array.from({ length: 7 }, (_, i) => ({ file: `p/${i}.jsonl`, reason: "r" + i })),
+}, extra || {});
+const ctx = {
+  window: { CAEZEN_SNAPSHOT: { format_status: snap() }, addEventListener() {} },
+  document: { getElementById: (id) => ({ fmtbanner: host, main }[id] || null), createElement: () => ({}), body: {} },
+  navigator: {}, setInterval() {}, setTimeout, console,
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+const F = ctx.window.CZFormat;
+const tick = () => new Promise((r) => setTimeout(r, 5));
+
+(async () => {
+  await tick();
+  assert.strictEqual(host.hidden, false);
+  assert.strictEqual((html.match(/<li>/g) || []).length, 5, "five examples at most");
+  assert.ok(html.includes("…and 2 more"), "says how many more");
+  assert.ok(html.includes("9 chats affected") && !html.includes("2 chats affected"), "one total, matching the headline");
+  const text = F.detailsText(ctx.window.CAEZEN_SNAPSHOT.format_status);
+  assert.strictEqual((text.match(/^- /gm) || []).length, 5);
+  assert.ok(text.includes("…and 2 more"));
+
+  // the same status again: no repaint, so a screen reader doesn't hear the alert twice and focus stays put
+  const before = writes.host;
+  await F.refresh(false);
+  await F.refresh(true);
+  assert.strictEqual(writes.host, before);
+
+  // toggling Details repaints, and the rebuilt Details button keeps keyboard focus
+  clickHandler({ target: { closest: () => btn("details") } });
+  assert.ok(writes.host > before && html.includes('aria-expanded="true"'));
+  assert.strictEqual(focused, "details");
+
+  // dismissing hides the banner and moves focus to the main area
+  clickHandler({ target: { closest: () => btn("dismiss") } });
+  await tick();
+  assert.strictEqual(host.hidden, true);
+  assert.strictEqual(focused, "main");
+  assert.strictEqual(main.attrs.tabindex, "-1");
+  console.log("ok");
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_banner_caps_examples_uses_one_total_skips_unchanged_repaints_and_manages_focus():
+    done = subprocess.run([shutil.which("node"), "-e", BANNER_CASES, str(HERE / "ui" / "formatcheck.js")],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "ok"

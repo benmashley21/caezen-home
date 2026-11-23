@@ -6,9 +6,11 @@ const CZFormat = (() => {
   const $ = (id) => document.getElementById(id);
   const isApp = () => !!(window.pywebview && window.pywebview.api);
   const POLL_MS = 5 * 60 * 1000;
+  const MAX_EXAMPLES = 5;
   const SAFE = "Your chats are safe — this only affects what Caezen Home can show.";
   let status = null;       // the last status the page got
   let detailsOpen = false;
+  let painted = null;      // what is on screen, so an unchanged status doesn't repaint (and re-announce) the banner
   const dismissedHere = new Set(); // preview only: the app keeps this in format-check.json
 
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -19,10 +21,19 @@ const CZFormat = (() => {
     return (window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.format_status) || null;
   }
 
+  const total = (s) => (typeof s.total === "number" ? s.total : (s.affected || 0) + (s.parsed || 0));
+
+  // The examples to list (at most MAX_EXAMPLES) and how many more chats are affected than are listed.
+  function examples(s) {
+    const all = s.examples || [];
+    const shown = all.slice(0, MAX_EXAMPLES);
+    return { shown, more: Math.max((s.affected || 0), all.length) - shown.length };
+  }
+
   function summary(s) {
     const bits = [];
     if (s.version) bits.push(`Claude Code ${s.version}`);
-    if (s.affected) bits.push(`${s.affected} of ${s.affected + s.parsed} chats affected`);
+    if (s.affected) bits.push(`${s.affected} of ${total(s)} chats affected`);
     else if ((s.missing_fields || []).length) bits.push(`affects: ${s.missing_fields.join(", ")}`);
     return bits.join(" · ");
   }
@@ -34,13 +45,19 @@ const CZFormat = (() => {
       `Chat files found: ${s.files}; read: ${s.parsed}; couldn't read: ${s.affected}; skipped (not chats): ${s.ignored}`];
     if (s.bad_lines) lines.push(`Unreadable lines: ${s.bad_lines}`);
     if ((s.missing_fields || []).length) lines.push(`Missing everywhere: ${s.missing_fields.join(", ")}`);
-    if ((s.examples || []).length) lines.push("", "Examples:", ...s.examples.map((e) => `- ${e.file}: ${e.reason}`));
+    const ex = examples(s);
+    if (ex.shown.length) {
+      lines.push("", "Examples:", ...ex.shown.map((e) => `- ${e.file}: ${e.reason}`));
+      if (ex.more > 0) lines.push(`…and ${ex.more} more`);
+    }
     return lines.join("\n");
   }
 
   function html(s) {
     const tone = s.status === "broken" ? "bad" : "warn";
-    const ex = (s.examples || []).map((e) => `<li><code>${esc(e.file)}</code> <span>${esc(e.reason)}</span></li>`).join("");
+    const exs = examples(s);
+    const ex = exs.shown.map((e) => `<li><code>${esc(e.file)}</code> <span>${esc(e.reason)}</span></li>`).join("")
+      + (exs.more > 0 ? `<li class="fmt-more">…and ${exs.more} more</li>` : "");
     const extra = (s.missing_fields || []).length ? `<p>Missing in every chat: ${esc(s.missing_fields.join(", "))}.</p>` : "";
     const sum = summary(s);
     return `<div class="fmt ${tone}" role="alert">
@@ -66,6 +83,9 @@ const CZFormat = (() => {
     if (!host) return;
     const s = status;
     const show = s && (s.status === "warning" || s.status === "broken") && !s.dismissed && !dismissedHere.has(s.key);
+    const sig = show ? `${s.key}|${detailsOpen}` : "";
+    if (painted === sig) return;
+    painted = sig;
     host.hidden = !show;
     host.innerHTML = show ? html(s) : "";
   }
@@ -89,6 +109,8 @@ const CZFormat = (() => {
     const key = status.key;
     dismissedHere.add(key);
     paint();
+    const main = $("main"); // the banner is gone, so keyboard focus needs a new home
+    if (main) { if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1"); main.focus({ preventScroll: true }); }
     if (isApp()) { try { await window.pywebview.api.dismiss_chat_format_notice(key); } catch (e) { /* it comes back next start */ } }
   }
 
@@ -106,7 +128,7 @@ const CZFormat = (() => {
     if (!b || !status) return;
     if (b.dataset.fmt === "details") {
       detailsOpen = !detailsOpen; paint();
-      const d = document.querySelector('[data-fmt="details"]');
+      const d = $("fmtbanner").querySelector('[data-fmt="details"]');
       if (d) d.focus();
     } else if (b.dataset.fmt === "copy") copy(detailsText(status));
     else if (b.dataset.fmt === "dismiss") dismiss();

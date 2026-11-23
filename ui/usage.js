@@ -72,6 +72,18 @@
     return key === "five_hour" ? "session" : "week";
   }
 
+  // The narrow title bar shows one ring in place of the meters, so it takes its colour and fill from the fullest
+  // limit (warn at 70, hot at 90, like the meters), and the button's accessible name lists the figures, fullest first.
+  function worst(s) {
+    const ws = (s.windows || []).filter((w) => w && typeof w.utilization === "number");
+    if (!ws.length) return null;
+    const sorted = ws.slice().sort((a, b) => b.utilization - a.utilization);
+    const pct = Math.max(0, Math.min(100, Math.round(sorted[0].utilization)));
+    const level = pct >= 90 ? "hot" : pct >= 70 ? "warn" : "ok";
+    const name = (w) => SHORT[w.key] || w.label || w.key;
+    return { pct, level, label: "Usage: " + sorted.slice(0, 3).map((w) => `${name(w)} ${Math.round(w.utilization)}%`).join(", ") };
+  }
+
   // A model's share under the chosen measure: its share of tokens, or of the price-weighted tokens.
   const share = (r, metric) => (metric === "raw" ? r.tokens_percent : r.weighted_percent);
   const byShare = (mix, metric) => mix.models.slice().sort((a, b) => share(b, metric) - share(a, metric));
@@ -85,7 +97,7 @@
     const left = at ? countdown(at.getTime() - now) : "";
     const title = at ? `Resets ${at.toLocaleString()}` : "No reset time given";
     // The title bar shows the figure only; the reset time is in the tooltip and the popover.
-    return `<span class="upill" title="${esc(`${title}${left ? ` (${left})` : ""}${clock ? ` · ${clock}` : ""}`)}"><span class="ulabel">${esc(label)}</span>` +
+    return `<span class="upill${pct >= 70 ? " hi" : ""}" title="${esc(`${title}${left ? ` (${left})` : ""}${clock ? ` · ${clock}` : ""}`)}"><span class="ulabel">${esc(label)}</span>` +
       `<span class="ubar"><span class="ufill ${fillClass(key, pct)}" style="width:${pct}%"></span></span>` +
       `<span class="upct">${Math.round(pct)}%</span></span>`;
   }
@@ -110,7 +122,12 @@
     const btn = $("ubtn");
     const s = state.snap;
     const now = Date.now();
-    if (!s) { btn.innerHTML = `<span class="ustate">Checking usage…</span>`; return; }
+    if (!s) {
+      btn.innerHTML = `<span class="ustate">Checking usage…</span>`;
+      btn.dataset.level = "checking";
+      btn.setAttribute("aria-label", "Checking usage…");
+      return;
+    }
     // The last good reading stays on screen through a failed poll; "Usage unavailable" shows only when there is none.
     // Pills dim once that reading is older than 30 minutes.
     const hasReading = !!s.updated_at;
@@ -124,6 +141,11 @@
     CZ.usageSource = updated;
     const src = $("usrc"); if (src) src.textContent = updated;
     btn.title = [s.message, updated + retrying, "Click for model usage"].filter(Boolean).join(" · ");
+    const w = hasReading ? worst(s) : null;
+    // data-level picks the ring's look below 760px: ok / warn / hot from the fullest limit, else the state.
+    btn.dataset.level = w ? w.level : s.status === "signin" ? "signin" : s.status === "checking" ? "checking" : "unavailable";
+    btn.style.setProperty("--pct", w ? w.pct : 0);
+    btn.setAttribute("aria-label", w ? w.label : stateText || "Usage");
     btn.innerHTML = `<span class="uwrap${s.stale ? " dim" : ""}">${bannerPills(s, now).join("")}</span>${tag}${todayHint()}`;
   }
 
@@ -234,5 +256,5 @@
   if (CZ.isApp() || window.CAEZEN_SNAPSHOT) start();
   else window.addEventListener("pywebviewready", start);
 
-  CZ.usage = { refresh: () => poll(true).then(() => { if (!$("upop").hidden) loadMix(); }) };
+  CZ.usage = { worst, refresh: () => poll(true).then(() => { if (!$("upop").hidden) loadMix(); }) };
 })();

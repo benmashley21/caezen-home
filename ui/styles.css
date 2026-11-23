@@ -102,23 +102,32 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 @media (max-width: 1280px) {
   .search { width: 280px }
   .search kbd { display: none }
-  .uwrap .upill:nth-child(n+3) { display: none }
+  /* Meters near the limit (.hi) come first and are never the ones hidden; the box clips whatever does not fit. */
+  .uwrap { max-width: 260px; overflow: hidden; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 12px), transparent) }
+  .upill.hi { order: -1 }
+  .uwrap .upill:nth-child(n+3):not(.hi) { display: none }
 }
 @media (max-width: 1100px) {
-  .search { width: 150px }
+  .search { position: relative; width: 150px }
   .qmode { position: absolute; top: calc(100% + 4px); right: 0; z-index: 25; background: var(--surface); opacity: 0; pointer-events: none }
   .search:focus-within .qmode { opacity: 1; pointer-events: auto }
 }
 @media (max-width: 900px) {
-  .uwrap .upill:nth-child(n+2) { display: none }
+  .uwrap { max-width: 130px }
+  .uwrap .upill:nth-child(n+2):not(.hi) { display: none }
 }
 @media (max-width: 760px) {
-  .ulabel, .ureset { display: none }
-  .ubar { width: 24px }
   .upop { left: auto; right: 0 }
   .search { width: 120px }
   .uwrap, .ustate { display: none }
-  .ubtn::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: conic-gradient(var(--ink-2) 0 30%, var(--line) 0); -webkit-mask: radial-gradient(circle, transparent 4px, #000 5px); mask: radial-gradient(circle, transparent 4px, #000 5px) }
+  /* The usage ring: filled to the fullest limit, amber from 70, red from 90; a dashed ring with ? or ! when there is no reading. */
+  .ubtn { --ring-c: var(--ink-2) }
+  .ubtn[data-level="warn"] { --ring-c: var(--amber) }
+  .ubtn[data-level="hot"] { --ring-c: var(--red) }
+  .ubtn::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: conic-gradient(var(--ring-c) 0 calc(var(--pct, 0) * 1%), var(--line) 0); -webkit-mask: radial-gradient(circle, transparent 4px, #000 5px); mask: radial-gradient(circle, transparent 4px, #000 5px) }
+  .ubtn[data-level="checking"]::before, .ubtn[data-level="signin"]::before, .ubtn[data-level="unavailable"]::before { box-sizing: border-box; display: grid; place-items: center; border: 2px dashed var(--ink-3); background: none; -webkit-mask: none; mask: none; color: var(--ink-3); font: 700 9px/1 var(--f-ui) }
+  .ubtn[data-level="checking"]::before { content: "?" }
+  .ubtn[data-level="signin"]::before, .ubtn[data-level="unavailable"]::before { content: "!" }
   .chip { font-size: 0; gap: 0; padding-right: 0 }
 }
 @media (max-width: 640px) {
@@ -130,6 +139,10 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
   .search input { flex: none; width: 0 }
   .search:focus-within { position: absolute; z-index: 25; left: 10px; right: 10px; top: 7px; width: auto; padding: 0 6px 0 8px; gap: 6px }
   .search:focus-within input { flex: 1; width: auto }
+}
+@media (max-width: 480px) {
+  /* The usage popover would run off the left edge when anchored to the button; pin it to the window instead. */
+  .upop:not(.gpop) { position: fixed; top: 46px; left: 8px; right: 8px; width: auto; max-width: calc(100vw - 16px) }
 }
 
 .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 500; white-space: nowrap }

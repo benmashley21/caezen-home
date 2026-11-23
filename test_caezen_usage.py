@@ -89,15 +89,23 @@ def test_unknown_or_non_numeric_utilization_is_ignored():
     assert windows[0]["resets_at"] is None  # an unreadable reset time is dropped, not passed on
 
 
-def test_named_windows_are_percentages_whatever_their_size():
-    # five_hour / seven_day / ... are 0-100 percentages: a reading of 0.5 or 1 is 0.5% / 1%, never 50% / 100%.
-    low = parse_windows({"five_hour": {"utilization": 0.5}, "seven_day": {"utilization": 1}})
-    assert [w["utilization"] for w in low] == [0.5, 1.0]
-    zero = parse_windows({"five_hour": {"utilization": 0.18}, "seven_day": {"utilization": 0}})
-    assert [w["utilization"] for w in zero] == [0.2, 0.0]
-    mixed = parse_windows({"five_hour": {"utilization": 18}, "seven_day": {"utilization": 0.5}})
-    assert [w["utilization"] for w in mixed] == [18.0, 0.5]
-    assert parse_windows({"five_hour": {"utilization": 63}})[0]["utilization"] == 63.0
+@pytest.mark.parametrize("raw, shown", [(0.18, 18.0), (0.005, 0.5), (1, 100.0), (0, 0.0), (63, 63.0), (150, 100.0)])
+def test_endpoint_utilization_is_a_fraction(raw, shown):
+    # Claude Code turns utilization into used_percentage with x100. Above 1 it is no fraction: taken as a percentage.
+    assert parse_windows({"five_hour": {"utilization": raw}})[0]["utilization"] == shown
+
+
+def test_a_mixed_endpoint_payload_scales_each_field_alone():
+    found = parse_windows({"five_hour": {"utilization": 0.18}, "seven_day": {"utilization": 0.005},
+                           "model_scoped": [{"display_name": "Fable", "utilization": 0.63}]})
+    assert [w["utilization"] for w in found] == [18.0, 0.5, 63.0]
+
+
+def test_a_window_marked_percent_is_never_scaled():
+    found = parse_windows({"five_hour": {"utilization": 0.5, "unit": "percent"},
+                           "seven_day": {"utilization": 1, "unit": "percent"}})
+    assert [w["utilization"] for w in found] == [0.5, 1.0]
+    assert all("unit" not in w for w in found)
 
 
 def test_labels_map_the_known_windows_and_title_case_the_rest():

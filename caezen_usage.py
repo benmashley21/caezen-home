@@ -176,18 +176,18 @@ def format_resets_in(seconds) -> str:
     return f"{days}d {hours}h"
 
 
-def _rounded(found: list, fraction: bool) -> list:
+def _rounded(found: list) -> list:
     """Rounds each utilization to one decimal, as a percentage. The scale comes from the field, never the size.
 
-    Named windows (five_hour, seven_day, ...) are 0-100 percentages: the endpoint's utilization and the status
-    line's used_percentage both, so a reading of 0.5 is 0.5%. model_scoped utilization is a 0-1 fraction (Claude
-    Code passes it through from the endpoint untouched), so it is multiplied by 100 - unless it is above 1, which
-    no fraction is: that is shown as it is (the lower reading) rather than inflated.
+    `utilization` (the endpoint's named windows and model_scoped, and the feed's model_scoped) is a 0-1 fraction:
+    Claude Code itself turns it into used_percentage with x100. A window marked unit "percent" (the feed's
+    used_percentage, see caezen_usage_feed.endpoint_shape) is already 0-100 and is never scaled, so 0.5 is 0.5%.
+    A utilization above 1 is no fraction, so it is taken as a percentage (the lower reading) and clamped to 100.
     """
     for w in found:
         value = w["utilization"]
-        if fraction and value <= 1.0:
-            value = value * 100
+        if w.pop("unit", None) != "percent":
+            value = value * 100 if value <= 1.0 else min(value, 100.0)
         w["utilization"] = round(value, 1)
     return found
 
@@ -205,7 +205,7 @@ def _named_windows(payload: dict) -> list:
         if not _usable(util):
             continue
         when = value.get("resets_at")
-        found.append({"key": str(key), "utilization": float(util),
+        found.append({"key": str(key), "utilization": float(util), "unit": value.get("unit"),
                       "resets_at": when if parse_iso_ms(when) is not None else None,
                       "label": label_for(str(key))})
     return found
@@ -253,7 +253,7 @@ def parse_windows(payload) -> list:
     """
     if not isinstance(payload, dict):
         return []
-    found = _rounded(_named_windows(payload), fraction=False) + _rounded(_model_windows(payload.get(MODEL_SCOPED)), fraction=True)
+    found = _rounded(_named_windows(payload)) + _rounded(_model_windows(payload.get(MODEL_SCOPED)))
     found.sort(key=lambda w: _rank(w["key"]))  # stable: unknown windows keep their order
     return found
 

@@ -188,7 +188,7 @@ def test_read_feed_takes_the_shape_the_status_line_writes(tmp_path):
     shaped, received = read_feed(path)
 
     assert received == T0
-    assert shaped["five_hour"] == {"utilization": 18, "resets_at": "2026-11-17T14:30:00Z"}
+    assert shaped["five_hour"] == {"utilization": 18, "unit": "percent", "resets_at": "2026-11-17T14:30:00Z"}
     assert shaped["model_scoped"][0]["display_name"] == "Fable"
 
 
@@ -208,10 +208,11 @@ def test_endpoint_shape_turns_epoch_resets_into_iso_and_drops_unusable_windows()
 
 def test_feed_used_percentage_is_a_percentage_and_model_scoped_a_fraction():
     shaped = endpoint_shape({"five_hour": {"used_percentage": 0.5, "resets_at": None},
-                             "seven_day": {"used_percentage": 1, "resets_at": None},
-                             "model_scoped": [{"display_name": "Fable", "utilization": 0.005}]})
+                             "seven_day": {"used_percentage": 7, "resets_at": None},
+                             "seven_day_sonnet": {"used_percentage": 1, "resets_at": None},
+                             "model_scoped": [{"display_name": "Fable", "utilization": 0.63}]})
 
-    assert [w["utilization"] for w in parse_windows(shaped)] == [0.5, 1.0, 0.5]
+    assert [w["utilization"] for w in parse_windows(shaped)] == [0.5, 7.0, 1.0, 63.0]
 
 
 def test_garbage_feed_files_are_ignored(tmp_path):

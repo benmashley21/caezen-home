@@ -283,6 +283,7 @@
   function focusedInBar() {
     const a = document.activeElement;
     if (!a || !a.dataset || !$("tabs").contains(a)) return null;
+    if (a.hasAttribute && a.hasAttribute("data-rail-show")) return ["data-rail-show", ""];
     for (const k of ["tabGo", "pop", "closeTab"]) if (a.dataset[k]) return [k === "tabGo" ? "data-tab-go" : k === "pop" ? "data-pop" : "data-close-tab", a.dataset[k]];
     return null;
   }
@@ -297,10 +298,14 @@
         ${t.preview ? "" : `<button class="tab-btn pop" type="button" data-pop="${t.sid}" title="Open this chat in Windows Terminal" aria-label="Pop out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-external"/></svg></button>`}
         <button class="tab-btn" type="button" data-close-tab="${t.sid}" aria-label="Close ${esc(t.title)}" title="${esc(tooltip(t))}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
       </div>`).join("");
+    // Sidebar toggle straight after Home, in a chat tab only (Home always shows the projects panel). Not a .tab, so it never takes part in drag or reorder.
+    let rail = "";
+    if (active) {
+      const shown = !!railOpen[active], label = shown ? "Hide projects panel" : "Show projects panel";
+      rail = `<button class="rail-toggle" type="button" data-rail-show aria-label="${label}" aria-pressed="${shown}" title="${label} (shows the chat list beside the terminal)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-panel"/></svg></button>`;
+    }
     $("tabs").innerHTML =
-      `<button class="tab home" type="button" data-view="home" role="tab" aria-selected="${!onTerminal}">Home</button>` +
-      items +
-      (active ? `<button class="btn ghost sm tab-rail" type="button" data-rail-show><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg>Projects</button>` : "");
+      `<button class="tab home" type="button" data-view="home" role="tab" aria-selected="${!onTerminal}">Home</button>` + rail + items;
     if (focused) { const f = $("tabs").querySelector(`[${focused[0]}="${cssEsc(focused[1])}"]`); if (f) f.focus({ preventScroll: true }); }
     if (drag) {  // the bar was rebuilt under a drag: carry the drag onto the new element
       const el = $("tabs").querySelector(`.tab[data-sid="${cssEsc(drag.sid)}"]`);
@@ -327,6 +332,7 @@
       railOpen[active] = !$("shell").classList.contains("rail-show");
       saveRail();
       $("shell").classList.toggle("rail-show", railOpen[active]);
+      renderTabs();
       scheduleResize();
     }
   });

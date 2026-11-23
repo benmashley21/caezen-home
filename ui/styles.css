@@ -53,7 +53,9 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .tab.drop-before { box-shadow: inset 2px 0 0 var(--accent) }
 .tab.drop-after { box-shadow: inset -2px 0 0 var(--accent) }
 .tab-btn.pop { font-size: 11px }
-.tab-rail { margin-left: 4px; align-self: center; font-size: 12px }
+.rail-toggle { display: grid; place-items: center; flex: none; align-self: center; width: 28px; height: 28px; padding: 0; border: 0; background: transparent; border-radius: 6px; color: var(--ink-2); cursor: pointer }
+.rail-toggle:hover { background: var(--hover); color: var(--ink) }
+.rail-toggle[aria-pressed="true"] { background: var(--sel); color: var(--accent) }
 .tab.home { font-weight: 600 }
 .tab.home[aria-selected="true"] { color: var(--ink) }
 

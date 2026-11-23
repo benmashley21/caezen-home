@@ -9,6 +9,7 @@
 const fs = require("fs");
 const http = require("http");
 const path = require("path");
+const { notInstalled, playwrightMissing } = require("./helpers.cjs");
 
 const UI = path.join(__dirname, "..", "ui");
 const TYPES = { ".html": "text/html", ".js": "text/javascript", ".css": "text/css", ".json": "application/json",
@@ -17,7 +18,7 @@ const SKIP = (why) => { console.log(`SKIP: ${why}`); process.exit(77); };
 
 let playwright;
 try { playwright = require("playwright"); } catch (e) {
-  if (e.code === "MODULE_NOT_FOUND") SKIP("playwright is not installed for node (MODULE_NOT_FOUND)");
+  if (playwrightMissing(e)) SKIP("playwright is not installed for node (MODULE_NOT_FOUND)");
   console.log(`FAIL  playwright could not be loaded: ${e.stack || e}`); process.exit(1);
 }
 const CASE_TIMEOUT_MS = 20000;
@@ -46,7 +47,7 @@ async function launch() {
     catch (e) { errs.push(String(e.message).split("\n").slice(0, 2).join(" ")); }
   }
   // Skip only when every attempt says the browser isn't there; anything else is a real failure.
-  if (errs.every((m) => m.includes("Executable doesn't exist"))) SKIP(`no browser is installed (${errs.join(" | ")})`);
+  if (errs.every(notInstalled)) SKIP(`no browser is installed (${errs.join(" | ")})`);
   console.log(`FAIL  the browser could not be launched: ${errs.join(" | ")}`);
   process.exit(1);
 }

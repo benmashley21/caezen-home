@@ -57,13 +57,15 @@ def _skip_or_fail(reason: str):
 
 def _run(node: str, env: dict, timeout: int = 180):
     """Run the runner; on timeout kill its whole process tree (node and the Chromium it started) and re-raise."""
-    kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {"start_new_session": True}
+    kwargs = {} if sys.platform == "win32" else {"start_new_session": True}
     proc = subprocess.Popen([node, str(RUNNER)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=HERE, **kwargs)
     try:
         out, _ = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
         if sys.platform == "win32":
-            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+            killed = subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+            if killed.returncode != 0:
+                proc.kill()
         else:
             import signal
             try:

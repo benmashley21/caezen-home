@@ -3,10 +3,11 @@
    not pinned, not running; custom project order is Zeta Works, Alpha Group (Alpha API, Alpha Web), Mid Site, Misc. */
 const fs = require("fs");
 const path = require("path");
+const { notInstalled, playwrightMissing, stripNonCode } = require("./helpers.cjs");
 
 const CUSTOM = ["Zeta Works", "Alpha Group", "Mid Site", "Misc"];
 const AZ = ["Alpha Group", "Mid Site", "Zeta Works", "Misc"];
-// Recent ranks a project by its newest chat, pinned or not: Mid Site 20 min (c06), Zeta Works 5 h (c03), Misc 1 d.
+// Recent ranks a project by its newest chat, pinned or not: Mid Site 20 min (c06), Zeta Works 4 h (pinned c01), Misc 1 d.
 const RECENT = ["Mid Site", "Zeta Works", "Alpha Group", "Misc"];
 const C06 = '[data-chatmenu="c06"]';
 const C06_TITLE = "Write the release notes";
@@ -216,16 +217,35 @@ const cases = [
   } },
   { name: "every referenced CZ* module is defined once the page has loaded", async run({ page }) {
     const ui = path.join(__dirname, "..", "ui");
-    // Comments and string literals are blanked first so a CZFoo mentioned in prose or in a message isn't required.
-    const code = (t) => t.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`/g, " ");
+    // Comments, strings, regexes and template text are blanked first so a CZFoo mentioned in prose isn't required.
     const names = new Map();
     for (const f of fs.readdirSync(ui).filter((f) => f.endsWith(".js")))
-      for (const m of code(fs.readFileSync(path.join(ui, f), "utf8")).matchAll(/\b(CZ[A-Z][A-Za-z]*)\b/g)) if (!names.has(m[1])) names.set(m[1], f);
+      for (const m of stripNonCode(fs.readFileSync(path.join(ui, f), "utf8")).matchAll(/\b(CZ[A-Z][A-Za-z]*)\b/g)) if (!names.has(m[1])) names.set(m[1], f);
     for (const must of ["CZ", "CZMenus", "CZSort", "CZRail", "CZAlerts", "CZSearch", "CZTasks", "CZAgentForm"]) if (!names.has(must)) names.set(must, "(required list)");
     const bad = await page.evaluate((list) => list.filter((n) => {
       try { const v = (0, eval)(n); return !v || typeof v !== "object" || !Object.keys(v).length; } catch (e) { return true; }
     }), [...names.keys()]);
     ok(!bad.length, `these names are undefined or empty on the page: ${bad.map((n) => `${n} (${names.get(n)})`).join(", ")}`);
+  } },
+  // Unit cases for the runner's own helpers; they need no page.
+  { name: "runner helpers: which launch errors mean 'no browser installed'", load: false, async run() {
+    const yes = ["browserType.launch: Executable doesn't exist at C:\\x\\chrome.exe",
+      "browserType.launch: Chromium distribution 'chrome' is not found at C:\\Program Files\\Google\\Chrome\\chrome.exe",
+      "Chromium distribution 'msedge' is not found at /opt/microsoft/msedge"];
+    const no = ["browserType.launch: spawn EFTYPE", "Failed to launch chromium because executable doesn't exist at C:/nope", "Timeout 30000ms exceeded"];
+    for (const m of yes) ok(notInstalled(m), `should count as not installed: ${m}`);
+    for (const m of no) ok(!notInstalled(m), `should be a real failure: ${m}`);
+    const err = (message, code) => Object.assign(new Error(message), { code });
+    ok(playwrightMissing(err("Cannot find module 'playwright'\nRequire stack:", "MODULE_NOT_FOUND")), "missing playwright should skip");
+    ok(!playwrightMissing(err("Cannot find module 'playwright-core'", "MODULE_NOT_FOUND")), "missing transitive module should fail");
+    ok(!playwrightMissing(err("boom", "ERR_X")), "other load errors should fail");
+  } },
+  { name: "runner helpers: stripNonCode keeps ${} code, blanks comments, strings, regexes and template text", load: false, async run() {
+    const src = ["// CZLine", "/* CZBlock */", 'const a = "CZStr"; const b = \'CZStr2\';', "const t = `CZText ${CZKept} CZText2 ${f({ x: CZNested })} CZEnd`;",
+      "const r = /[\"'] CZRegex/; const q = 1 / 2; CZAfter();"].join("\n");
+    const found = [...stripNonCode(src).matchAll(/\bCZ[A-Za-z]*\b/g)].map((m) => m[0]);
+    same(found, ["CZKept", "CZNested", "CZAfter"], "identifiers left after stripping");
+    same(stripNonCode(src).split("\n").length, src.split("\n").length, "line count");
   } },
 ];
 module.exports = cases;

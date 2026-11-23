@@ -1,0 +1,18 @@
+/* Caezen Home: the "Claude Code changed its chat files" banner (formatcheck.js). Uses the theme tokens from styles.css. */
+#fmtbanner { flex: none; padding: 8px 12px 0; background: var(--surface) }
+#fmtbanner[hidden] { display: none }
+.fmt { display: flex; align-items: flex-start; gap: 10px; background: var(--bg); border: 1px solid var(--line); border-left: 3px solid var(--c, var(--amber)); border-radius: 6px; padding: 10px 12px; color: var(--ink-2) }
+.fmt.warn { --c: var(--amber) }
+.fmt.bad { --c: var(--red) }
+.fmt-icon { width: 18px; height: 18px; flex: none; margin-top: 1px; color: var(--c) }
+.fmt-body { flex: 1; min-width: 0 }
+.fmt-body p { margin: 0 }
+.fmt-head { color: var(--ink); font-weight: 600; text-wrap: balance }
+.fmt-body .fmt-sub { margin-top: 2px; font-size: 13px }
+.fmt-details { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line-2); font-size: 12px }
+.fmt-details[hidden] { display: none }
+.fmt-details ul { margin: 4px 0 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 4px }
+.fmt-details code { font: 12px var(--f-mono); color: var(--ink); overflow-wrap: anywhere }
+.fmt-body .fmt-note { margin-top: 6px; color: var(--ink-3) }
+.fmt-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: none }
+@media (max-width: 760px) { .fmt { flex-wrap: wrap } .fmt-actions { width: 100%; justify-content: flex-start } }

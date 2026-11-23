@@ -302,3 +302,16 @@ def test_reader_gets_everything_from_todays_fixtures():
     assert got["stamp"] == lc.to_ms("2026-11-10T09:00:05.000Z")
     assert lc.scan(str(next(TODAY.glob("*/2222*.jsonl"))))["title"] == "Build script tour"
     assert lc.scan(str(next(TODAY.glob("*/3333*.jsonl"))))["title"] == "Sort test fix"
+
+
+# ----- the page -----
+
+
+def test_page_loads_the_banner_and_calls_real_api_methods():
+    ui = HERE / "ui"
+    index = (ui / "index.html").read_text(encoding="utf-8")
+    assert 'href="formatcheck.css"' in index and 'src="formatcheck.js"' in index and 'id="fmtbanner"' in index
+    js = (ui / "formatcheck.js").read_text(encoding="utf-8")
+    for name in ("chat_format_status", "dismiss_chat_format_notice"):
+        assert f"api.{name}(" in js and callable(getattr(Api, name))
+    assert "format_status" in js  # the preview hook tests use: window.CAEZEN_SNAPSHOT.format_status

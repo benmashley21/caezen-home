@@ -28,6 +28,8 @@ jobs:
     env:
       PLAYWRIGHT_VERSION: "1.62.1"
       CAEZEN_UI_TESTS_REQUIRED: "1"
+      # Opens the real Caezen Home window (off-screen, throwaway data) once per run: test_caezen_smoke_window.py
+      CAEZEN_SMOKE: "1"
       PYTHONUTF8: "1"
     steps:
       - name: Keep line endings as committed

@@ -2,7 +2,7 @@
 
 Once the page has loaded it calls a few bridge methods from inside the page, checks the DOM drew and that no script
 error was caught, writes a JSON report and closes the window. A timer guarantees the process ends even if the page
-never loads. Nothing here runs unless the flag (or CAEZEN_SMOKE_REPORT) is given.
+never loads. Nothing here runs unless the flag  is given.
 """
 import json
 import logging
@@ -14,7 +14,8 @@ from pathlib import Path
 log = logging.getLogger("caezen_app")
 
 FLAG = "--smoke-report"
-ENV_NAME = "CAEZEN_SMOKE_REPORT"
+TIMEOUT_FLAG = "--smoke-timeout"
+FORCED_EXIT_CODE = 3  # the window would not close in time
 TIMEOUT_S = 45
 OFFSCREEN = (-32000, -32000)  # where the window opens, so it never flashes on screen
 
@@ -45,15 +46,40 @@ DOM_JS = """JSON.stringify({
 })"""
 
 
-def report_path(argv, env):
-    """The report file asked for by --smoke-report <file> (or =<file>) or CAEZEN_SMOKE_REPORT; None when off."""
+class SmokeError(ValueError):
+    """The smoke flags are not usable; the message is for the log."""
+
+
+def _flag_value(argv, flag):
+    """The text after flag (or flag=); None when the flag is absent, "" when it has no value."""
     for i, arg in enumerate(argv):
-        if arg == FLAG:
-            return Path(argv[i + 1]) if i + 1 < len(argv) else None
-        if arg.startswith(FLAG + "="):
-            return Path(arg[len(FLAG) + 1:])
-    value = env.get(ENV_NAME, "").strip()
-    return Path(value) if value else None
+        if arg == flag:
+            return argv[i + 1] if i + 1 < len(argv) and not argv[i + 1].startswith("--") else ""
+        if arg.startswith(flag + "="):
+            return arg[len(flag) + 1:]
+    return None
+
+
+def parse_smoke(argv, env, variant_name: str):
+    """(report path, timeout seconds) when --smoke-report is given, None when it is not. Flag only: an environment
+    variable could leak into the real app. Raises SmokeError unless it is the smoke variant on a throwaway data folder."""
+    value = _flag_value(list(argv), FLAG)
+    if value is None:
+        return None
+    if not value.strip():
+        raise SmokeError(f"{FLAG} needs a file to write the report to")
+    if variant_name != "smoke":
+        raise SmokeError(f"{FLAG} only runs with --variant smoke")
+    if not env.get("CAEZEN_HOME_DATA"):
+        raise SmokeError(f"{FLAG} needs CAEZEN_HOME_DATA set to a throwaway folder")
+    raw = _flag_value(list(argv), TIMEOUT_FLAG)
+    try:
+        timeout = TIMEOUT_S if raw is None else float(raw)
+    except ValueError:
+        raise SmokeError(f"{TIMEOUT_FLAG} needs a number of seconds") from None
+    if timeout <= 0:
+        raise SmokeError(f"{TIMEOUT_FLAG} needs a number of seconds above 0")
+    return Path(value), timeout
 
 
 class Smoke:
@@ -63,6 +89,8 @@ class Smoke:
         self._started = time.monotonic()
         self._finished = threading.Event()
         self._reloaded = False
+        self._lock = threading.Lock()
+        self._reported = False
         window.events.before_show += self._arm_hook
         window.events.loaded += self._on_loaded
         threading.Thread(target=self._watchdog, daemon=True).start()
@@ -93,11 +121,13 @@ class Smoke:
 
     def _run(self):
         try:
-            if not self._reloaded and not self.window.evaluate_js("!!window.__smokeErrors"):
-                # The first navigation was already under way when the hook was added: load again so the hook sees it.
-                self._reloaded = True
-                self.window.evaluate_js("location.reload()")
-                return
+            if not self.window.evaluate_js("!!window.__smokeErrors"):
+                with self._lock:
+                    again = not self._reloaded
+                    self._reloaded = True
+                if again:  # the first navigation was under way when the hook was added: load again so the hook sees it
+                    self.window.evaluate_js("location.reload()")
+                    return
             self._check("page loaded", True, f"{time.monotonic() - self._started:.1f}s")
             self.window.evaluate_js(CALL_JS)
             state = self._wait_for_calls()
@@ -150,10 +180,11 @@ class Smoke:
         self._finish()
 
     def _finish(self):
-        if self._finished.is_set() and getattr(self, "_reported", False):
-            return
+        with self._lock:
+            if self._reported:
+                return
+            self._reported = True
         self._finished.set()
-        self._reported = True
         ok = bool(self.checks) and all(c["ok"] for c in self.checks) and not self.errors
         report = {"ok": ok, "checks": self.checks, "errors": self.errors,
                   "timings": {"total_s": round(time.monotonic() - self._started, 2)}}
@@ -164,8 +195,11 @@ class Smoke:
             os.replace(tmp, self.path)  # the test never sees half a report
         except OSError:
             log.exception("could not write the smoke report")
+        # Armed before destroy(), which can block on a wedged GUI thread; the distinct code tells the test it was forced.
+        killer = threading.Timer(10, os._exit, args=(FORCED_EXIT_CODE,))
+        killer.daemon = True
+        killer.start()
         try:
             self.window.destroy()
         except Exception:
             log.exception("could not close the smoke window")
-        threading.Timer(10, os._exit, args=(0,)).start()  # last resort if the GUI loop does not end

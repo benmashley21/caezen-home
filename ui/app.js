@@ -191,7 +191,7 @@ const CZ = (() => {
       (idle.length ? `<h3><span>No chats yet</span></h3>${treeRows(idle, notHidden)}` : "") +
       `<h3><span>Everything else</span></h3>${treeRows(misc, notHidden)}` +
       `</div><div class="rail-foot">` +
-      `<button class="rail-h" type="button" data-rail="archived" aria-expanded="${archivedOpen}"><span class="cv">${ic("chev")}</span><span>Archived (${archived.length})</span></button>` +
+      `<button class="rail-h" type="button" data-rail="archived" aria-expanded="${archivedOpen}"><span class="cv">${ic("chev")}</span><span>Archived projects (${archived.length})</span></button>` +
       (archivedOpen ? `<div class="rail-foot-list">${treeRows(archived, (c) => c.hidden) || `<p class="note rail-note">Nothing archived.</p>`}</div>` : "") +
       `<button class="ritem rail-arch" type="button" data-view="archived" aria-current="${view === "archived"}"><span class="dot"></span><span class="nm">Archived chats</span><span class="ct">${data.chats.filter((c) => c.archived).length}</span></button>` +
       `<button class="ritem" type="button" data-view="agents" aria-current="${view === "agents"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Agents</span></button>` +

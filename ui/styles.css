@@ -117,11 +117,12 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 
 /* Shell: sidebar, main, and the terminal panel */
 .shell { flex: 1; position: relative; display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 0 }
-@media (max-width: 760px) { .shell { grid-template-columns: minmax(0, 1fr) } .rail { display: none } }
 .rail { background: var(--side); border-right: 1px solid var(--line); overflow: hidden; display: flex; flex-direction: column; min-height: 0 }
 .rail-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; padding: 8px 6px }
 .rail-foot { flex: none; border-top: 1px solid var(--line); background: var(--side); padding: 4px 6px 8px }
 .rail-foot-list { max-height: min(30vh, 220px); overflow-y: auto }
+/* After the .rail rule above (same specificity): narrow windows hide the sidebar. */
+@media (max-width: 760px) { .shell { grid-template-columns: minmax(0, 1fr) } .rail { display: none } }
 .rail h3 { font: 600 12px var(--f-ui); color: var(--ink-3); margin: 14px 8px 4px; display: flex; align-items: center; justify-content: space-between }
 .rail h3:first-of-type { margin-top: 4px }
 .ritem { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px; text-align: left; background: transparent; border: 0; color: var(--ink); border-radius: 5px }

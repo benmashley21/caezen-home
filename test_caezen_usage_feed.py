@@ -203,7 +203,7 @@ def test_endpoint_shape_turns_epoch_resets_into_iso_and_drops_unusable_windows()
 
     assert shaped["five_hour"]["resets_at"] == "2026-11-18T11:06:40Z"
     assert "seven_day" not in shaped and "seven_day_sonnet" not in shaped and "seven_day_opus" not in shaped
-    assert [(w["key"], w["utilization"]) for w in parse_windows(shaped, named_percent=True)] == [("five_hour", 50.0), ("model:fable", 63.0)]
+    assert [(w["key"], w["utilization"]) for w in parse_windows(shaped, from_feed=True)] == [("five_hour", 50.0), ("model:fable", 63.0)]
 
 
 def test_feed_used_percentage_is_a_percentage_and_model_scoped_a_fraction():
@@ -212,7 +212,7 @@ def test_feed_used_percentage_is_a_percentage_and_model_scoped_a_fraction():
                              "seven_day_sonnet": {"used_percentage": 1, "resets_at": None},
                              "model_scoped": [{"display_name": "Fable", "utilization": 0.63}]})
 
-    assert [w["utilization"] for w in parse_windows(shaped, named_percent=True)] == [0.5, 7.0, 1.0, 63.0]
+    assert [w["utilization"] for w in parse_windows(shaped, from_feed=True)] == [0.5, 7.0, 1.0, 63.0]
 
 
 def test_garbage_feed_files_are_ignored(tmp_path):

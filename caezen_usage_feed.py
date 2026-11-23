@@ -61,7 +61,7 @@ def endpoint_shape(rate_limits: dict) -> dict:
                                 "resets_at": _iso(e.get("resets_at"))} for e in value if isinstance(e, dict)]
         elif isinstance(value, dict) and _percent(value.get("used_percentage")) is not None:
             # used_percentage is already 0-100, unlike the endpoint's 0-1 utilization: the caller reads a feed
-            # with parse_windows(..., named_percent=True)
+            # with parse_windows(..., from_feed=True): model_scoped there is a 0-1 fraction
             shaped[str(key)] = {"utilization": value["used_percentage"], "resets_at": _iso(value.get("resets_at"))}
     return shaped
 

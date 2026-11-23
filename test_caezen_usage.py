@@ -89,29 +89,32 @@ def test_unknown_or_non_numeric_utilization_is_ignored():
     assert windows[0]["resets_at"] is None  # an unreadable reset time is dropped, not passed on
 
 
-@pytest.mark.parametrize("raw, shown", [(0.18, 18.0), (0.005, 0.5), (1, 100.0), (0, 0.0), (63, 63.0), (150, 100.0)])
-def test_endpoint_utilization_is_a_fraction(raw, shown):
-    # Claude Code turns utilization into used_percentage with x100. Above 1 it is no fraction: taken as a percentage.
+LIVE_ENDPOINT = {"five_hour": {"utilization": 24.0, "resets_at": None}, "seven_day": {"utilization": 15.0, "resets_at": None},
+                 "extra_usage": {"utilization": 0.0}}  # the endpoint's reply on the user's machine
+
+
+def test_the_live_endpoint_shape_reads_as_percentages():
+    found = parse_windows(LIVE_ENDPOINT)
+    assert [(w["key"], w["utilization"]) for w in found] == [("five_hour", 24.0), ("seven_day", 15.0), ("extra_usage", 0.0)]
+    assert found[2]["label"] == "Extra Usage"  # an unknown key is a window labelled from its key, as ever
+
+
+@pytest.mark.parametrize("raw, shown", [(0.5, 0.5), (1, 1.0), (0.18, 0.2), (0, 0.0), (63, 63.0)])
+def test_endpoint_utilization_is_a_percentage_of_any_size(raw, shown):
     assert parse_windows({"five_hour": {"utilization": raw}})[0]["utilization"] == shown
+    assert parse_windows({"model_scoped": [{"display_name": "Fable", "utilization": raw}]})[0]["utilization"] == shown
 
 
-def test_a_mixed_endpoint_payload_scales_each_field_alone():
-    found = parse_windows({"five_hour": {"utilization": 0.18}, "seven_day": {"utilization": 0.005},
-                           "model_scoped": [{"display_name": "Fable", "utilization": 0.63}]})
-    assert [w["utilization"] for w in found] == [18.0, 0.5, 63.0]
-
-
-def test_named_percent_is_set_by_the_caller_and_never_by_a_payload():
-    body = {"five_hour": {"utilization": 0.5, "unit": "percent"}, "seven_day": {"utilization": 1}}
-    assert [w["utilization"] for w in parse_windows(body)] == [50.0, 100.0]  # a unit in the body is ignored
-    assert [w["utilization"] for w in parse_windows(body, named_percent=True)] == [0.5, 1.0]
-    assert all("unit" not in w for w in parse_windows(body))
+def test_feed_model_scoped_is_a_fraction_and_named_windows_are_not():
+    body = {"five_hour": {"utilization": 0.5}, "seven_day": {"utilization": 7},
+            "model_scoped": [{"display_name": "Fable", "utilization": 0.63}, {"display_name": "Opus", "utilization": 0.005}]}
+    assert [w["utilization"] for w in parse_windows(body, from_feed=True)] == [0.5, 7.0, 63.0, 0.5]
 
 
 def test_readings_are_clamped_to_zero_to_one_hundred():
     body = {"five_hour": {"utilization": -0.2}, "seven_day": {"utilization": 250}}
     assert [w["utilization"] for w in parse_windows(body)] == [0.0, 100.0]
-    assert [w["utilization"] for w in parse_windows(body, named_percent=True)] == [0.0, 100.0]
+    assert [w["utilization"] for w in parse_windows(body, from_feed=True)] == [0.0, 100.0]
 
 
 def test_labels_map_the_known_windows_and_title_case_the_rest():
@@ -373,23 +376,23 @@ def test_model_entries_without_a_usable_utilization_or_display_name_are_skipped(
     assert [w["key"] for w in found] == ["model:good"]
 
 
-def test_model_entries_are_fractions_and_scale_on_their_own():
+def test_feed_model_entries_are_fractions_and_scale_on_their_own():
     found = parse_windows({**_named(five_hour=18), "model_scoped": [
-        {"display_name": "Fable", "utilization": 0.5}, {"display_name": "Opus", "utilization": 0}]})
+        {"display_name": "Fable", "utilization": 0.5}, {"display_name": "Opus", "utilization": 0}]}, from_feed=True)
     values = {w["key"]: w["utilization"] for w in found}
     assert values == {"five_hour": 18.0, "model:fable": 50.0, "model:opus": 0.0}
 
 
 @pytest.mark.parametrize("raw, shown", [(0.005, 0.5), (0.01, 1.0), (0.63, 63.0), (1, 100.0), (0, 0.0)])
-def test_a_lone_model_bucket_is_a_fraction_even_when_tiny(raw, shown):
-    found = parse_windows({"model_scoped": [{"display_name": "Fable", "utilization": raw}]})
+def test_a_lone_feed_model_bucket_is_a_fraction_even_when_tiny(raw, shown):
+    found = parse_windows({"model_scoped": [{"display_name": "Fable", "utilization": raw}]}, from_feed=True)
     assert [w["utilization"] for w in found] == [shown]
 
 
-def test_a_model_value_above_one_is_already_a_percentage():
+def test_a_feed_model_value_above_one_is_already_a_percentage():
     # Not a fraction by any reading: show it as it is rather than inflate it past 100.
     found = parse_windows({"model_scoped": [{"display_name": "Fable", "utilization": 63},
-                                            {"display_name": "Opus", "utilization": 0.4}]})
+                                            {"display_name": "Opus", "utilization": 0.4}]}, from_feed=True)
     assert {w["key"]: w["utilization"] for w in found} == {"model:fable": 63.0, "model:opus": 40.0}
 
 

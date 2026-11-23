@@ -163,7 +163,11 @@
     const btn = anchor;
     anchor = null;
     $("menu").hidden = true;
-    if (act === "move") return CZ.moveChat(btn, c);
+    if (act === "move") {
+      CZ.moveChat(btn, c);
+      anchor = btn;  // the project list now holds the menu: Escape on it puts focus back on this chat's ⋯ button
+      return;
+    }
     if (act === "pin") return CZ.run(papi.pin(c, !c.pinned));
     if (act === "archive") return CZ.run(papi.archive(c, !c.archived));
     if (act === "rename") {

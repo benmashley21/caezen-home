@@ -17,3 +17,13 @@ def test_outside_click_rule_uses_the_click_path():
 def test_no_module_tests_menu_membership_with_closest():
     offenders = [js.name for js in UI.glob("*.js") if re.search(r"""closest\(\s*["'][^"']*#menu""", js.read_text(encoding="utf-8"))]
     assert not offenders, f"use e.composedPath() instead of closest(\"#menu\") in {offenders}"
+
+
+def test_move_list_keeps_the_chat_button_for_escape():
+    # Escape on the Move list puts focus back on the chat's ⋯ button, so choose("move") re-arms `anchor`
+    # after the project list opens (choose() clears it for every other action).
+    chats = (UI / "chats.js").read_text(encoding="utf-8")
+    move = chats[chats.index('if (act === "move")'):]
+    move = move[:move.index("return;")]
+    assert "CZ.moveChat(btn, c)" in move and "anchor = btn" in move
+    assert move.index("CZ.moveChat(btn, c)") < move.index("anchor = btn")

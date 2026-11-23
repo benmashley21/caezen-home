@@ -3,7 +3,9 @@ fixed fake snapshot in uitests/fixture.json) and clicked through, so bugs the st
 a module that is undefined, a menu that closes the moment it opens, focus that goes to the wrong button.
 
 The cases live in uitests/cases.cjs and are run by uitests/run.cjs under Node with Playwright. When node, Playwright
-or a browser isn't available the test is skipped, so the suite still passes on a machine without them."""
+or a browser isn't available the test is skipped, so the suite still passes on a machine without them. Only a
+missing node, a playwright that node can't find, or no installed browser skips; a browser that fails to launch, a
+failing case or a timeout fails. Set CAEZEN_UI_TESTS_REQUIRED=1 (CI) to fail instead of skipping."""
 import os
 import shutil
 import subprocess
@@ -41,17 +43,48 @@ def _node_path() -> str:
     return str(Path(appdata) / "npm" / "node_modules") if appdata else ""
 
 
+def _text(data) -> str:
+    if isinstance(data, bytes):
+        return data.decode("utf-8", errors="replace")
+    return data or ""
+
+
+def _skip_or_fail(reason: str):
+    if os.environ.get("CAEZEN_UI_TESTS_REQUIRED") == "1":
+        pytest.fail(f"CAEZEN_UI_TESTS_REQUIRED=1 but the UI behaviour tests cannot run: {reason}")
+    pytest.skip(reason)
+
+
+def _run(node: str, env: dict, timeout: int = 180):
+    """Run the runner; on timeout kill its whole process tree (node and the Chromium it started) and re-raise."""
+    kwargs = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if sys.platform == "win32" else {"start_new_session": True}
+    proc = subprocess.Popen([node, str(RUNNER)], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env, cwd=HERE, **kwargs)
+    try:
+        out, _ = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        if sys.platform == "win32":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)], capture_output=True)
+        else:
+            import signal
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)
+            except OSError:
+                proc.kill()
+        out, _ = proc.communicate()
+        raise subprocess.TimeoutExpired(proc.args, timeout, output=out)
+    return proc.returncode, _text(out)
+
+
 def test_ui_behaviour_in_a_headless_browser():
     node = _node()
     if not node:
-        pytest.skip("node is not installed")
+        _skip_or_fail("node is not installed")
     env = {**os.environ, "NODE_PATH": _node_path()}
     try:
-        done = subprocess.run([node, str(RUNNER)], capture_output=True, text=True, encoding="utf-8",
-                              errors="replace", env=env, cwd=HERE, timeout=180)
+        code, output = _run(node, env)
     except subprocess.TimeoutExpired as exc:
-        pytest.fail(f"the UI behaviour run took over 180 s\n{exc.stdout or ''}")
-    output = (done.stdout or "") + (done.stderr or "")
-    if done.returncode == SKIPPED:
-        pytest.skip(output.strip().removeprefix("SKIP:").strip() or "playwright or a browser is not available")
-    assert done.returncode == 0, f"UI behaviour cases failed:\n{output}"
+        pytest.fail(f"the UI behaviour run took over 180 s\n{_text(exc.output)}")
+    if code == SKIPPED and "SKIP:" in output:
+        reason = output.strip().split("SKIP:", 1)[1].strip().splitlines()[0]
+        _skip_or_fail(reason or "playwright or a browser is not available")
+    assert code == 0, f"UI behaviour cases failed (exit {code}):\n{output}"

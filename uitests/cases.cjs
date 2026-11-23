@@ -194,6 +194,13 @@ const cases = [
     await page.waitForFunction(() => document.getElementById("toast").textContent.includes("Opening https://claude.ai/code"));
     same(await page.evaluate(() => CZ.getView()), before, "view after clicking Cloud chats");
   } },
+  { name: "Home groups chats: Pinned, Today, This week, Older (times stamped relative to now)", async run({ page }) {
+    const groups = await page.$$eval("#main h4.grp-h", (hs) => hs.map((h) => {
+      const rows = [...h.nextElementSibling.querySelectorAll("[data-openrow]")].map((r) => r.dataset.openrow).sort();
+      return [h.firstChild.textContent.trim(), rows];
+    }));
+    same(groups, [["Pinned", ["c01", "c02"]], ["Today", ["c03", "c06"]], ["This week", ["c04", "c05", "c07"]], ["Older", ["c10", "c11"]]], "Home groups");
+  } },
   { name: "light and dark themes render and differ", async run({ page }) {
     const bg = {};
     for (const theme of ["light", "dark"]) {
@@ -209,13 +216,16 @@ const cases = [
   } },
   { name: "every referenced CZ* module is defined once the page has loaded", async run({ page }) {
     const ui = path.join(__dirname, "..", "ui");
-    const src = fs.readdirSync(ui).filter((f) => f.endsWith(".js")).map((f) => fs.readFileSync(path.join(ui, f), "utf8")).join("\n");
-    const names = new Set([...src.matchAll(/\b(CZ[A-Z][A-Za-z]*)\b/g)].map((m) => m[1]));
-    for (const must of ["CZ", "CZMenus", "CZSort", "CZRail", "CZAlerts", "CZSearch", "CZTasks", "CZAgentForm"]) names.add(must);
+    // Comments and string literals are blanked first so a CZFoo mentioned in prose or in a message isn't required.
+    const code = (t) => t.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`/g, " ");
+    const names = new Map();
+    for (const f of fs.readdirSync(ui).filter((f) => f.endsWith(".js")))
+      for (const m of code(fs.readFileSync(path.join(ui, f), "utf8")).matchAll(/\b(CZ[A-Z][A-Za-z]*)\b/g)) if (!names.has(m[1])) names.set(m[1], f);
+    for (const must of ["CZ", "CZMenus", "CZSort", "CZRail", "CZAlerts", "CZSearch", "CZTasks", "CZAgentForm"]) if (!names.has(must)) names.set(must, "(required list)");
     const bad = await page.evaluate((list) => list.filter((n) => {
       try { const v = (0, eval)(n); return !v || typeof v !== "object" || !Object.keys(v).length; } catch (e) { return true; }
-    }), [...names]);
-    ok(!bad.length, `these names are undefined or empty on the page: ${bad.join(", ")}`);
+    }), [...names.keys()]);
+    ok(!bad.length, `these names are undefined or empty on the page: ${bad.map((n) => `${n} (${names.get(n)})`).join(", ")}`);
   } },
 ];
 module.exports = cases;

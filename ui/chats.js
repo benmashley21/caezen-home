@@ -139,7 +139,7 @@
   // Pin, Stop and Remove appear only when they apply. Stop and Remove ask first.
   function openMenu(btn, c) {
     const m = $("menu");
-    if (!m.hidden && anchor === btn) { m.hidden = true; anchor = null; return; }
+    if (!m.hidden && m.dataset.owner === "chat" && anchor === btn) { m.hidden = true; anchor = null; return; }
     const live = !!CZ.getData().live[c.id];
     const items = [];
     if (!c.archived) items.push(["pin", c.pinned ? "Unpin" : "Pin", PIN_TIP]);
@@ -149,6 +149,7 @@
     items.push(["rename", "Rename…", ""]);
     items.push(["move", "Move…", ""]);
     anchor = btn;
+    m.dataset.owner = "chat";  // the shared #menu: Escape returns focus to `anchor` only while a chat's menu holds it
     m.setAttribute("role", "menu");
     m.innerHTML = `<div class="lbl">${esc(c.title)}</div>` + items.map(([act, label, tip]) =>
       `<button class="ritem" type="button" role="menuitem" data-act="${act}"${tip ? ` title="${esc(tip)}"` : ""}><span class="nm">${esc(label)}</span></button>`).join("");
@@ -163,7 +164,12 @@
     const btn = anchor;
     anchor = null;
     $("menu").hidden = true;
-    if (act === "move") return CZ.moveChat(btn, c);
+    if (act === "move") {
+      CZ.moveChat(btn, c);
+      $("menu").dataset.owner = "chat";
+      anchor = btn;  // the project list now holds the menu: Escape on it puts focus back on this chat's ⋯ button
+      return;
+    }
     if (act === "pin") return CZ.run(papi.pin(c, !c.pinned));
     if (act === "archive") return CZ.run(papi.archive(c, !c.archived));
     if (act === "rename") {
@@ -226,7 +232,7 @@
     if (e.key === "Escape" && anchor) {  // app.js has hidden the menu; put focus back on its ⋯ button
       const back = anchor;
       anchor = null;
-      if (back.isConnected) back.focus();
+      if ($("menu").dataset.owner === "chat" && back.isConnected) back.focus();
       return;
     }
     const m = $("menu");

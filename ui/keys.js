@@ -4,7 +4,11 @@
   const $ = (id) => document.getElementById(id);
   document.addEventListener("keydown", (e) => {
     const view = CZ.getView();
-    if (e.key === "Escape") { $("menu").hidden = true; return; }
+    if (e.key === "Escape") {
+      $("menu").hidden = true;
+      if (e.target === $("q")) $("q").blur(); // folds the narrow-window search overlay / scope dropdown
+      return;
+    }
     if (e.key === "F5") { e.preventDefault(); CZ.load(true); CZ.usage.refresh(); return; }
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();

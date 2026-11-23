@@ -179,18 +179,27 @@ const CZ = (() => {
     const { act, idle, misc } = ordered();
     const archived = archivedRoots();
     const notHidden = (c) => !c.hidden;
-    $("rail").innerHTML =
+    const rail = $("rail");
+    const old = rail.querySelector(".rail-scroll"), oldList = rail.querySelector(".rail-foot-list");
+    const tops = [old ? old.scrollTop : 0, oldList ? oldList.scrollTop : 0];
+    // The tree scrolls; the footer (Archived, Agents, Cloud chats) is pinned below it and always visible.
+    rail.innerHTML = `<div class="rail-scroll">` +
       `<button class="ritem" type="button" data-view="home" aria-current="${view === "home"}" style="--c:var(--accent)"><span class="dot"></span><span class="nm">All chats</span><span class="ct">${data.chats.filter((c) => !c.archived).length}</span></button>` +
       `<h3><span>Projects</span><button class="icon-btn" type="button" data-railmenu aria-haspopup="menu" aria-label="Project list options" title="Sort, fold and unfold">${ic("more")}</button></h3>` +
       treeRows(act, notHidden) +
       `<button class="ritem ritem-add" type="button" data-add-project>${ic("plus")}<span class="nm">Add project</span></button>` +
       (idle.length ? `<h3><span>No chats yet</span></h3>${treeRows(idle, notHidden)}` : "") +
       `<h3><span>Everything else</span></h3>${treeRows(misc, notHidden)}` +
-      `<button class="rail-h" type="button" data-rail="archived" aria-expanded="${archivedOpen}"><span class="cv">${ic("chev")}</span><span>Archived (${archived.length})</span></button>` +
-      (archivedOpen ? (treeRows(archived, (c) => c.hidden) || `<p class="note rail-note">Nothing archived.</p>`) : "") +
+      `</div><div class="rail-foot">` +
+      `<button class="rail-h" type="button" data-rail="archived" aria-expanded="${archivedOpen}"><span class="cv">${ic("chev")}</span><span>Archived projects (${archived.length})</span></button>` +
+      (archivedOpen ? `<div class="rail-foot-list">${treeRows(archived, (c) => c.hidden) || `<p class="note rail-note">Nothing archived.</p>`}</div>` : "") +
       `<button class="ritem rail-arch" type="button" data-view="archived" aria-current="${view === "archived"}"><span class="dot"></span><span class="nm">Archived chats</span><span class="ct">${data.chats.filter((c) => c.archived).length}</span></button>` +
       `<button class="ritem" type="button" data-view="agents" aria-current="${view === "agents"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Agents</span></button>` +
-      `<button class="ritem" type="button" data-openurl="${CLOUD_URL}" title="Opens ${CLOUD_URL.replace("https://", "")} in your browser" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Cloud chats</span><span class="ct" aria-hidden="true">${ic("external")}</span><span class="sr">(opens in your browser)</span></button>`;
+      `<button class="ritem" type="button" data-openurl="${CLOUD_URL}" title="Opens ${CLOUD_URL.replace("https://", "")} in your browser" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Cloud chats</span><span class="ct" aria-hidden="true">${ic("external")}</span><span class="sr">(opens in your browser)</span></button>` +
+      `</div>`;
+    rail.querySelector(".rail-scroll").scrollTop = tops[0];
+    const list = rail.querySelector(".rail-foot-list");
+    if (list) list.scrollTop = tops[1];
   }
 
   // One chat row: the whole row opens the chat (click or Enter). Columns: title, project, status, time, more.

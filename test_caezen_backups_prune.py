@@ -183,3 +183,57 @@ def test_the_main_window_prunes_in_the_background_and_logs(root, caplog):
     with caplog.at_level("INFO", logger="caezen_backups_prune"):
         bp.start_in_background(root, is_variant=False).join(10)
     assert len(list(root.iterdir())) == 5 and "pruned 2 old backups" in caplog.text
+
+
+def test_agent_names_parse_unambiguously():
+    parse = lambda n: (m["name"] if (m := bp._AGENT_FILE.match(n)) else None)
+    assert parse("20261118-102811-agent.md") == "agent.md"
+    assert parse("20261118-102811-2-agent.md") == "agent.md"  # the writer's counter form
+    assert parse("20261118-102811-12-set-tier.ps1") == "set-tier.ps1"
+    # the writer never makes these (names start with a letter, counters start at 2): left alone
+    for odd in ("20261118-102811-1-agent.md", "20261118-102811-007-agent.md", "20261118-102811-5-5-agent.md",
+                "20261118-102811-2-.md", "20261118-102811-Agent.md", "20261118-102811-agent.txt"):
+        assert parse(odd) is None
+
+
+def test_a_file_with_a_digit_dash_name_is_not_pooled_with_another_agent(root):
+    agents = root / "agents"
+    agents.mkdir()
+    for i in range(5):
+        (agents / f"{stamp(50 + i)}-agent.md").write_text("a")
+    odd = agents / f"{stamp(90)}-1-agent.md"
+    odd.write_text("not the writer's")
+    assert bp.prune(root, NOW)["count"] == 0 and odd.exists()
+
+
+def test_one_bad_backup_is_an_error_and_the_run_continues(root, monkeypatch):
+    paths = [folder(root, f"{stamp(40 + i)}-move-p{i}") for i in range(8)]  # 3 prunable: p5, p6, p7
+    real = bp._remove_tree
+
+    def flaky(path):
+        if path.endswith("p6"):
+            raise RecursionError("too deep")
+        real(path)
+
+    monkeypatch.setattr(bp, "_remove_tree", flaky)
+    result = bp.prune(root, NOW)
+    assert result["errors"] == 1 and result["count"] == 2 and result["bytes"] == 20
+    assert paths[6].exists() and not paths[5].exists() and not paths[7].exists()
+
+
+def test_a_very_deep_tree_is_removed_without_recursion(root):
+    deep = root / f"{stamp(90)}-chat-deep"
+    leaf = deep
+    for _ in range(40):
+        leaf = leaf / "d"
+    os.makedirs(bp.long_path(leaf))
+    for i in range(5):
+        folder(root, f"{stamp(40 + i)}-chat-c{i}")
+    import sys
+    old = sys.getrecursionlimit()
+    sys.setrecursionlimit(60)
+    try:
+        bp._remove_tree(bp.long_path(deep))
+    finally:
+        sys.setrecursionlimit(old)
+    assert not os.path.exists(bp.long_path(deep))

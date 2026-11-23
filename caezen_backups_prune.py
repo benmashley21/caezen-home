@@ -7,8 +7,13 @@ timestamp in the name, never from file times (a copy keeps its own).
 
 Left alone, always: anything whose name is not one of those shapes, anything that is a link or junction, a move
 backup whose manifest still says "running" (an interrupted move needs it, see caezen_move.interrupted_moves), and
-anything that does not resolve to a direct child of the backups folder. Links inside a backup are unlinked, never
-followed, so nothing outside the backups folder can be touched. Deep paths use caezen_move_paths.long_path.
+anything that does not resolve to a direct child of the backups folder. The backups folder itself may be a junction or
+link (it is resolved and pruned in its target), but links INSIDE it are never followed, and links inside a backup are
+unlinked, never followed, so nothing outside the backups folder can be touched. Deep paths use
+caezen_move_paths.long_path.
+
+Timestamps: sync-import stamps are UTC, the others local time. Against a 30-day cut-off the skew (at most an hour) is
+harmless.
 """
 import logging
 import os
@@ -26,7 +31,9 @@ MAX_AGE_DAYS = 30
 KEEP = 5
 _STAMP = r"(?P<stamp>\d{8}-\d{6})"
 _FOLDER = re.compile(_STAMP + r"(?:-\d+)?-(?P<kind>move|chat|sync-import)(?:-.*)?$")
-_AGENT_FILE = re.compile(_STAMP + r"(?:-\d{1,3})?-(?P<name>.+)$")
+# The writer (caezen_agent_write._backup_path) makes <stamp>-<file> or <stamp>-<n>-<file>, n >= 2, and files are
+# <agent name>.md or set-tier.ps1, names starting with a letter. Anything else is not parsed, so never pooled or pruned.
+_AGENT_FILE = re.compile(_STAMP + r"(?:-(?:[2-9]|[1-9]\d+))?-(?P<name>[a-z][a-z0-9-]*\.md|set-tier\.ps1)$")
 
 
 def _is_link(path: str) -> bool:
@@ -145,15 +152,24 @@ def plan(root, now: datetime = None, max_age_days: int = MAX_AGE_DAYS, keep: int
 
 
 def _remove_tree(path: str) -> None:
-    """Deletes path bottom-up. A link or junction is unlinked on its own, so nothing behind it is touched."""
+    """Deletes path bottom-up, iteratively. A link or junction is unlinked on its own, so nothing behind it is touched."""
     if _is_link(path) or not os.path.isdir(path):
         _remove_leaf(path)
         return
-    with os.scandir(path) as it:
-        children = [e.path for e in it]
-    for child in children:
-        _remove_tree(child)
-    os.rmdir(path)
+    stack = [(path, False)]
+    while stack:
+        current, emptied = stack.pop()
+        if emptied:
+            os.rmdir(current)
+            continue
+        stack.append((current, True))
+        with os.scandir(current) as it:
+            children = [e.path for e in it]
+        for child in children:
+            if _is_link(child) or not os.path.isdir(child):
+                _remove_leaf(child)
+            else:
+                stack.append((child, False))
 
 
 def _remove_leaf(path: str) -> None:
@@ -174,7 +190,7 @@ def prune(root, now: datetime = None, dry_run: bool = False, max_age_days: int =
         if not dry_run:
             try:
                 _remove_tree(long_path(item["path"]))
-            except OSError:
+            except Exception:  # one bad backup must not abandon the rest of the run
                 log.exception("could not prune backup %s", item["path"])
                 result["errors"] += 1
                 continue

@@ -1,0 +1,74 @@
+# Caezen Home CI: the full pytest suite (1100+ tests) plus the headless-browser UI tests, on a Windows runner.
+#  - The UI tests (uitests/run.cjs, wrapped by test_caezen_ui_behaviour.py) need Node and a global Playwright with
+#    Chromium. CAEZEN_UI_TESTS_REQUIRED=1 makes them fail instead of skip when any of that is missing.
+#  - Line endings: autocrlf is turned off before checkout so files are byte-for-byte what is in git (LF). Several
+#    tests compare file sizes/contents (chat format fixtures), and CRLF conversion would make them depend on the
+#    runner's git config.
+#  - CAEZEN_HOME_DATA points at a runner temp folder; conftest.py also isolates it, so no test touches a real ~/.claude.
+name: tests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: tests-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      PLAYWRIGHT_VERSION: "1.62.1"
+      CAEZEN_UI_TESTS_REQUIRED: "1"
+      PYTHONUTF8: "1"
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Python dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Install Playwright
+        run: |
+          npm install -g playwright@${{ env.PLAYWRIGHT_VERSION }}
+          "NODE_PATH=$(npm root -g)" >> $env:GITHUB_ENV
+          "CAEZEN_HOME_DATA=$env:RUNNER_TEMP\caezen-home-data" >> $env:GITHUB_ENV
+
+      - name: Cache Playwright browsers
+        id: pw-cache
+        uses: actions/cache@v4
+        with:
+          path: ~\AppData\Local\ms-playwright
+          key: playwright-${{ runner.os }}-${{ env.PLAYWRIGHT_VERSION }}
+
+      - name: Install Chromium
+        if: steps.pw-cache.outputs.cache-hit != 'true'
+        run: npx playwright install chromium
+
+      - name: Syntax-check JavaScript
+        shell: bash
+        run: |
+          for f in ui/*.js uitests/*.cjs; do node --check "$f" || exit 1; done
+
+      - name: Run tests
+        run: python -m pytest -q -p no:cacheprovider -ra

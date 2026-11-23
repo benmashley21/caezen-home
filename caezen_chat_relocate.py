@@ -17,7 +17,7 @@ from caezen_chats import ChatError
 from caezen_memory import encode
 from caezen_move_config import _offset, atomic_write
 from caezen_move_history import _copy_jsonl, _copy_tree, _undo_created, rewrite_line
-from caezen_move_paths import Undo, clean, long_path, make_dirs, norm_key
+from caezen_move_paths import Renames, Undo, clean, long_path, make_dirs, norm_key
 
 log = logging.getLogger("caezen_chat_relocate")
 DRIVE_ROOT = re.compile(r"[a-z]:")
@@ -41,10 +41,10 @@ class Plan:
 
 def default_relocate(cwd, home) -> bool:
     """Ticked by default when the chat started in the home folder, a drive root, or any user's profile folder."""
-    c = clean(cwd or "").lower()
+    c = norm_key(cwd or "") if cwd else ""
     if not c:
         return False
-    return c == clean(str(home)).lower() or bool(DRIVE_ROOT.fullmatch(c)) or bool(PROFILE.fullmatch(c))
+    return c == norm_key(home) or bool(DRIVE_ROOT.fullmatch(c)) or bool(PROFILE.fullmatch(c))
 
 
 def find_transcript(root, sid: str, old: str):
@@ -96,9 +96,10 @@ def _has_link(folder: Path) -> bool:
 
 def count_rewrites(src: Path, old: str, new: str) -> int:
     count = 0
+    renames = Renames([(old, new)])
     with open(long_path(src), "rb") as fh:
         for raw in fh:
-            if rewrite_line(raw.decode("utf-8", "surrogateescape"), [(old, new)], exact=True)[1]:
+            if rewrite_line(raw.decode("utf-8", "surrogateescape"), renames, exact=True)[1]:
                 count += 1
     return count
 
@@ -113,7 +114,7 @@ def plan_relocate(chat, project, job, roots) -> Plan:
     if not plan.old:
         plan.blockers.append("This chat has no folder on record, so it can't be moved.")
         return plan
-    if plan.old.lower() == plan.new.lower():
+    if norm_key(plan.old) == norm_key(plan.new):
         plan.noop = True
         return plan
     if job is not None and job.running:
@@ -221,7 +222,7 @@ def apply_relocate(plan: Plan, roots) -> dict:
     make_dirs(backup)
     _backup(plan, backup)
     undo, created, sizes = Undo(), [], {}
-    renames = [(plan.old, plan.new)]
+    renames = Renames([(plan.old, plan.new)])
     try:
         _copy_chat(plan, renames, undo, created, sizes)
         if plan.job_state is not None:

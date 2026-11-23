@@ -16,6 +16,7 @@ import pytest
 from caezen_memory import encode
 import caezen_move
 from caezen_move import apply_move
+from caezen_move_paths import norm_key
 from caezen_move_roots import MoveRoots
 import caezen_move_config as config
 
@@ -36,6 +37,13 @@ def _junction(link: Path, target: Path) -> None:
     subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
 
 
+def _has_worktree(listed, path) -> bool:
+    """Whether git's porcelain listing names the folder path, however either is spelled (8.3 short name or long, case,
+    slashes). Compared by the file system's own identity (samefile), not by the code under test."""
+    named = [line[len("worktree "):] for line in listed.splitlines() if line.startswith("worktree ")]
+    return any(os.path.exists(p) and os.path.samefile(p, path) for p in named)
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -44,8 +52,11 @@ def _jsonl(*objects) -> str:
     return "".join(json.dumps(o) + "\n" for o in objects)
 
 
-@pytest.fixture
-def world(short_tmp):
+@pytest.fixture(params=["plain", "8dot3"])
+def world(request):
+    """The whole scene of a move, in an ordinary temp folder and in one spelled as a runner's 8.3 short path, where
+    git names every folder by its long name."""
+    short_tmp = request.getfixturevalue("short_tmp" if request.param == "plain" else "runner_tmp")
     home = short_tmp / "home"
     apps = home / "Apps"
     claude = home / ".claude"
@@ -147,7 +158,7 @@ def test_a_move_renames_the_folder_and_migrates_everything_keyed_to_it(world):
     # the folder itself, with its git repo and worktree
     assert new.is_dir() and not old.exists()
     listed = _git(new, "worktree", "list", "--porcelain").stdout.replace("/", "\\")
-    assert str(new / ".claude" / "worktrees" / "x") in listed
+    assert _has_worktree(listed, new / ".claude" / "worktrees" / "x")
 
     # projects.json: the row carries its new path and parent
     rows = {r["key"]: r for r in json.loads(world["data"].joinpath("projects.json").read_text(encoding="utf-8"))}
@@ -212,7 +223,7 @@ def test_a_late_failure_rolls_every_step_back(world, monkeypatch):
     assert (world["history"] / "memory" / "note.md").read_text(encoding="utf-8") == "note"
     assert not (world["history"].parent / encode(apps / "GRP" / "ZETA_WORK1")).exists()
     listed = _git(old, "worktree", "list", "--porcelain").stdout.replace("/", "\\")
-    assert str(old / ".claude" / "worktrees" / "x") in listed
+    assert _has_worktree(listed, old / ".claude" / "worktrees" / "x")
 
 
 def test_files_open_in_the_folder_refuse_the_move_and_change_nothing(world):
@@ -334,7 +345,7 @@ def test_a_git_repair_undo_that_fails_is_reported_not_silent(world, monkeypatch)
     old = world["old"]
 
     def repair_that_only_fails_going_back(args, cwd):
-        if args[:2] == ["worktree", "repair"] and str(cwd).lower() == str(old).lower():
+        if args[:2] == ["worktree", "repair"] and norm_key(cwd) == norm_key(old):
             return subprocess.CompletedProcess(args, 1, stdout="", stderr="cannot repair")
         return _git_runner(args, cwd)
 
@@ -357,7 +368,7 @@ def test_a_failure_at_any_late_step_rolls_back_the_whole_move(world, monkeypatch
     roots = world["roots"]
     if failure == "git_repair":
         def repair_fails_in_the_new_folder(args, cwd):
-            if args[:2] == ["worktree", "repair"] and str(cwd).lower() == str(new).lower():
+            if args[:2] == ["worktree", "repair"] and norm_key(cwd) == norm_key(new):
                 return subprocess.CompletedProcess(args, 1, stdout="", stderr="repair refused")
             return _git_runner(args, cwd)
         roots = MoveRoots(**{**roots.__dict__, "git": repair_fails_in_the_new_folder})
@@ -377,7 +388,7 @@ def test_a_failure_at_any_late_step_rolls_back_the_whole_move(world, monkeypatch
     assert world["old"].is_dir() and not new.exists()
     assert not (world["history"].parent / encode(new)).exists()
     listed = _git(world["old"], "worktree", "list", "--porcelain").stdout.replace("/", "\\")
-    assert str(world["old"] / ".claude" / "worktrees" / "x") in listed
+    assert _has_worktree(listed, world["old"] / ".claude" / "worktrees" / "x")
 
 
 def test_the_interrupted_scan_finds_running_manifests_and_dismissing_marks_them_interrupted(short_tmp):

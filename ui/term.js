@@ -17,6 +17,7 @@
   let active = null;       // session id being shown, or null
   let info = null;         // {port, token} from the server, fetched once
   let previewN = 0;
+  let moves = 0;           // how many times the tab order was changed by moving a tab (reopen.js leaves a moved order alone)
   let lastChat = null;     // chat id of the chat tab last in front, kept when the view goes Home (for reopen.js)
   let resizeT = 0;
   // Per terminal session: true when its project panel is docked open. Kept in localStorage when it is allowed.
@@ -351,6 +352,19 @@
     return null;
   }
 
+  // Scrolls the strip so the active tab is fully visible, and not under the pinned Home and panel toggle at its left end.
+  let revealed = null;
+  function revealActive() {
+    const bar = $("tabs");
+    const el = active && bar.querySelector ? bar.querySelector(`.tab[data-sid="${cssEsc(active)}"]`) : null;
+    if (!el || !el.getBoundingClientRect) return;
+    const b = bar.getBoundingClientRect(), r = el.getBoundingClientRect();
+    let pinned = b.left;
+    for (const p of bar.querySelectorAll(".tab.home, .rail-toggle")) pinned = Math.max(pinned, p.getBoundingClientRect().right);
+    if (r.left < pinned) bar.scrollLeft -= pinned - r.left + 4;
+    else if (r.right > b.right) bar.scrollLeft += Math.min(r.right - b.right + 4, r.left - pinned - 4);
+  }
+
   function renderTabs() {
     const focused = focusedInBar();
     const onTerminal = CZ.getView().startsWith("term:");
@@ -370,6 +384,7 @@
     $("tabs").innerHTML =
       `<button class="tab home" type="button" data-view="home" role="tab" aria-selected="${!onTerminal}">Home</button>` + rail + items;
     if (focused) { const f = $("tabs").querySelector(`[${focused[0]}="${cssEsc(focused[1])}"]`); if (f) f.focus({ preventScroll: true }); }
+    if (active !== revealed) { revealed = active; revealActive(); }  // a newly active tab comes into view; a manual scroll is left alone
     if (drag) {  // the bar was rebuilt under a drag: carry the drag onto the new element
       const el = $("tabs").querySelector(`.tab[data-sid="${cssEsc(drag.sid)}"]`);
       if (!el) endDrag(false);
@@ -411,6 +426,7 @@
     const next = moveInOrder(order, sid, toIndex);
     if (next.join() === order.join()) return false;
     order = next;
+    moves += 1;
     renderTabs();
     notifyChange();
     return true;
@@ -529,5 +545,5 @@
   const fake = window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.preview_tabs;
   if (Array.isArray(fake) && !CZ.isApp()) fake.forEach((f, i) => addTab({ sid: `preview-fake-${i + 1}`, kind: "chat", ident: `p${i}`, title: f.title, color: f.color || "#5b96ad", preview: true }));
 
-  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moveInOrder, dropIndex };
+  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };
 })();

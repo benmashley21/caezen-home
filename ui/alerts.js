@@ -79,6 +79,20 @@ const CZAlerts = (() => {
 
   const REOPEN = [["auto", "Reopen my chats"], ["ask", "Ask me first"], ["off", "Don't reopen"]];
 
+  // Arrowing through the radios changes the choice at every step: save once it settles, and show what was saved.
+  let modeTimer = 0;
+  let modeSeq = 0;
+  function saveMode(value) {
+    clearTimeout(modeTimer);
+    const seq = ++modeSeq;
+    modeTimer = setTimeout(() => {
+      call("set_alert_settings", { reopen_mode: value }).then((r) => {
+        const saved = r && r.settings && r.settings.reopen_mode;
+        if (saved && seq === modeSeq) $("gpop").querySelectorAll("[data-reopen-mode]").forEach((x) => { x.checked = x.value === saved; });
+      });
+    }, 300);
+  }
+
   function gearHtml() {
     const reopen = `<fieldset class="rset" data-reopen-set><legend>When Caezen Home starts</legend>` +
       REOPEN.map(([v, t]) => `<label class="tog"><input type="radio" name="reopen_mode" value="${v}" data-reopen-mode> <span>${t}</span></label>`).join("") +
@@ -95,7 +109,7 @@ const CZAlerts = (() => {
     $("gear").setAttribute("aria-expanded", String(open));
     if (!open) return;
     const r = await call("alert_settings");
-    const s = (r && r.settings) || { needs_input: true, finished: true, usage: true, reopen_mode: "auto" };
+    const s = (r && r.settings) || { needs_input: true, finished: true, usage: true, reopen_mode: (window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.reopen_mode) || "auto" };
     pop.querySelectorAll("[data-alert-set]").forEach((box) => { box.checked = !!s[box.dataset.alertSet]; });
     pop.querySelectorAll("[data-reopen-mode]").forEach((r) => { r.checked = r.value === (s.reopen_mode || "auto"); });
     const st = await call("start_with_windows");
@@ -139,7 +153,7 @@ const CZAlerts = (() => {
       const box = e.target.closest("[data-alert-set]");
       if (box) call("set_alert_settings", { [box.dataset.alertSet]: box.checked });
       const mode = e.target.closest("[data-reopen-mode]");
-      if (mode && mode.checked) call("set_alert_settings", { reopen_mode: mode.value });  // saved at once, like the toggles
+      if (mode && mode.checked) saveMode(mode.value);
       const startup = e.target.closest("[data-startup-set]");
       if (startup) {
         call("set_start_with_windows", startup.checked).then((r) => {

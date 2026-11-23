@@ -18,7 +18,10 @@ const CZReopen = (() => {
   const GAP_MS = 250;       // between tabs when reopening, so the app isn't flooded with terminals
   const PROGRESS_FROM = 4;  // show "Reopening 2 of 6" when more than 3 chats
   const MAX_TITLES = 5;
+  const AUTO_REOPEN_MAX = 8;  // more than this and "auto" asks instead: not a pile of sessions at every sign-in
 
+  let interacted = false;   // pointer or key use since the page loaded: auto-reopen then never jumps to a chat under their hands
+  let movesAtOffer = 0;     // tab moves so far when the offer was made: a later move is the person's own order
   let silent = false;       // auto mode: the chats open with no banner
   let savedOrder = [];      // the saved list's chat ids in order, so reopened tabs line up with adopted ones
   let offer = null;         // {chats: [{id, title, project}], active} while the banner is up
@@ -123,6 +126,8 @@ const CZReopen = (() => {
     const open = (c) => !!(CZ.term && CZ.term.tabFor && CZ.term.tabFor("chat", c.id));  // already open (adopted): nothing to reopen
     const todo = chats.filter((c) => !open(c));
     offer = todo.length ? { chats: todo, active: next.active || null } : null;
+    if (silent && todo.length > AUTO_REOPEN_MAX) silent = false;  // too many to open unasked: show the banner
+    movesAtOffer = CZ.term && CZ.term.moves ? CZ.term.moves() : 0;
     lastSaved = JSON.stringify([chats.map((c) => c.id), next.active || null]);  // what is on disk, so an unchanged list is not rewritten
     paint();
     return !!offer;
@@ -141,6 +146,7 @@ const CZReopen = (() => {
     if (!offer || busy) return;
     const { chats, active } = offer;
     const startView = CZ.getView();
+    const auto = silent;
     busy = true;
     let failed = 0;
     const missing = [];
@@ -163,9 +169,13 @@ const CZReopen = (() => {
     progress = "";
     offer = null;
     paint();
-    if (CZ.term.applyOrder && savedOrder.length) CZ.term.applyOrder(savedOrder);
-    // Only bring the chat to the front if the person is still where they started (not in Search or another tab).
-    if (front && CZ.getView() === startView) { CZ.setView(`term:${front.sid}`); CZ.render(); }
+    const moved = CZ.term.moves && CZ.term.moves() !== movesAtOffer;  // they dragged tabs meanwhile: keep their order
+    if (CZ.term.applyOrder && savedOrder.length && !moved) CZ.term.applyOrder(savedOrder);
+    // Only bring the chat to the front if the person is still where they started (not in Search or another tab). In auto
+    // mode they did not ask for it, so also not if they have used the page since it loaded, or a menu is open: their
+    // keystrokes must not land in a live Claude session.
+    const hands = auto && (interacted || busyUi());
+    if (front && !hands && CZ.getView() === startView) { CZ.setView(`term:${front.sid}`); CZ.render(); }
     else CZ.render();
     const plural = (n) => `${n} chat${n === 1 ? "" : "s"}`;
     if (silent) {  // auto mode: nothing was on screen, so say what happened
@@ -194,7 +204,15 @@ const CZReopen = (() => {
     for (let i = 0; i < 100 && !loaded(); i += 1) await sleep(50);
   }
 
+  // A menu or popover is open, or something other than the page itself has the keyboard.
+  function busyUi() {
+    const open = ["menu", "gpop", "upop"].some((id) => { const e = $(id); return !!e && !e.hidden; });
+    const a = document.activeElement;
+    return open || !!(a && a !== document.body && a !== document.documentElement);
+  }
+
   async function start() {
+    for (const t of ["pointerdown", "keydown"]) document.addEventListener(t, () => { interacted = true; }, true);
     const host = $("reopenbanner");
     if (host) host.addEventListener("click", onClick);
     window.addEventListener("pagehide", flush);
@@ -208,8 +226,9 @@ const CZReopen = (() => {
       savedOrder = ok ? (r.chats || []).map((c) => c.id) : [];
       silent = ok && r.mode === "auto";
       if (ok) setOffer(r);
-      if (silent && offer) await reopenAll();  // deciding stays true until it is done: nothing is saved meanwhile
-      silent = false;
+      try {
+        if (silent && offer) await reopenAll();  // deciding stays true until it is done: nothing is saved meanwhile
+      } finally { silent = false; }
     } catch (e) { /* no offer: nothing is lost */ }
     deciding = false;
     if (!offer && touched) changed();  // tabs were changed while the offer was being fetched

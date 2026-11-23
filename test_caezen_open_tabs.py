@@ -157,3 +157,13 @@ def test_an_unknown_reopen_mode_changes_nothing(tmp_path):
     api._start_alerts(lambda *a: None, settings_path=tmp_path / "settings.json", start=False)
     api.set_alert_settings({"reopen_mode": "ask"})
     assert api.set_alert_settings({"reopen_mode": "bogus", "usage": False})["settings"]["reopen_mode"] == "ask"
+
+
+def test_the_settings_getter_returns_the_reopen_mode_migrated(tmp_path):
+    api = make_api(tmp_path, [chat("a")])
+    settings = tmp_path / "settings.json"
+    settings.write_text('{"reopen_offer": false}', encoding="utf-8")
+    api._start_alerts(lambda *a: None, settings_path=settings, start=False)
+    assert api.alert_settings()["settings"]["reopen_mode"] == "off"
+    api.set_alert_settings({"reopen_mode": "ask"})
+    assert api.alert_settings()["settings"]["reopen_mode"] == "ask"

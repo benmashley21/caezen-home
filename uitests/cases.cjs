@@ -316,7 +316,32 @@ const cases = [
     await page.locator('input[name="reopen_mode"][value="auto"]').focus();
     await page.keyboard.press("ArrowDown");
     same(await group.locator("input:checked").evaluateAll((e) => e.map((x) => x.value)), ["ask"], "arrow key moves the choice");
-    ok(await page.locator('[data-alert-set="reopen_offer"]').count() === 0, "the old checkbox is still there");
+    ok(await page.locator('[data-alert-set="reopen_offer"]').count() === 0, "the old checkbox should be gone");
+  } },
+  { name: "tab strip: the active tab is scrolled fully into view, clear of the pinned Home and panel toggle", async run({ page }) {
+    await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.preview_tabs = Array.from({ length: 8 }, (_, i) => ({ title: "Chat number " + (i + 1) })); });
+    await page.reload();
+    await page.waitForSelector(".tab[data-sid]");
+    const show = (n) => page.evaluate((id) => { CZ.setView("term:" + id); CZ.render(); }, "preview-fake-" + n);
+    const clear = () => page.evaluate(() => {
+      const bar = document.getElementById("tabs").getBoundingClientRect();
+      const t = document.querySelector('.tab[aria-selected="true"][data-sid]');
+      const r = t.getBoundingClientRect();
+      const pinned = [...document.querySelectorAll("#tabs .tab.home, #tabs .rail-toggle")].reduce((m, e) => Math.max(m, e.getBoundingClientRect().right), 0);
+      const hit = document.elementFromPoint(r.left + 6, r.top + r.height / 2);
+      return { inBar: r.right <= bar.right + 1, clearOfPinned: r.left >= pinned - 1, topmost: !!hit && t.contains(hit), r: [r.left, r.right], pinned, bar: [bar.left, bar.right] };
+    });
+    for (const n of [8, 1, 5, 8]) {
+      await show(n);
+      const c = await clear();
+      ok(c.inBar && c.clearOfPinned && c.topmost, `tab ${n} not fully visible: ${JSON.stringify(c)}`);
+    }
+  } },
+  { name: "settings: the preview shows the snapshot's reopen_mode as the selected option", async run({ page }) {
+    await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.reopen_mode = "ask"; });
+    await page.reload();
+    await page.click("#gear");
+    same(await page.locator('fieldset[data-reopen-set] input:checked').evaluateAll((e) => e.map((x) => x.value)), ["ask"], "selected mode");
   } },
   { name: "runner helpers: stripNonCode keeps ${} code, blanks comments, strings, regexes and template text", load: false, async run() {
     const src = ["// CZLine", "/* CZBlock */", 'const a = "CZStr"; const b = \'CZStr2\';', "const t = `CZText ${CZKept} CZText2 ${f({ x: CZNested })} CZEnd`;",

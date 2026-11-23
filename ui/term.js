@@ -193,6 +193,13 @@
     return tab;
   }
 
+  // Puts the chat tabs in the order of `ids` (chat ids); tabs not in it keep their relative order after them.
+  function applyOrder(ids) {
+    const rank = (sid) => { const t = tabs.get(sid); const i = t && t.kind === "chat" ? ids.indexOf(t.ident) : -1; return i < 0 ? ids.length : i; };
+    order = order.map((sid, i) => [sid, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
+    renderTabs();
+  }
+
   // After a page reload the terminals are still running in the app but the page has no tabs for them. Take each running
   // one back as a tab (the socket replays its output), so it is neither lost nor started a second time.
   // `saved` ({order, active}, from the saved list) puts the tabs back in their old order and active chat.
@@ -215,8 +222,7 @@
       n += 1;
     }
     if (n && saved && Array.isArray(saved.order)) {
-      const rank = (sid) => { const t = tabs.get(sid); const i = t && t.kind === "chat" ? saved.order.indexOf(t.ident) : -1; return i < 0 ? saved.order.length : i; };
-      order = order.map((sid, i) => [sid, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
+      applyOrder(saved.order);
       if (saved.active && tabFor("chat", saved.active)) lastChat = saved.active;
     }
     if (n) renderTabs();
@@ -523,5 +529,5 @@
   const fake = window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.preview_tabs;
   if (Array.isArray(fake) && !CZ.isApp()) fake.forEach((f, i) => addTab({ sid: `preview-fake-${i + 1}`, kind: "chat", ident: `p${i}`, title: f.title, color: f.color || "#5b96ad", preview: true }));
 
-  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, moveInOrder, dropIndex };
+  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moveInOrder, dropIndex };
 })();

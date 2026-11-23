@@ -75,11 +75,15 @@ const CZAlerts = (() => {
     ["finished", "Notify when a chat finishes"],
     ["usage", "Usage alerts at 80% and 95%"],
     ["git_fetch", "Fetch Git repos in the background every 15 min"],
-    ["reopen_offer", "Offer to reopen chats on start"],
   ];
 
+  const REOPEN = [["auto", "Reopen my chats"], ["ask", "Ask me first"], ["off", "Don't reopen"]];
+
   function gearHtml() {
-    return TOGGLES.map(([key, text]) => `<label class="tog"><input type="checkbox" data-alert-set="${key}"> <span>${text}</span></label>`).join("") +
+    const reopen = `<fieldset class="rset" data-reopen-set><legend>When Caezen Home starts</legend>` +
+      REOPEN.map(([v, t]) => `<label class="tog"><input type="radio" name="reopen_mode" value="${v}" data-reopen-mode> <span>${t}</span></label>`).join("") +
+      `</fieldset>`;
+    return TOGGLES.map(([key, text]) => `<label class="tog"><input type="checkbox" data-alert-set="${key}"> <span>${text}</span></label>`).join("") + reopen +
       `<label class="tog" data-startup-row><input type="checkbox" data-startup-set> <span>Start Caezen Home when I sign in</span></label>` +
       `<p class="note" data-variant-note hidden>Start with Windows is set by the main Caezen Home window.</p>` +
       `<p class="note">Saved on this computer only.</p>`;
@@ -91,8 +95,9 @@ const CZAlerts = (() => {
     $("gear").setAttribute("aria-expanded", String(open));
     if (!open) return;
     const r = await call("alert_settings");
-    const s = (r && r.settings) || { needs_input: true, finished: true, usage: true, reopen_offer: true };
+    const s = (r && r.settings) || { needs_input: true, finished: true, usage: true, reopen_mode: "auto" };
     pop.querySelectorAll("[data-alert-set]").forEach((box) => { box.checked = !!s[box.dataset.alertSet]; });
+    pop.querySelectorAll("[data-reopen-mode]").forEach((r) => { r.checked = r.value === (s.reopen_mode || "auto"); });
     const st = await call("start_with_windows");
     // A variant window leaves Start with Windows to the main window, so the toggle is replaced by a note.
     const variant = !!CZ.getData().variant;
@@ -133,6 +138,8 @@ const CZAlerts = (() => {
     $("gpop").addEventListener("change", (e) => {
       const box = e.target.closest("[data-alert-set]");
       if (box) call("set_alert_settings", { [box.dataset.alertSet]: box.checked });
+      const mode = e.target.closest("[data-reopen-mode]");
+      if (mode && mode.checked) call("set_alert_settings", { reopen_mode: mode.value });  // saved at once, like the toggles
       const startup = e.target.closest("[data-startup-set]");
       if (startup) {
         call("set_start_with_windows", startup.checked).then((r) => {

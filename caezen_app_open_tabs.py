@@ -39,10 +39,12 @@ class OpenTabActions:
 
     def open_tabs_offer(self) -> dict:
         """The saved chats that still exist and are not archived, in saved order, for the start-up offer."""
-        none = {"ok": True, "enabled": True, "chats": [], "active": None}
+        mode = DEFAULT_SETTINGS["reopen_mode"]
+        none = {"ok": True, "mode": mode, "chats": [], "active": None}
         try:
-            if not self._alert_settings().get("reopen_offer", DEFAULT_SETTINGS["reopen_offer"]):
-                return {**none, "enabled": False}
+            mode = none["mode"] = self._alert_settings().get("reopen_mode", mode)
+            if mode == "off":
+                return none
             ids, active = load_tabs(self._tabs_file())
             if not ids:
                 return none

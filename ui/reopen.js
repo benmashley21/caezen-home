@@ -4,9 +4,12 @@
      The saved list changes ONLY when the person opens, closes, reorders or switches tabs on purpose: nothing is saved
      before such a change on this page, nor while the offer is still waiting for an answer, and adopting terminals that
      survived a page reload is not a change.
-   - Offering: at start-up the app says which saved chats still exist and are not archived (open_tabs_offer). A quiet
-     banner offers to reopen them. Nothing opens until the person clicks Reopen. Preview mode reads
-     window.CAEZEN_SNAPSHOT.open_tabs = {chats: [{id, title, project}], active} instead, so tests can drive it. */
+   - Start-up: the app says which saved chats still exist and are not archived (open_tabs_offer), and the setting
+     reopen_mode ("When Caezen Home starts"): "auto" reopens them straight away with no banner and a short toast,
+     "ask" shows a quiet banner and nothing opens until the person clicks Reopen, "off" does nothing. Chats already
+     open (terminals that survived a page reload) are never opened twice. Preview mode reads
+     window.CAEZEN_SNAPSHOT.open_tabs = {chats: [{id, title, project}], active} and .reopen_mode (default "ask", so a
+     preview never reopens anything by itself) instead, so tests can drive it. */
 const CZReopen = (() => {
   const CZ = window.CZ;
   const $ = (id) => document.getElementById(id);
@@ -16,6 +19,8 @@ const CZReopen = (() => {
   const PROGRESS_FROM = 4;  // show "Reopening 2 of 6" when more than 3 chats
   const MAX_TITLES = 5;
 
+  let silent = false;       // auto mode: the chats open with no banner
+  let savedOrder = [];      // the saved list's chat ids in order, so reopened tabs line up with adopted ones
   let offer = null;         // {chats: [{id, title, project}], active} while the banner is up
   let deciding = true;      // from page load until the offer fetch settles: the old list is left alone meanwhile
   let busy = false;         // reopening in progress: the list is not saved until it is done, so a half-restored set never replaces it
@@ -98,8 +103,8 @@ const CZReopen = (() => {
   function paint() {
     const host = $("reopenbanner");
     if (!host) return;
-    host.hidden = !offer;
-    host.innerHTML = offer ? html() : "";
+    host.hidden = !offer || silent;
+    host.innerHTML = offer && !silent ? html() : "";
   }
 
   function hideOffer() {
@@ -126,7 +131,7 @@ const CZReopen = (() => {
   async function fetchOffer() {
     if (isApp()) return window.pywebview.api.open_tabs_offer();
     const fake = window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.open_tabs;
-    return fake ? { ok: true, enabled: true, ...fake } : null;
+    return fake ? { ok: true, mode: window.CAEZEN_SNAPSHOT.reopen_mode || "ask", ...fake } : null;
   }
 
   // Open every offered chat as a background tab, one at a time, in the saved order; then bring the one that was in
@@ -158,10 +163,16 @@ const CZReopen = (() => {
     progress = "";
     offer = null;
     paint();
+    if (CZ.term.applyOrder && savedOrder.length) CZ.term.applyOrder(savedOrder);
     // Only bring the chat to the front if the person is still where they started (not in Search or another tab).
     if (front && CZ.getView() === startView) { CZ.setView(`term:${front.sid}`); CZ.render(); }
     else CZ.render();
-    if (failed) CZ.toast(`${failed} chat${failed === 1 ? "" : "s"} couldn't be reopened`);
+    const plural = (n) => `${n} chat${n === 1 ? "" : "s"}`;
+    if (silent) {  // auto mode: nothing was on screen, so say what happened
+      const done = chats.length - failed;
+      CZ.toast([done ? `Reopened ${plural(done)}.` : "", failed ? `${plural(failed)} couldn't be reopened.` : ""].filter(Boolean).join(" "));
+    } else if (failed) CZ.toast(`${plural(failed)} couldn't be reopened`);
+    silent = false;
     held = missing;
     heldOrder = chats.map((c) => c.id);
     heldActive = active;
@@ -191,10 +202,14 @@ const CZReopen = (() => {
     try {
       await dataReady();
       const r = await fetchOffer();
-      const ok = r && r.ok !== false && r.enabled !== false;
+      const ok = !!r && r.ok !== false && r.mode !== "off";
       // sessions that outlived a page reload become tabs again, in their old order
       if (CZ.term && CZ.term.adopt) await CZ.term.adopt(ok ? { order: (r.chats || []).map((c) => c.id), active: r.active } : null);
+      savedOrder = ok ? (r.chats || []).map((c) => c.id) : [];
+      silent = ok && r.mode === "auto";
       if (ok) setOffer(r);
+      if (silent && offer) await reopenAll();  // deciding stays true until it is done: nothing is saved meanwhile
+      silent = false;
     } catch (e) { /* no offer: nothing is lost */ }
     deciding = false;
     if (!offer && touched) changed();  // tabs were changed while the offer was being fetched

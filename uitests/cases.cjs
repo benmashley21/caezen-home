@@ -289,6 +289,35 @@ const cases = [
     ok(await page.$eval("#reopenbanner", (e) => e.hidden), "offer still showing");
     same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 0, "Not now opened tabs");
   } },
+  { name: "reopen auto: with reopen_mode auto the chats open by themselves, in order, no banner, and a toast says so", async run({ page }) {
+    await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.reopen_mode = "auto"; window.CAEZEN_SNAPSHOT.open_tabs = { active: "c06", chats: [
+      { id: "c02", title: "Fix the pricing page layout", project: "mid-site" }, { id: "c06", title: "Write the release notes", project: "mid-site" },
+      { id: "c01", title: "Plan the quarterly roadmap", project: "zeta-works" }] }; });
+    await page.reload();
+    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 3);
+    same(await page.$$eval("#tabs .tab[data-sid] .tt", (e) => e.map((x) => x.textContent.trim())),
+      ["Fix the pricing page layout", "Write the release notes", "Plan the quarterly roadmap"], "tabs in saved order");
+    same(await page.$$eval('#tabs .tab[aria-selected="true"] .tt', (e) => e.map((x) => x.textContent.trim())), ["Write the release notes"], "previously active chat in front");
+    ok(await page.$eval("#reopenbanner", (e) => e.hidden && e.innerHTML === ""), "a banner showed in auto mode");
+    await page.waitForFunction(() => { const t = document.getElementById("toast"); return !t.hidden && t.textContent.includes("Reopened 3 chats"); });
+  } },
+  { name: "reopen auto: preview without reopen_mode never opens anything by itself", async run({ page }) {
+    await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.open_tabs = { chats: [{ id: "c02", title: "Fix the pricing page layout", project: "mid-site" }] }; });
+    await page.reload();
+    await page.waitForSelector("#reopenbanner:not([hidden])");
+    same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 0, "tabs opened without a click");
+  } },
+  { name: "settings: When Caezen Home starts is a labelled three-way choice, Reopen my chats by default, keyboard selectable", async run({ page }) {
+    await page.click("#gear");
+    const group = page.locator('fieldset[data-reopen-set]');
+    ok((await group.locator("legend").textContent()).trim() === "When Caezen Home starts", "legend");
+    same(await group.locator("label").allTextContents().then((a) => a.map((t) => t.trim())), ["Reopen my chats", "Ask me first", "Don't reopen"], "options");
+    same(await group.locator("input:checked").evaluateAll((e) => e.map((x) => x.value)), ["auto"], "default");
+    await page.locator('input[name="reopen_mode"][value="auto"]').focus();
+    await page.keyboard.press("ArrowDown");
+    same(await group.locator("input:checked").evaluateAll((e) => e.map((x) => x.value)), ["ask"], "arrow key moves the choice");
+    ok(await page.locator('[data-alert-set="reopen_offer"]').count() === 0, "the old checkbox is still there");
+  } },
   { name: "runner helpers: stripNonCode keeps ${} code, blanks comments, strings, regexes and template text", load: false, async run() {
     const src = ["// CZLine", "/* CZBlock */", 'const a = "CZStr"; const b = \'CZStr2\';', "const t = `CZText ${CZKept} CZText2 ${f({ x: CZNested })} CZEnd`;",
       "const r = /[\"'] CZRegex/; const q = 1 / 2; CZAfter();"].join("\n");

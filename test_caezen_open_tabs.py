@@ -71,7 +71,7 @@ def test_api_save_and_offer(tmp_path):
     api = make_api(tmp_path, [chat("a", "Alpha"), chat("b", "Beta")])
     assert api.save_open_tabs(["b", "a"], "a")["ok"]
     r = api.open_tabs_offer()
-    assert r["ok"] and r["enabled"]
+    assert r["ok"] and r["mode"] == "auto"
     assert [c["id"] for c in r["chats"]] == ["b", "a"]
     assert [c["title"] for c in r["chats"]] == ["Beta", "Alpha"]
     assert r["active"] == "a"
@@ -97,15 +97,18 @@ def test_offer_off_when_setting_is_off(tmp_path):
     api = make_api(tmp_path, [chat("a")])
     api.save_open_tabs(["a"], "a")
     api._start_alerts(lambda *a: None, settings_path=tmp_path / "settings.json", start=False)
-    assert api.set_alert_settings({"reopen_offer": False})["settings"]["reopen_offer"] is False
+    assert api.set_alert_settings({"reopen_mode": "off"})["settings"]["reopen_mode"] == "off"
     r = api.open_tabs_offer()
-    assert r["ok"] and not r["enabled"] and r["chats"] == []
+    assert r["ok"] and r["mode"] == "off" and r["chats"] == []
+    api.set_alert_settings({"reopen_mode": "ask"})
+    assert api.open_tabs_offer()["mode"] == "ask" and api.open_tabs_offer()["chats"]
 
 
 def test_setting_defaults_on(tmp_path):
     api = make_api(tmp_path, [chat("a")])
     api._start_alerts(lambda *a: None, settings_path=tmp_path / "settings.json", start=False)
-    assert api.alert_settings()["settings"]["reopen_offer"] is True
+    assert api.alert_settings()["settings"]["reopen_mode"] == "auto"
+    assert api.open_tabs_offer()["mode"] == "auto"
 
 
 def test_variant_window_never_touches_the_main_list(tmp_path):
@@ -147,3 +150,10 @@ def test_offer_includes_a_running_background_chat_without_a_transcript(tmp_path)
     r = api.open_tabs_offer()
     assert [(c["id"], c["title"]) for c in r["chats"]] == [("j1", "Overnight run"), ("a", "T")]
     assert r["active"] == "j1"
+
+
+def test_an_unknown_reopen_mode_changes_nothing(tmp_path):
+    api = make_api(tmp_path, [chat("a")])
+    api._start_alerts(lambda *a: None, settings_path=tmp_path / "settings.json", start=False)
+    api.set_alert_settings({"reopen_mode": "ask"})
+    assert api.set_alert_settings({"reopen_mode": "bogus", "usage": False})["settings"]["reopen_mode"] == "ask"

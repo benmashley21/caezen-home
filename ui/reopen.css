@@ -11,3 +11,8 @@
 .ro-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; flex: none }
 .ro-actions .btn[disabled] { opacity: .55; cursor: default }
 @media (max-width: 760px) { .ro { flex-wrap: wrap } .ro-actions { width: 100%; justify-content: flex-start } }
+
+/* The gear's "When Caezen Home starts" choice (alerts.js): three radios under a legend, in the same row style as the toggles. */
+.gpop .rset { margin: 4px 0 0; padding: 8px 0 0; border: 0; border-top: 1px solid var(--line-2); display: flex; flex-direction: column; gap: 6px; min-width: 0 }
+.gpop .rset legend { padding: 0; margin-bottom: 4px; font-size: 12px; font-weight: 600; color: var(--ink-3) }
+.gpop .rset:focus-within legend { color: var(--ink) }

@@ -18,7 +18,7 @@ const fs = require("fs");
 const vm = require("vm");
 const el = () => ({ addEventListener() {}, setAttribute() {}, style: {}, appendChild() {}, parentNode: { appendChild() {} }, classList: { add() {}, remove() {}, toggle() {} } });
 const CZ = { $: () => el(), esc: (s) => s };
-const ctx = { window: { CZ }, document: { createElement: el, addEventListener() {} } };
+const ctx = { window: { CZ, addEventListener() {} }, document: { createElement: el, addEventListener() {} } };
 vm.createContext(ctx);
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
 const T = ctx.window.CZ.term;

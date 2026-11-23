@@ -184,8 +184,10 @@
     if (!tab) return;
     const meta = { title: tab.title, color: tab.color, projectKey: tab.projectKey };
     const { kind, ident } = tab;
+    const at = order.indexOf(sid), count = order.length;
     discard(sid);
     await open(kind, ident, meta);
+    if (order.length === count && at >= 0) moveTab(order[order.length - 1], at);  // the new tab takes the old place
   }
 
   async function popOut(sid) {
@@ -273,7 +275,16 @@
     return n;
   }
 
+  // The button inside #tabs that has focus, as [attribute, value], so focus can follow it across a rebuild.
+  function focusedInBar() {
+    const a = document.activeElement;
+    if (!a || !a.dataset || !$("tabs").contains(a)) return null;
+    for (const k of ["tabGo", "pop", "closeTab"]) if (a.dataset[k]) return [k === "tabGo" ? "data-tab-go" : k === "pop" ? "data-pop" : "data-close-tab", a.dataset[k]];
+    return null;
+  }
+
   function renderTabs() {
+    const focused = focusedInBar();
     const onTerminal = CZ.getView().startsWith("term:");
     const items = order.map((sid) => tabs.get(sid)).map((t) => `
       <div class="tab" role="tab" data-sid="${t.sid}" aria-selected="${t.sid === active}" style="--c:${t.color}">
@@ -286,13 +297,24 @@
       `<button class="tab home" type="button" data-view="home" role="tab" aria-selected="${!onTerminal}">Home</button>` +
       items +
       (active ? `<button class="btn ghost sm tab-rail" type="button" data-rail-show><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg>Projects</button>` : "");
+    if (focused) { const f = $("tabs").querySelector(`[${focused[0]}="${focused[1]}"]`); if (f) f.focus(); }
+    if (drag) {  // the bar was rebuilt under a drag: carry the drag onto the new element
+      const el = $("tabs").querySelector(`.tab[data-sid="${drag.sid}"]`);
+      if (!el) endDrag(false);
+      else { drag.el = el; if (drag.moving) { el.classList.add("dragging"); markDrop(); } }
+    }
   }
 
   // ----- events -----
 
   $("tabs").addEventListener("click", (e) => {
     const go = e.target.closest("[data-tab-go]");
-    if (go) { CZ.setView(`term:${go.dataset.tabGo}`); CZ.render(); return; }
+    if (go) {
+      CZ.setView(`term:${go.dataset.tabGo}`); CZ.render();
+      const again = $("tabs").querySelector(`[data-tab-go="${go.dataset.tabGo}"]`);  // the bar was rebuilt: keep keyboard focus on this tab
+      if (again && document.activeElement !== again) again.focus();
+      return;
+    }
     const pop = e.target.closest("[data-pop]");
     if (pop) { popOut(pop.dataset.pop); return; }
     const x = e.target.closest("[data-close-tab]");
@@ -327,11 +349,12 @@
     const sid = go.dataset.tabGo;
     const i = order.indexOf(sid);
     if (i < 0) return;
-    moveTab(sid, i + (e.key === "ArrowLeft" ? -1 : 1));
+    const moved = moveTab(sid, i + (e.key === "ArrowLeft" ? -1 : 1));
     const again = $("tabs").querySelector(`[data-tab-go="${sid}"]`);
     if (again) again.focus();
     live.textContent = "";  // a repeat of the same text is not announced otherwise
-    setTimeout(() => { live.textContent = `${tabs.get(sid).title} moved to position ${order.indexOf(sid) + 1} of ${order.length}`; }, 30);
+    if (!moved) return;     // already first or last: nothing moved, nothing to announce
+    setTimeout(() => { if (tabs.has(sid)) live.textContent = `${tabs.get(sid).title} moved to position ${order.indexOf(sid) + 1} of ${order.length}`; }, 30);
   });
 
   // Mouse: pointer events rather than HTML5 drag and drop. The tab holds buttons, which drag poorly, and pointer
@@ -353,24 +376,32 @@
     else if (others.length) others[others.length - 1].el.classList.add("drop-after");
   }
 
-  function endDrag(commit) {
+  // The click that follows a drag must not switch tabs. It is swallowed only if it follows the pending pointerup:
+  // the flag is cleared one task after that pointerup, and by the next pointerdown, so a later click is never eaten.
+  let swallow = false;
+  document.addEventListener("click", (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
+  document.addEventListener("pointerdown", () => { swallow = false; }, true);
+  document.addEventListener("pointerup", () => { if (swallow) setTimeout(() => { swallow = false; }, 0); });
+
+  function endDrag(commit, fromUp) {
     const d = drag;
     drag = null;
     clearInterval(d.scroller);
     document.removeEventListener("pointermove", onDragMove);
     document.removeEventListener("pointerup", onDragUp);
+    document.removeEventListener("pointercancel", onDragCancel);
     document.removeEventListener("keydown", onDragKey, true);
+    window.removeEventListener("blur", onBlur);
     for (const t of $("tabs").querySelectorAll(".dragging, .drop-before, .drop-after")) t.classList.remove("dragging", "drop-before", "drop-after");
     if (!d.moving) return;
     if (commit && d.index !== null) moveTab(d.sid, d.index);
-    // The click that follows a drag must not switch tabs.
-    const stop = (ev) => { ev.stopPropagation(); ev.preventDefault(); };
-    window.addEventListener("click", stop, { capture: true, once: true });
-    setTimeout(() => window.removeEventListener("click", stop, true), 0);
+    swallow = true;
+    if (fromUp) setTimeout(() => { swallow = false; }, 0);
   }
 
   function onDragMove(e) {
-    if (!drag) return;
+    if (!drag || e.pointerId !== drag.pid) return;
+    if (e.buttons === 0) { endDrag(false); return; }  // the release was missed (focus lost, pointer taken away)
     if (!drag.moving) {
       if (Math.abs(e.clientX - drag.x0) < DRAG_PX) return;
       drag.moving = true;
@@ -383,7 +414,9 @@
     markDrop();
   }
 
-  function onDragUp() { endDrag(true); }
+  function onDragUp(e) { if (drag && e.pointerId === drag.pid) endDrag(true, true); }
+  function onDragCancel(e) { if (drag && e.pointerId === drag.pid) endDrag(false); }
+  function onBlur() { if (drag) endDrag(false); }
   function onDragKey(e) { if (e.key === "Escape") { e.stopPropagation(); endDrag(false); } }
 
   $("tabs").addEventListener("pointerdown", (e) => {
@@ -391,11 +424,13 @@
     const main = e.target.closest("[data-tab-go]");
     if (!main || drag) return;
     const el = main.closest(".tab");
-    drag = { sid: main.dataset.tabGo, el, x0: e.clientX, moving: false, index: null, edge: 0 };
-    drag.scroller = setInterval(() => { if (drag.moving && drag.edge) { $("tabs").scrollLeft += drag.edge; markDrop(); } }, 16);
+    drag = { sid: main.dataset.tabGo, el, pid: e.pointerId, x0: e.clientX, moving: false, index: null, edge: 0 };
+    drag.scroller = setInterval(() => { if (drag && drag.moving && drag.edge) { $("tabs").scrollLeft += drag.edge; markDrop(); } }, 16);
     document.addEventListener("pointermove", onDragMove);
     document.addEventListener("pointerup", onDragUp);
+    document.addEventListener("pointercancel", onDragCancel);
     document.addEventListener("keydown", onDragKey, true);
+    window.addEventListener("blur", onBlur);
   });
 
   $("termwrap").addEventListener("click", (e) => {
@@ -414,7 +449,7 @@
 
   // Preview only: window.CAEZEN_SNAPSHOT.preview_tabs = [{title, color}] opens placeholder tabs, to check the tab bar.
   const fake = window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.preview_tabs;
-  if (Array.isArray(fake)) fake.forEach((f, i) => addTab({ sid: `preview-${i + 1}`, kind: "chat", ident: `p${i}`, title: f.title, color: f.color || "#5b96ad", preview: true }));
+  if (Array.isArray(fake) && !CZ.isApp()) fake.forEach((f, i) => addTab({ sid: `preview-fake-${i + 1}`, kind: "chat", ident: `p${i}`, title: f.title, color: f.color || "#5b96ad", preview: true }));
 
   CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, moveInOrder, dropIndex };
 })();

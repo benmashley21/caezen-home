@@ -126,7 +126,7 @@ def _depth(text: str) -> int:
 class _Root:
     """A folder to test paths against. The spelling is kept for plain text matching; a root that is written as an
     8.3 name is also resolved to its long name, once, here (so build it while the folder still exists)."""
-    __slots__ = ("text", "lower", "depth", "aliased", "key", "key_depth", "shorts")
+    __slots__ = ("text", "lower", "depth", "aliased", "key", "key_depth", "shorts", "short_last", "parent_key")
 
     def __init__(self, path, with_short_names=False):
         self.text = _text(path)
@@ -137,11 +137,24 @@ class _Root:
         self.key_depth = _depth(self.key)
         # The folder's own 8.3 spellings, noted while it exists: once it is renamed Windows can no longer expand
         # them, yet a cwd recorded with the short name (C:\Work\MOVED~1\sub) still belongs to it.
-        self.shorts = []
-        short = _short_name(self.text) if with_short_names and not self.aliased else None
+        self.shorts, self.short_last, self.parent_key = [], None, None
+        short = _short_name(self.text) if with_short_names else None
         if short:
             last = ntpath.split(_text(short))[1]
             self.shorts = [_text(short), ntpath.join(ntpath.split(self.text)[0], last)]  # all short, or only the last name
+            if last.lower() != ntpath.split(self.text)[1].lower():
+                # any mix of long and short parents with the short last name: parents are resolved when asked
+                self.short_last, self.parent_key = last.lower(), ntpath.split(self.key)[0]
+
+
+def _key_of(text: str, memo=None) -> str:
+    """text's lowercase long-name form, remembered in memo."""
+    key = memo.get(text) if memo is not None else None
+    if key is None:
+        key = canonical(text).lower() if "~" in text else text.lower()
+        if memo is not None:
+            memo[text] = key
+    return key
 
 
 def _below(text: str, root: _Root, memo=None):
@@ -161,11 +174,13 @@ def _below(text: str, root: _Root, memo=None):
             return text[m:]
     if "~" not in text and not root.aliased:
         return None
-    key = memo.get(text) if memo is not None else None
-    if key is None:
-        key = canonical(text).lower()
-        if memo is not None:
-            memo[text] = key
+    if root.short_last:
+        parts = text.split('\\')
+        if len(parts) >= root.depth and parts[root.depth - 1].lower() == root.short_last:
+            head = '\\'.join(parts[:root.depth - 1])
+            if _key_of(head, memo) == root.parent_key:
+                return ('\\' + '\\'.join(parts[root.depth:])) if len(parts) > root.depth else ""
+    key = _key_of(text, memo)
     if key == root.key:
         return ""
     if key.startswith(root.key.rstrip("\\") + "\\"):

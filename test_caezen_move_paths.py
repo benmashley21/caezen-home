@@ -230,8 +230,8 @@ def test_rewriting_forty_thousand_lines_does_not_ask_windows_for_each_one(runner
 def test_forget_drops_what_was_remembered_about_paths(runner_tmp, monkeypatch):
     old = runner_tmp / "Apps" / "X"
     old.mkdir(parents=True)
-    renames = Renames([(str(old), str(runner_tmp / "Apps" / "Y"))])
-    other = str(_long(runner_tmp) / "Apps" / "X" / "s")
+    renames = Renames([(str(_long(runner_tmp) / "Apps" / "X"), str(runner_tmp / "Apps" / "Y"))])
+    other = str(old / "s")  # spelled with the short name, so Windows is asked what it is
     calls = _counting(monkeypatch)
     renames.map(other)
     first = len(calls)
@@ -282,13 +282,25 @@ def test_diag_what_windows_says_about_temp(short_tmp):
         print(f"DIAG   norm_key: {norm_key(path)}")
 
 
-def test_a_cwd_written_with_the_old_folders_own_short_name_still_moves_after_the_rename(monkeypatch):
-    """Transcripts can name the folder by its 8.3 name (C:\\Work\\MOVED~1\\sub). Once the folder is renamed Windows can
-    no longer expand that, so the short name is noted while the folder exists."""
-    long_old = "C:\\Work\\Moved Folder"
-    exists = {long_old.lower(): "C:\\Work\\MOVED~1"}
+@pytest.mark.parametrize("given", ["long", "short parent"])
+def test_a_cwd_written_with_the_old_folders_own_short_name_still_moves_after_the_rename(monkeypatch, given):
+    """Transcripts can name the folder by its 8.3 name, with the parents long, short or mixed. Once the folder is renamed
+    Windows can no longer expand its own name, so its short name is noted while it exists. The parents still exist
+    and are expanded when asked."""
+    long_old = "C:\\Long Parent Folder\\Moved Folder"
+    folders = {"c:\\long parent folder": "C:\\Long Parent Folder", "c:\\longpa~1": "C:\\Long Parent Folder"}
+    half = "C:\\LONGPA~1\\Moved Folder"  # the old folder as the user may have written it
+    short_of = {long_old.lower(): "C:\\LONGPA~1\\MOVED~1", half.lower(): "C:\\LONGPA~1\\MOVED~1"}
+    exists = {**folders, long_old.lower(): long_old, half.lower(): long_old, "c:\\longpa~1\\moved~1": long_old}
 
     def short_api(src, buf, size):
+        out = short_of.get(src[4:].lower())
+        if out is None:
+            return 0
+        buf.value = out
+        return len(out)
+
+    def long_api(src, buf, size):
         out = exists.get(src[4:].lower())
         if out is None:
             return 0
@@ -296,13 +308,18 @@ def test_a_cwd_written_with_the_old_folders_own_short_name_still_moves_after_the
         return len(out)
 
     monkeypatch.setattr(paths, "_GetShortPathNameW", short_api)
-    monkeypatch.setattr(paths, "_GetLongPathNameW", lambda src, buf, size: 0)  # nothing exists after the rename
-    renames = Renames([(long_old, "C:\\Work\\New")])
-    exists.clear()  # the folder has been renamed
-    assert renames.map("C:\\Work\\MOVED~1\\sub\\Chat") == "C:\\Work\\New\\sub\\Chat"
-    assert renames.map("c:/work/moved~1") == "C:\\Work\\New"
-    assert renames.map("C:\\Work\\MOVED~1-other") == "C:\\Work\\MOVED~1-other"
-    assert renames.map("C:\\Work\\Moved Folder\\sub") == "C:\\Work\\New\\sub"
+    monkeypatch.setattr(paths, "_GetLongPathNameW", long_api)
+    renames = Renames([(long_old if given == "long" else half, "C:\\Work\\New")])
+    for gone in (long_old, half, "C:\\LONGPA~1\\MOVED~1"):
+        del exists[gone.lower()]  # the folder has been renamed
+    new = "C:\\Work\\New"
+    assert renames.map("C:\\LONGPA~1\\MOVED~1\\sub\\Chat") == new + "\\sub\\Chat"  # all short
+    assert renames.map("C:\\Long Parent Folder\\MOVED~1\\sub") == new + "\\sub"  # long parent, short name
+    assert renames.map("C:\\LONGPA~1\\Moved Folder\\sub") == new + "\\sub"  # short parent, long name
+    assert renames.map("c:/longpa~1/moved~1") == new
+    assert renames.map("C:\\Long Parent Folder\\Moved Folder\\Sub") == new + "\\Sub"
+    assert renames.map("C:\\Long Parent Folder\\MOVED~1-other") == "C:\\Long Parent Folder\\MOVED~1-other"
+    assert renames.map("C:\\Other\\MOVED~1\\sub") == "C:\\Other\\MOVED~1\\sub"  # another folder's parent
 
 
 def test_a_short_name_of_the_old_folder_is_noted_for_real_when_the_volume_has_8dot3(short_tmp):
@@ -314,4 +331,8 @@ def test_a_short_name_of_the_old_folder_is_noted_for_real_when_the_volume_has_8d
     renames = Renames([(str(folder), str(short_tmp / "moved"))])
     os.rename(folder, short_tmp / "gone")
     renames.forget()
-    assert renames.map(short + "\\sub") == str(short_tmp / "moved") + "\\sub"
+    moved = str(short_tmp / "moved")
+    assert renames.map(short + "\\sub") == moved + "\\sub"  # every name short, as GetShortPathNameW spells it
+    assert renames.map(str(short_tmp / Path(short).name) + "\\sub") == moved + "\\sub"  # long parents, short name
+    assert renames.map(str(folder) + "\\sub") == moved + "\\sub"
+    assert renames.map(short + "-other") == short + "-other"

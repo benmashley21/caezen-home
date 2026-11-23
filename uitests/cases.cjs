@@ -1,0 +1,251 @@
+/* The UI behaviour cases. Each is { name, run({ page, fixture }), xfail?: "reason" }. A case throws to fail; the
+   runner also fails it on any console or page error. Fixture facts: chat c06 "Write the release notes" is in Mid Site,
+   not pinned, not running; custom project order is Zeta Works, Alpha Group (Alpha API, Alpha Web), Mid Site, Misc. */
+const fs = require("fs");
+const path = require("path");
+const { notInstalled, playwrightMissing, stripNonCode } = require("./helpers.cjs");
+
+const CUSTOM = ["Zeta Works", "Alpha Group", "Mid Site", "Misc"];
+const AZ = ["Alpha Group", "Mid Site", "Zeta Works", "Misc"];
+// Recent ranks a project by its newest chat, pinned or not: Mid Site 20 min (c06), Zeta Works 4 h (pinned c01), Misc 1 d.
+const RECENT = ["Mid Site", "Zeta Works", "Alpha Group", "Misc"];
+const C06 = '[data-chatmenu="c06"]';
+const C06_TITLE = "Write the release notes";
+
+const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
+const same = (got, want, what) => ok(JSON.stringify(got) === JSON.stringify(want), `${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
+
+const topProjects = (page) => page.$$eval("#rail .trow", (rows) =>
+  rows.filter((r) => r.style.getPropertyValue("--d") === "0").map((r) => r.querySelector(".nm").textContent.trim()));
+const menu = (page) => page.evaluate(() => {
+  const m = document.getElementById("menu");
+  const lbl = m.querySelector(".lbl");
+  return { open: !m.hidden, owner: m.dataset.owner || "", label: lbl ? lbl.textContent.trim() : "",
+    items: [...m.querySelectorAll(".ritem")].map((b) => b.textContent.trim()) };
+});
+const focused = (page) => page.evaluate(() => { const a = document.activeElement; return { id: a.id || "", chatmenu: a.dataset ? a.dataset.chatmenu || "" : "" }; });
+const toast = (page) => page.evaluate(() => { const t = document.getElementById("toast"); return t.hidden ? "" : t.textContent; });
+const sortMode = (page) => page.evaluate(() => CZ.getSortMode());
+const chatProject = (page, id) => page.evaluate((i) => CZ.getData().chats.find((c) => c.id === i).project, id);
+const clickItem = (page, label) => page.locator("#menu .ritem", { hasText: label }).first().click();
+const openChatMenu = async (page, sel = C06) => { await page.click(sel); await page.waitForFunction(() => !document.getElementById("menu").hidden); };
+const expectOpen = async (page, owner, label, what) => {
+  const m = await menu(page);
+  ok(m.open && m.owner === owner, `${what}: expected the ${owner} menu open, got ${JSON.stringify(m)}`);
+  if (label) ok(m.label === label, `${what}: expected menu titled "${label}", got "${m.label}"`);
+};
+// A row near the bottom of the list: its ⋯ stays clear of a menu dropped from the header at the top right.
+const LAST_CHAT = '[data-chatmenu="c10"]';
+const LAST_TITLE = "Brainstorm the newsletter";
+
+const cases = [
+  { name: "page loads: footer counts the fixture", async run({ page }) {
+    const foot = await page.textContent("#foot");
+    ok(foot.includes("10 chats") && foot.includes("7 projects"), `footer should say 10 chats, 7 projects; got "${foot}"`);
+  } },
+  { name: "sidebar lists the fixture projects in custom order", async run({ page }) {
+    same(await topProjects(page), CUSTOM, "top-level rail projects");
+    for (const k of ["alpha-api", "alpha-web"]) ok(await page.locator(`#rail [data-view="${k}"]`).count() === 1, `sub-project ${k} missing from the rail`);
+    ok(await page.locator('#rail [data-view="old-stuff"]').count() === 0, "archived project shows in the main rail list");
+  } },
+  { name: "All chats lists pinned and older groups", async run({ page }) {
+    const heads = await page.$$eval("#main h4.grp-h", (hs) => hs.map((h) => h.firstChild.textContent.trim()));
+    ok(heads.includes("Pinned") && heads.includes("Older"), `expected Pinned and Older groups, got ${JSON.stringify(heads)}`);
+    same(await page.locator("#main .row").count(), 9, "chat rows on All chats (archived chats and chats of archived projects are hidden)");
+    ok(await page.locator('[data-openrow="c08"], [data-openrow="c09"]').count() === 0, "an archived chat shows on All chats");
+  } },
+  { name: "starts in Custom sort order (DEFAULT_SORT)", async run({ page }) {
+    same(await sortMode(page), "custom", "CZ.getSortMode()");
+    same(await topProjects(page), CUSTOM, "rail order");
+  } },
+  { name: "Projects menu opens with Sort / Expand / Collapse", async run({ page }) {
+    await page.click("[data-railmenu]");
+    await expectOpen(page, "options", "Projects", "Projects menu");
+    same((await menu(page)).items, ["Sort: Custom order", "Sort: Recent activity", "Sort: A–Z", "Expand all", "Collapse all"], "Projects menu items");
+  } },
+  { name: "Projects menu: picking a sort changes the order", async run({ page }) {
+    await page.click("[data-railmenu]"); await clickItem(page, "Sort: A–Z");
+    same(await topProjects(page), AZ, "A–Z order");
+    ok(!(await menu(page)).open, "menu should close after picking a sort");
+    await page.click("[data-railmenu]"); await clickItem(page, "Sort: Recent activity");
+    same(await topProjects(page), RECENT, "Recent order");
+    await page.click("[data-railmenu]"); await clickItem(page, "Sort: Custom order");
+    same(await topProjects(page), CUSTOM, "back to Custom order");
+  } },
+  { name: "Projects menu: Collapse all / Expand all fold the rail", async run({ page }) {
+    const kids = () => page.locator('#rail [data-view="alpha-api"]').count();
+    ok(await kids() === 1, "Alpha API should show before folding");
+    await page.click("[data-railmenu]"); await clickItem(page, "Collapse all");
+    ok(await kids() === 0, "Collapse all left Alpha API visible");
+    same(await page.getAttribute('[data-toggle="alpha-group"]', "aria-expanded"), "false", "Alpha Group aria-expanded after Collapse all");
+    await page.click("[data-railmenu]"); await clickItem(page, "Expand all");
+    ok(await kids() === 1, "Expand all did not bring Alpha API back");
+    same(await page.getAttribute('[data-toggle="alpha-group"]', "aria-expanded"), "true", "Alpha Group aria-expanded after Expand all");
+  } },
+  { name: "project page menu offers Edit / Add sub-project / Archive", async run({ page }) {
+    await page.click('#rail [data-view="mid-site"]');
+    await page.click("[data-projactions]");
+    await expectOpen(page, "options", "Mid Site", "project menu");
+    same((await menu(page)).items, ["Edit…", "Add sub-project…", "Archive"], "project menu items");
+    await clickItem(page, "Add sub-project");
+    await page.waitForSelector("#pdlg[open]");
+    same(await page.inputValue("#pf-parent"), "mid-site", "Inside field of the Add project dialog");
+    await page.click("#pf-cancel");
+    ok(!(await page.evaluate(() => document.getElementById("pdlg").open)), "Add project dialog did not close on Cancel");
+  } },
+  { name: "chat menu opens Pin / Archive / Rename / Move", async run({ page }) {
+    await openChatMenu(page);
+    await expectOpen(page, "chat", C06_TITLE, "chat menu");
+    same((await menu(page)).items, ["Pin", "Archive", "Rename…", "Move…"], "chat menu items");
+  } },
+  { name: "chat menu shows Stop for the running chat", async run({ page }) {
+    await openChatMenu(page, '[data-chatmenu="c03"]');
+    const items = (await menu(page)).items;
+    ok(items.includes("Stop…"), `running chat's menu should offer Stop…, got ${JSON.stringify(items)}`);
+  } },
+  { name: "Move… shows the project list and it stays open", async run({ page }) {
+    await openChatMenu(page); await clickItem(page, "Move…");
+    await page.waitForTimeout(400);
+    await expectOpen(page, "chat", "Move to project", "Move list");
+    const items = (await menu(page)).items;
+    ok(items.includes("Zeta Works") && !items.includes("Mid Site"), `Move list should list other projects but not the chat's own; got ${JSON.stringify(items)}`);
+  } },
+  { name: "Move list: picking a project closes it and moves the chat", async run({ page }) {
+    same(await chatProject(page, "c06"), "mid-site", "c06 starts in");
+    await openChatMenu(page); await clickItem(page, "Move…");
+    await page.waitForTimeout(200); await clickItem(page, "Zeta Works");
+    ok(!(await menu(page)).open, "Move list should close after picking");
+    same(await chatProject(page, "c06"), "zeta-works", "c06's project after the move");
+    ok((await toast(page)).includes("Zeta Works"), `toast should name the target, got "${await toast(page)}"`);
+  } },
+  { name: "click outside closes the chat menu and the Projects menu", async run({ page }) {
+    await openChatMenu(page); await page.click("#foot");
+    ok(!(await menu(page)).open, "chat menu stayed open after an outside click");
+    await page.click("[data-railmenu]"); await page.click("#foot");
+    ok(!(await menu(page)).open, "Projects menu stayed open after an outside click");
+  } },
+  { name: "clicking the same chat menu button twice toggles the menu", async run({ page }) {
+    await openChatMenu(page);
+    await page.click(C06);
+    ok(!(await menu(page)).open, "second click on the same button should close the menu");
+    await page.click(C06);
+    await expectOpen(page, "chat", C06_TITLE, "third click");
+  } },
+  { name: "chat menu -> Projects menu -> chat menu opens in one click", async run({ page }) {
+    await openChatMenu(page);
+    await page.click("[data-railmenu]"); await expectOpen(page, "options", "Projects", "Projects menu");
+    await page.click(C06);
+    await expectOpen(page, "chat", C06_TITLE, "chat menu after the Projects menu");
+  } },
+  { name: "chat menu -> New chat picker -> chat menu opens in one click", async run({ page }) {
+    await openChatMenu(page);
+    await page.click("#newchat"); await expectOpen(page, "app", "New chat in…", "New chat picker");
+    await page.click(LAST_CHAT);
+    await expectOpen(page, "chat", LAST_TITLE, "chat menu after the picker");
+  } },
+  { name: "Escape on the Move list returns focus to the chat's menu button", async run({ page }) {
+    await openChatMenu(page); await clickItem(page, "Move…");
+    await page.waitForTimeout(200);
+    await page.keyboard.press("Escape");
+    ok(!(await menu(page)).open, "Escape should close the Move list");
+    same((await focused(page)).chatmenu, "c06", "focused chat menu button after Escape");
+  } },
+  { name: "Escape after another menu opened does not focus the old chat button", async run({ page }) {
+    await openChatMenu(page); await clickItem(page, "Move…");
+    await page.waitForTimeout(200);
+    await page.click("[data-railmenu]");
+    await page.keyboard.press("Escape");
+    ok(!(await menu(page)).open, "Escape should close the Projects menu");
+    same((await focused(page)).chatmenu, "", "chat menu button focused after Escape on another menu");
+  } },
+  { name: "clicking a chat row opens it", async run({ page }) {
+    await page.click('[data-openrow="c06"] .tt');
+    await page.waitForFunction(() => CZ.getView().startsWith("term:") || !document.getElementById("toast").hidden);
+    const view = await page.evaluate(() => CZ.getView());
+    const tabs = await page.textContent("#tabs");
+    ok(view.startsWith("term:") && tabs.includes(C06_TITLE), `expected a tab titled "${C06_TITLE}", got view ${view}, tabs "${tabs}"`);
+  } },
+  { name: "Ctrl+K focuses search and typing filters chats", async run({ page }) {
+    await page.keyboard.press("Control+k");
+    same((await focused(page)).id, "q", "focused element after Ctrl+K");
+    await page.keyboard.type("pricing");
+    await page.waitForFunction(() => document.querySelectorAll("#main .row").length === 1);
+    ok((await page.textContent("#main .row")).includes("Fix the pricing page layout"), "filtered row should be the pricing chat");
+    await page.fill("#q", "zzzz-no-match");
+    await page.waitForFunction(() => document.querySelectorAll("#main .row").length === 0);
+    ok((await page.textContent("#main")).includes("No chats match"), "empty search should say no chats match");
+  } },
+  { name: "F5 refreshes without errors", async run({ page }) {
+    await page.keyboard.press("F5");
+    await page.waitForFunction(() => document.getElementById("toast").textContent.includes("Chats refreshed"));
+    ok(await page.locator("#rail .ritem").count() > 5, "rail empty after refresh");
+  } },
+  { name: "Agents page renders and Add agent dialog opens and closes", async run({ page }) {
+    await page.click('#rail [data-view="agents"]');
+    await page.waitForSelector("[data-agentadd]");
+    ok((await page.textContent("#main")).trim().length > 40, "Agents page is empty");
+    await page.locator("[data-agentadd]").first().click();
+    await page.waitForSelector("#agdlg[open]");
+    await page.click("#ag-cancel");
+    ok(!(await page.evaluate(() => document.getElementById("agdlg").open)), "Add agent dialog did not close on Cancel");
+  } },
+  { name: "Cloud chats link toasts and keeps the view", async run({ page }) {
+    const before = await page.evaluate(() => CZ.getView());
+    await page.click('[data-openurl="https://claude.ai/code"]');
+    await page.waitForFunction(() => document.getElementById("toast").textContent.includes("Opening https://claude.ai/code"));
+    same(await page.evaluate(() => CZ.getView()), before, "view after clicking Cloud chats");
+  } },
+  { name: "Home groups chats: Pinned, Today, This week, Older (times stamped relative to now)", async run({ page }) {
+    const groups = await page.$$eval("#main h4.grp-h", (hs) => hs.map((h) => {
+      const rows = [...h.nextElementSibling.querySelectorAll("[data-openrow]")].map((r) => r.dataset.openrow).sort();
+      return [h.firstChild.textContent.trim(), rows];
+    }));
+    same(groups, [["Pinned", ["c01", "c02"]], ["Today", ["c03", "c06"]], ["This week", ["c04", "c05", "c07"]], ["Older", ["c10", "c11"]]], "Home groups");
+  } },
+  { name: "light and dark themes render and differ", async run({ page }) {
+    const bg = {};
+    for (const theme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme: theme });
+      await page.evaluate((t) => { document.documentElement.dataset.theme = t; }, theme);
+      await page.click('#rail [data-view="mid-site"]');
+      same(await page.textContent("#main h2"), "Mid Site", `project page heading in ${theme}`);
+      await page.click('#rail [data-view="home"]');
+      same(await page.locator("#main .row").count(), 9, `chat rows on Home in ${theme}`);
+      bg[theme] = await page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    }
+    ok(bg.light !== bg.dark, `body background is the same in both themes (${bg.light})`);
+  } },
+  { name: "every referenced CZ* module is defined once the page has loaded", async run({ page }) {
+    const ui = path.join(__dirname, "..", "ui");
+    // Comments, strings, regexes and template text are blanked first so a CZFoo mentioned in prose isn't required.
+    const names = new Map();
+    for (const f of fs.readdirSync(ui).filter((f) => f.endsWith(".js")))
+      for (const m of stripNonCode(fs.readFileSync(path.join(ui, f), "utf8")).matchAll(/\b(CZ[A-Z][A-Za-z]*)\b/g)) if (!names.has(m[1])) names.set(m[1], f);
+    for (const must of ["CZ", "CZMenus", "CZSort", "CZRail", "CZAlerts", "CZSearch", "CZTasks", "CZAgentForm"]) if (!names.has(must)) names.set(must, "(required list)");
+    const bad = await page.evaluate((list) => list.filter((n) => {
+      try { const v = (0, eval)(n); return !v || typeof v !== "object" || !Object.keys(v).length; } catch (e) { return true; }
+    }), [...names.keys()]);
+    ok(!bad.length, `these names are undefined or empty on the page: ${bad.map((n) => `${n} (${names.get(n)})`).join(", ")}`);
+  } },
+  // Unit cases for the runner's own helpers; they need no page.
+  { name: "runner helpers: which launch errors mean 'no browser installed'", load: false, async run() {
+    const yes = ["browserType.launch: Executable doesn't exist at C:\\x\\chrome.exe",
+      "browserType.launch: Chromium distribution 'chrome' is not found at C:\\Program Files\\Google\\Chrome\\chrome.exe",
+      "Chromium distribution 'msedge' is not found at /opt/microsoft/msedge"];
+    const no = ["browserType.launch: spawn EFTYPE", "Failed to launch chromium because executable doesn't exist at C:/nope", "Timeout 30000ms exceeded"];
+    for (const m of yes) ok(notInstalled(m), `should count as not installed: ${m}`);
+    for (const m of no) ok(!notInstalled(m), `should be a real failure: ${m}`);
+    const err = (message, code) => Object.assign(new Error(message), { code });
+    ok(playwrightMissing(err("Cannot find module 'playwright'\nRequire stack:", "MODULE_NOT_FOUND")), "missing playwright should skip");
+    ok(!playwrightMissing(err("Cannot find module 'playwright-core'", "MODULE_NOT_FOUND")), "missing transitive module should fail");
+    ok(!playwrightMissing(err("boom", "ERR_X")), "other load errors should fail");
+  } },
+  { name: "runner helpers: stripNonCode keeps ${} code, blanks comments, strings, regexes and template text", load: false, async run() {
+    const src = ["// CZLine", "/* CZBlock */", 'const a = "CZStr"; const b = \'CZStr2\';', "const t = `CZText ${CZKept} CZText2 ${f({ x: CZNested })} CZEnd`;",
+      "const r = /[\"'] CZRegex/; const q = 1 / 2; CZAfter();"].join("\n");
+    const found = [...stripNonCode(src).matchAll(/\bCZ[A-Za-z]*\b/g)].map((m) => m[0]);
+    same(found, ["CZKept", "CZNested", "CZAfter"], "identifiers left after stripping");
+    same(stripNonCode(src).split("\n").length, src.split("\n").length, "line count");
+  } },
+];
+module.exports = cases;

@@ -109,7 +109,7 @@ const CZ = (() => {
   const proj = (key) => data.projects.find((p) => p.key === key) || data.projects.find((p) => p.misc);
   const byKey = (key) => data.projects.find((p) => p.key === key);
   const isHidden = (p) => !!(p && p.hidden);
-  const latestOf = (p) => subChats(p.key)[0]?.mtime || 0;
+  const latestOf = (p) => subChats(p.key).reduce((m, c) => Math.max(m, c.mtime || 0), 0);
   const childrenOf = (p) => CZSort.sortSiblings((p.children || []).map(byKey).filter((c) => c && !c.misc), sortMode, latestOf);
   const subtreeKeys = (key) => {
     const p = byKey(key);

@@ -1,0 +1,219 @@
+{
+ "ok": true,
+ "projects": [
+  {
+   "key": "zeta-works",
+   "name": "Zeta Works",
+   "path": "C:/Fixture/zeta-works",
+   "color": "#0062cc",
+   "sub": "",
+   "misc": false,
+   "keywords": [],
+   "archived": false,
+   "parent": ""
+  },
+  {
+   "key": "alpha-group",
+   "name": "Alpha Group",
+   "path": "",
+   "color": "#2f9e44",
+   "sub": "",
+   "misc": false,
+   "keywords": [],
+   "archived": false,
+   "parent": ""
+  },
+  {
+   "key": "alpha-api",
+   "name": "Alpha API",
+   "path": "C:/Fixture/alpha/api",
+   "color": "#2f9e44",
+   "sub": "",
+   "misc": false,
+   "keywords": [],
+   "archived": false,
+   "parent": "alpha-group"
+  },
+  {
+   "key": "alpha-web",
+   "name": "Alpha Web",
+   "path": "C:/Fixture/alpha/web",
+   "color": "#e8590c",
+   "sub": "",
+   "misc": false,
+   "keywords": [],
+   "archived": false,
+   "parent": "alpha-group"
+  },
+  {
+   "key": "mid-site",
+   "name": "Mid Site",
+   "path": "C:/Fixture/mid-site",
+   "color": "#862e9c",
+   "sub": "",
+   "misc": false,
+   "keywords": [],
+   "archived": false,
+   "parent": ""
+  },
+  {
+   "key": "misc",
+   "name": "Misc",
+   "path": "C:/Fixture/misc",
+   "color": "#868e96",
+   "sub": "",
+   "misc": true,
+   "keywords": [],
+   "archived": false,
+   "parent": ""
+  },
+  {
+   "key": "old-stuff",
+   "name": "Old Stuff",
+   "path": "C:/Fixture/old-stuff",
+   "color": "#495057",
+   "sub": "",
+   "misc": false,
+   "keywords": [],
+   "archived": true,
+   "parent": ""
+  }
+ ],
+ "chats": [
+  {
+   "id": "c01",
+   "title": "Plan the quarterly roadmap",
+   "mtime": 1763625600000,
+   "msgs": 12,
+   "cwd": "C:/Fixture",
+   "project": "zeta-works",
+   "pinned": true,
+   "archived": false,
+   "job": null
+  },
+  {
+   "id": "c02",
+   "title": "Fix the pricing page layout",
+   "mtime": 1763618400000,
+   "msgs": 12,
+   "cwd": "C:/Fixture",
+   "project": "mid-site",
+   "pinned": true,
+   "archived": false,
+   "job": null
+  },
+  {
+   "id": "c03",
+   "title": "Refactor the export pipeline",
+   "mtime": 1763622000000,
+   "msgs": 12,
+   "cwd": "C:/Fixture",
+   "project": "zeta-works",
+   "pinned": false,
+   "archived": false,
+   "job": {
+    "id": "ab12cd34",
+    "status": "busy",
+    "state": "running"
+   }
+  },
+  {
+   "id": "c04",
+   "title": "Add pagination to the orders endpoint",
+   "mtime": 1763467200000,
+   "msgs": 12,
+   "cwd": "C:/Fixture",
+   "project": "alpha-api",
+   "pinned": false,
+   "archived": false,
+   "job": null
+  },
+  {
+   "id": "c05",
+   "title": "Tidy the checkout styles",
+   "mtime": 1763380800000,
+   "msgs": 12,
+   "cwd": "C:/Fixture",
+   "project": "alpha-web",
+   "pinned": false,
+   "archived": false,
+   "job": null
+  },
+  {
+   "id": "c06",
+   "title": "Write the release notes",
+   "mtime": 1763638800000,
+   "msgs": 12,
+   "cwd": "C:/Fixture",
+   "project": "mid-site",
+   "pinned": false,
+   "archived": false,
+   "job": null
+  },
+  {
+   "id": "c07",
+   "title": "Quick question about regex",
+   "mtime": 1763553600000,
+   "msgs": 12,
+   "cwd": "C:/Fixture",
+   "project": "misc",
+   "pinned": false,
+   "archived": false,
+   "job": null
+  },
+  {
+   "id": "c08",
+   "title": "Old spike on caching",
+   "mtime": 1762603200000,
+   "msgs": 12,
+   "cwd": "C:/Fixture",
+   "project": "zeta-works",
+   "pinned": false,
+   "archived": true,
+   "job": null
+  },
+  {
+   "id": "c09",
+   "title": "Legacy import scripts",
+   "mtime": 1761048000000,
+   "msgs": 12,
+   "cwd": "C:/Fixture",
+   "project": "old-stuff",
+   "pinned": false,
+   "archived": false,
+   "job": null
+  },
+  {
+   "id": "c10",
+   "title": "Brainstorm the newsletter",
+   "mtime": 1762862400000,
+   "msgs": 12,
+   "cwd": "C:/Fixture",
+   "project": "mid-site",
+   "pinned": false,
+   "archived": false,
+   "job": null
+  },
+  {
+   "id": "c11",
+   "title": "Investigate the flaky test",
+   "mtime": 1762948800000,
+   "msgs": 12,
+   "cwd": "C:/Fixture",
+   "project": "alpha-api",
+   "pinned": false,
+   "archived": false,
+   "job": null
+  }
+ ],
+ "live": {
+  "c03": {
+   "id": "ab12cd34",
+   "status": "busy"
+  }
+ },
+ "suggestions": [],
+ "needs": [],
+ "now": 1763640000000,
+ "variant": ""
+}

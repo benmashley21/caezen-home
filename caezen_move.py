@@ -16,7 +16,7 @@ import caezen_move_config as config
 import caezen_move_git as gitfix
 import caezen_move_history as history
 from caezen_move_plan import build_plan
-from caezen_move_paths import Undo, long_path
+from caezen_move_paths import Undo, as_renames, long_path
 from caezen_move_roots import MoveRoots, default_roots
 from caezen_projects import ProjectError
 from caezen_projects import _place  # the same placement rule ProjectStore.edit uses
@@ -206,27 +206,29 @@ def _backup(plan, roots: MoveRoots, journal: Journal) -> None:
 
 
 def _execute(plan, rows: list, roots: MoveRoots, journal: Journal, undo: Undo, warnings: list) -> None:
+    renames = as_renames(plan.renames)  # resolves 8.3 names while the old folders still exist
     for _, new in plan.creates:
         os.mkdir(long_path(new))
         undo.add(f"remove the new group folder {new}", lambda p=new: os.rmdir(long_path(p)), phase=2)
         journal.step("create_folder", new)
-    for old, new in plan.renames:
+    for old, new in renames:
         roots.rename(old, new)
         undo.add(f"move {new} back to {old}", lambda o=old, n=new: roots.rename(n, o), phase=2)
         journal.step("move_folder", f"{old} → {new}")
+    renames.forget()  # what a path resolves to changed with the folders
     sizes: dict = {}
     for match in plan.history:
-        history.migrate(match, plan.renames, journal.folder, sizes, undo)
+        history.migrate(match, renames, journal.folder, sizes, undo)
         journal.step("chat_history", str(match.dst))
     journal.step("memory_link", str(config.update_memory_links(roots, plan.updates, undo)))
-    warnings.extend(config.update_folder_trust(roots, plan.renames, undo))
+    warnings.extend(config.update_folder_trust(roots, renames, undo))
     journal.step("folder_trust", "updated")
-    config.update_background_chats(roots, plan.renames, plan.history, sizes, undo)
+    config.update_background_chats(roots, renames, plan.history, sizes, undo)
     journal.step("background_chat", "updated")
     for repo in plan.repos:
-        output = gitfix.repair(roots, repo, plan.renames, undo)
+        output = gitfix.repair(roots, repo, renames, undo)
         journal.step("git_worktree", f"{repo.new}: {output or 'repaired'}")
-    _, profile_warnings = config.update_terminal_profiles(roots, plan.renames, undo)
+    _, profile_warnings = config.update_terminal_profiles(roots, renames, undo)
     warnings.extend(profile_warnings)
     journal.step("terminal_profile", "updated")
     config.atomic_write(roots.projects_file, json.dumps(rows_after(rows, plan), indent=2, ensure_ascii=False) + "\n", undo)

@@ -16,7 +16,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from caezen_memory import encode
-from caezen_move_paths import clean, junction_target, long_path, make_dirs, make_junction, map_under, norm_key, rename_path, same_or_under
+from caezen_move_paths import (as_renames, clean, junction_target, long_path, make_dirs, make_junction, norm_key,
+                               rename_path, same_or_under)
 
 CWD_VALUE = re.compile(r'("cwd"\s*:\s*")((?:[^"\\]|\\.)*)(")')
 PROBE_LINES = 2000  # how far into a transcript to look for a cwd when a folder name only starts the same
@@ -35,19 +36,12 @@ class HistoryMatch:
     new: str
 
 
-def _map_exact(value: str, renames) -> str:
-    """value, moved only when it is exactly one of the old folders (case-insensitive). A folder below it is not moved."""
-    for old, new in renames:
-        if norm_key(value) == norm_key(old):
-            return clean(new)
-    return value
-
-
 def rewrite_line(text: str, renames, exact: bool = False) -> tuple:
     """(line, changed). Only "cwd" string values under a moved folder change; the rest of the line is kept.
     With exact=True a value changes only when it equals an old folder, so a folder below it is left alone."""
     changed = False
-    mapping = _map_exact if exact else map_under
+    renames = as_renames(renames)  # prepared once by the caller when there are many lines
+    mapping = renames.map_exact if exact else renames.map
 
     def repl(match):
         nonlocal changed
@@ -55,7 +49,7 @@ def rewrite_line(text: str, renames, exact: bool = False) -> tuple:
             value = json.loads('"' + match.group(2) + '"')
         except ValueError:
             return match.group(0)
-        mapped = mapping(value, renames)
+        mapped = mapping(value)
         if mapped == value:
             return match.group(0)
         changed = True
@@ -151,6 +145,7 @@ def conflicts(match: HistoryMatch) -> list:
 
 def _copy_jsonl(src: Path, dst: Path, renames, exact: bool = False) -> None:
     count = 0
+    renames = as_renames(renames)
     with open(long_path(src), "rb") as fin, open(long_path(dst), "wb") as fout:
         for raw in fin:
             count += 1
@@ -170,11 +165,12 @@ def _copy_jsonl(src: Path, dst: Path, renames, exact: bool = False) -> None:
 def _copy_tree(src: Path, dst: Path, renames, created: list, sizes: dict, exact: bool = False) -> None:
     """Copies src into dst. Each destination is recorded in created before it is written, so a copy that fails
     part-way (a torn file included) is still removed by the undo."""
+    renames = as_renames(renames)
     for entry in os.scandir(long_path(src)):
         s, d = src / entry.name, dst / entry.name
         if os.path.isjunction(long_path(s)):
             created.append(d)
-            make_junction(d, map_under(junction_target(s), renames))  # a target inside a moved folder moves with it
+            make_junction(d, renames.map(junction_target(s)))  # a target inside a moved folder moves with it
         elif entry.is_dir(follow_symlinks=False):
             if not os.path.exists(long_path(d)):
                 created.append(d)

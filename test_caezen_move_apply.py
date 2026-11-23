@@ -38,8 +38,10 @@ def _junction(link: Path, target: Path) -> None:
 
 
 def _has_worktree(listed, path) -> bool:
-    """Whether git's porcelain listing names path, however either is spelled (8.3 short name or long, case, slashes)."""
-    return norm_key(path) in {norm_key(line[len("worktree "):]) for line in listed.splitlines() if line.startswith("worktree ")}
+    """Whether git's porcelain listing names the folder path, however either is spelled (8.3 short name or long, case,
+    slashes). Compared by the file system's own identity (samefile), not by the code under test."""
+    named = [line[len("worktree "):] for line in listed.splitlines() if line.startswith("worktree ")]
+    return any(os.path.exists(p) and os.path.samefile(p, path) for p in named)
 
 
 def _sha(path: Path) -> str:
@@ -50,8 +52,11 @@ def _jsonl(*objects) -> str:
     return "".join(json.dumps(o) + "\n" for o in objects)
 
 
-@pytest.fixture
-def world(short_tmp):
+@pytest.fixture(params=["plain", "8dot3"])
+def world(request):
+    """The whole scene of a move, in an ordinary temp folder and in one spelled as a runner's 8.3 short path, where
+    git names every folder by its long name."""
+    short_tmp = request.getfixturevalue("short_tmp" if request.param == "plain" else "runner_tmp")
     home = short_tmp / "home"
     apps = home / "Apps"
     claude = home / ".claude"
@@ -461,25 +466,3 @@ def test_the_bridge_lists_an_interrupted_move_and_dismisses_only_a_backup_folder
     assert api.dismiss_interrupted_move(str(stuck))["ok"] is True
     assert api.interrupted_moves()["data"] == []
     assert json.loads((stuck / "manifest.json").read_text(encoding="utf-8"))["status"] == "interrupted"
-
-
-def test_a_move_repairs_worktrees_when_git_names_them_in_a_different_spelling_of_the_same_folder(world, monkeypatch):
-    """The CI failure: TEMP was an 8.3 short path while git printed long names. Here git's output is rewritten to
-    an alias spelling, and the long-name lookup (faked) says the real folders are that alias."""
-    import caezen_move_paths
-    real, alias = str(world["home"].parent), "C:\\LongName"
-    monkeypatch.setattr(caezen_move_paths, "_long_name",
-                        lambda p: alias + p[len(real):] if p.lower().startswith(real.lower()) else None, raising=False)
-
-    def git_that_speaks_the_alias(args, cwd):
-        done = _git_runner([a.replace(alias, real) for a in args], str(cwd).replace(alias, real))
-        done.stdout = done.stdout.replace("/", "\\").replace(real, alias)
-        return done
-
-    roots = MoveRoots(**{**world["roots"].__dict__, "git": git_that_speaks_the_alias})
-    result = apply_move("work1", "grp", roots)
-    assert result["ok"], result["message"]
-    new = world["apps"] / "GRP" / "ZETA_WORK1"
-    listed = _git(new, "worktree", "list", "--porcelain").stdout
-    assert _has_worktree(listed, new / ".claude" / "worktrees" / "x")
-    assert "prunable" not in listed

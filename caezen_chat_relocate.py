@@ -17,7 +17,7 @@ from caezen_chats import ChatError
 from caezen_memory import encode
 from caezen_move_config import _offset, atomic_write
 from caezen_move_history import _copy_jsonl, _copy_tree, _undo_created, rewrite_line
-from caezen_move_paths import Undo, clean, long_path, make_dirs, norm_key
+from caezen_move_paths import Renames, Undo, clean, long_path, make_dirs, norm_key
 
 log = logging.getLogger("caezen_chat_relocate")
 DRIVE_ROOT = re.compile(r"[a-z]:")
@@ -96,9 +96,10 @@ def _has_link(folder: Path) -> bool:
 
 def count_rewrites(src: Path, old: str, new: str) -> int:
     count = 0
+    renames = Renames([(old, new)])
     with open(long_path(src), "rb") as fh:
         for raw in fh:
-            if rewrite_line(raw.decode("utf-8", "surrogateescape"), [(old, new)], exact=True)[1]:
+            if rewrite_line(raw.decode("utf-8", "surrogateescape"), renames, exact=True)[1]:
                 count += 1
     return count
 
@@ -221,7 +222,7 @@ def apply_relocate(plan: Plan, roots) -> dict:
     make_dirs(backup)
     _backup(plan, backup)
     undo, created, sizes = Undo(), [], {}
-    renames = [(plan.old, plan.new)]
+    renames = Renames([(plan.old, plan.new)])
     try:
         _copy_chat(plan, renames, undo, created, sizes)
         if plan.job_state is not None:

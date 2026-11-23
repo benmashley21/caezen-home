@@ -36,3 +36,21 @@ def test_escape_only_refocuses_the_chat_button_while_a_chat_menu_owns_the_shared
     assert chats.count('dataset.owner = "chat"') == 2  # the ⋯ menu and its Move list
     assert 'm.dataset.owner = "app";' in (UI / "app.js").read_text(encoding="utf-8")
     assert 'm.dataset.owner = "options";' in (UI / "menus.js").read_text(encoding="utf-8")
+
+
+def test_move_branch_claims_the_menu_after_the_project_list_opens():
+    chats = (UI / "chats.js").read_text(encoding="utf-8")
+    move = chats[chats.index('if (act === "move")'):]
+    move = move[:move.index("return;")]
+    assert move.index("CZ.moveChat(btn, c)") < move.index('dataset.owner = "chat"') < move.index("anchor = btn")
+
+
+def test_chat_toggle_ignores_a_menu_another_part_of_the_app_opened():
+    chats = (UI / "chats.js").read_text(encoding="utf-8")
+    assert 'if (!m.hidden && m.dataset.owner === "chat" && anchor === btn)' in chats
+
+
+def test_every_menu_builder_marks_the_shared_menu_as_a_menu():
+    for name in ("app.js", "menus.js", "chats.js"):
+        text = (UI / name).read_text(encoding="utf-8")
+        assert 'setAttribute("role", "menu")' in text and 'role="menuitem"' in text, name

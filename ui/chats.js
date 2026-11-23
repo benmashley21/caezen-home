@@ -139,7 +139,7 @@
   // Pin, Stop and Remove appear only when they apply. Stop and Remove ask first.
   function openMenu(btn, c) {
     const m = $("menu");
-    if (!m.hidden && anchor === btn) { m.hidden = true; anchor = null; return; }
+    if (!m.hidden && m.dataset.owner === "chat" && anchor === btn) { m.hidden = true; anchor = null; return; }
     const live = !!CZ.getData().live[c.id];
     const items = [];
     if (!c.archived) items.push(["pin", c.pinned ? "Unpin" : "Pin", PIN_TIP]);

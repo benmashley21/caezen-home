@@ -9,8 +9,9 @@ const CZMenus = (() => {
   function showOptions(anchor, label, items) {
     const m = $("menu");
     m.dataset.owner = "options";
+    m.setAttribute("role", "menu");
     m.innerHTML = `<div class="lbl">${esc(label)}</div>` + items.map((it, i) =>
-      `<button class="ritem${it.on ? " on" : ""}" type="button" data-i="${i}"${it.on ? ' aria-current="true"' : ""}><span class="nm">${esc(it.label)}</span></button>`).join("");
+      `<button class="ritem${it.on ? " on" : ""}" type="button" role="menuitem" data-i="${i}"${it.on ? ' aria-current="true"' : ""}><span class="nm">${esc(it.label)}</span></button>`).join("");
     m.hidden = false;
     const r = anchor.getBoundingClientRect();
     m.style.top = Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 10) + "px";

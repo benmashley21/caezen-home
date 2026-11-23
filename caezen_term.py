@@ -34,6 +34,7 @@ class Session:
         self.kind = kind
         self.attached = attached
         self.ident = ident  # the chat id or project key this tab was opened for
+        self.rows, self.cols = DEFAULT_SIZE  # the size the pty was last given, so a page that re-adopts the session can match it
         self.status = "running"
         self.exit_code = None
         self._proc = proc
@@ -124,7 +125,8 @@ class TermManager:
         with self._lock:
             sessions = list(self._sessions.values())
         return [
-            {"session_id": s.id, "title": s.title, "kind": s.kind, "status": s.status, "attached": s.attached}
+            {"session_id": s.id, "title": s.title, "kind": s.kind, "status": s.status, "attached": s.attached,
+             "ident": s.ident, "cols": s.cols, "rows": s.rows}
             for s in sessions
         ]
 
@@ -140,6 +142,7 @@ class TermManager:
         if session is None or session.status == "ended":
             return False
         session._proc.setwinsize(rows, cols)
+        session.rows, session.cols = rows, cols
         return True
 
     def close(self, sid: str) -> bool:

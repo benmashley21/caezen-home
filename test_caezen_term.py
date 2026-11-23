@@ -212,7 +212,8 @@ def test_list_describes_open_sessions_as_json_ready_rows(tmp_path):
 
     rows = manager.list()
 
-    assert rows == [{"session_id": session.id, "title": "Fix", "kind": "chat", "status": "running", "attached": True}]
+    assert rows == [{"session_id": session.id, "title": "Fix", "kind": "chat", "status": "running", "attached": True, "ident": "",
+                     "cols": 80, "rows": 24}]
 
 
 # ----- Api terminal methods -----
@@ -371,3 +372,11 @@ def test_close_matching_with_nothing_open_returns_zero(tmp_path):
     manager = TermManager(spawner=FakeSpawner())
 
     assert manager.close_matching("chat", "c1") == 0
+
+
+def test_list_reports_the_size_the_terminal_was_last_resized_to(tmp_path):
+    manager = TermManager(spawner=FakeSpawner())
+    session = manager.start(kind="chat", title="Fix", argv=[CLAUDE], cwd=str(tmp_path))
+    assert manager.resize(session.id, 40, 132)
+    row = manager.list()[0]
+    assert (row["rows"], row["cols"]) == (40, 132)

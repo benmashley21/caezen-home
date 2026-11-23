@@ -67,6 +67,11 @@ def _reader():
     return mod
 
 
+def _split(data: bytes) -> list:
+    """Lines as the reader sees them: its text-mode file read treats \r\n and a lone \r as newlines too."""
+    return data.decode("utf-8", errors="replace").replace("\r\n", "\n").replace("\r", "\n").split("\n")
+
+
 def _lines(path: str) -> tuple:
     """(complete lines from the head and tail of the file, whether the middle was skipped, whether the last line
     has no newline yet, i.e. the file may be caught mid-write). Splits on "\n" only, as the reader does: Claude Code
@@ -78,10 +83,10 @@ def _lines(path: str) -> tuple:
         if size > HEAD_BYTES:
             fh.seek(max(HEAD_BYTES, size - TAIL_BYTES))
             tail = fh.read()
-    head_lines = head.decode("utf-8", errors="replace").split("\n")
+    head_lines = _split(head)
     if size > HEAD_BYTES:
         head_lines = head_lines[:-1]  # the last head line is cut off
-        tail_lines = tail.decode("utf-8", errors="replace").split("\n")[1:]  # the first is cut off
+        tail_lines = _split(tail)[1:]  # the first is cut off
         end = tail_lines
     else:
         tail_lines, end = [], head_lines
@@ -142,7 +147,7 @@ def check_file(path: str, to_ms) -> dict:
     for line, o in entries:  # a title counts only where the reader's raw line filter would let it through
         key = TITLE_TYPES.get(o.get("type"))
         if key and f'"{o.get("type")}"' in line and (
-                isinstance(o.get(key), str) or (o.get("type") in TITLE_FALLBACK_TYPES and isinstance(o.get("title"), str))):
+                o.get(key) or (o.get("type") in TITLE_FALLBACK_TYPES and o.get("title"))):  # truthy, as the reader takes it
             out["title"] = True
     for o in reversed(objs):
         if isinstance(o.get("version"), str):
@@ -156,7 +161,7 @@ def check_file(path: str, to_ms) -> dict:
         if not partial and any(o.get("type") == "assistant" for o in objs):
             return dict(out, reason="no prompts", orphan=True)  # replies with no prompt: a hook, or a format change
         return dict(out, reason="no prompts")
-    seen = [o for line, o in users if RAW_USER in line]
+    seen = [o for line, o in users if any(k in line for k in RAW_FILTERS)]  # the reader parses a line with any of these
     if not seen:  # entries are 'user', but the reader's raw text filter would skip every one of them
         return dict(out, state="failed", reason=BAD_SHAPE_REASON)
     own = [o for o in seen if not o.get("isSidechain") and not o.get("isMeta")]
@@ -175,9 +180,10 @@ def check_file(path: str, to_ms) -> dict:
     return out
 
 
-def run_check(root: str, now: float, to_ms=None, cache=None, home=None) -> dict:
+def run_check(root: str, now: float, to_ms=None, cache=None, home=None, fresh: bool = False) -> dict:
     """Checks every <root>/<folder>/<id>.jsonl, the files the reader lists. Returns the numbers and findings.
-    cache maps path -> (size, mtime_ns, result) so a repeat check reads only files that changed."""
+    cache maps path -> (size, mtime_ns, result) so a repeat check reads only files that changed; fresh=True
+    ignores what it holds (the Refresh button, where a stale hit would be wrong) and refills it."""
     reader = _reader()
     to_ms = to_ms or reader.to_ms
     home = home if home is not None else os.path.expanduser("~")
@@ -190,7 +196,7 @@ def run_check(root: str, now: float, to_ms=None, cache=None, home=None) -> dict:
         live.add(path)
         stamp = (st.st_size, st.st_mtime_ns)
         hit = cache.get(path) if cache is not None else None
-        if hit and hit[:2] == stamp:
+        if hit and hit[:2] == stamp and not fresh:
             res = dict(hit[2])
         else:
             res = check_file(path, to_ms)
@@ -299,11 +305,11 @@ class FormatCheck:
             stale = (self._cached is None or force or now - self._cached_at > CACHE_SECONDS
                      or self._cached["version"] != version)
             if stale:
-                self._cached, self._cached_at = self._build(version, now), now
+                self._cached, self._cached_at = self._build(version, now, fresh=force), now
             return dict(self._cached, dismissed=self._load().get("dismissed") == self._cached["key"])
 
-    def _build(self, version, now: float) -> dict:
-        found = run_check(self._root, now, cache=self._files)
+    def _build(self, version, now: float, fresh: bool = False) -> dict:
+        found = run_check(self._root, now, cache=self._files, fresh=fresh)
         status, headline = derive(found, version)
         state = self._load()
         previous = state.get("last_ok_version")

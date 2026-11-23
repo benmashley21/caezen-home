@@ -54,9 +54,16 @@ def root(short_tmp):
     return dest
 
 
+_bump = [0]
+
+
 def touch_all(folder, when):
+    """Sets every transcript's mtime to 'when' plus a few unique nanoseconds, so a rewritten file never looks
+    unchanged (same size, same mtime) to the per-file cache, whatever the file system's timestamp resolution."""
     for p in Path(folder).rglob("*.jsonl"):
-        os.utime(p, (when, when))
+        _bump[0] += 1
+        ns = int(when * 1e9) + _bump[0] * 1000
+        os.utime(p, ns=(ns, ns))
 
 
 def rewrite(folder, fn):
@@ -407,15 +414,18 @@ def test_unchanged_files_are_not_read_again(root, monkeypatch):
     calls = []
     real = cf.check_file
     monkeypatch.setattr(cf, "check_file", lambda path, to_ms: calls.append(path) or real(path, to_ms))
-    fc = check(root)
+    clock = Clock()
+    fc = cf.FormatCheck(root, root.parent / "format-check.json", run=Run(), clock=clock)
     fc.status()
     assert len(calls) == 1006
     calls.clear()
-    fc.status(force=True)
+    clock.now += cf.CACHE_SECONDS + 1  # a plain re-check after the cache time
+    fc.status()
     assert calls == []
     changed = root / "C--Work-many" / "0007.jsonl"
     write_chat(changed, [prompt("chat 7"), prompt("more")])
-    fc.status(force=True)
+    clock.now += cf.CACHE_SECONDS + 1
+    fc.status()
     assert calls == [str(changed)]
 
 
@@ -504,6 +514,41 @@ def test_status_sends_a_consistent_total(root):
     assert st["total"] == st["parsed"] + st["affected"] == 4
 
 
+def test_a_forced_refresh_sees_a_same_size_same_mtime_rewrite(short_tmp):
+    root = short_tmp / "projects"
+    path = write_chat(root / "p" / "a.jsonl", [prompt("hello")])
+    os.utime(path, (NOW, NOW))
+    fc = cf.FormatCheck(root, short_tmp / "f.json", run=Run(), clock=Clock())
+    assert fc.status()["status"] == "ok"
+    before = path.stat()
+    path.write_bytes(path.read_bytes().replace(b'"type"', b'"kind"'))  # the same length
+    os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert path.stat().st_size == before.st_size and path.stat().st_mtime_ns == before.st_mtime_ns
+    assert fc.status()["status"] == "ok"  # a plain re-check inside the cache time keeps the cached answer
+    assert fc.status(force=True)["status"] == "broken"
+
+
+def test_a_reader_only_raw_filter_hit_and_a_lone_cr_match_the_reader(short_tmp):
+    # a spaced "type": "user" line is still parsed by the reader when it also has a "summary" key (a title filter hit)
+    spaced = write_chat(short_tmp / "p" / "a.jsonl", [prompt("hi", summary="x")], sep=(", ", ": "))
+    assert cf.check_file(str(spaced), cf._reader().to_ms)["state"] == "ok"
+    # the reader reads a lone \r as a line break, so two entries joined by one are two lines, not one bad line
+    one = json.dumps(prompt("a"), separators=(",", ":"))
+    path = short_tmp / "p" / "b.jsonl"
+    path.write_bytes((one + "\r" + one + "\n").encode("utf-8"))
+    res = cf.check_file(str(path), cf._reader().to_ms)
+    assert res["state"] == "ok" and res["bad"] == 0
+
+
+def test_title_presence_is_truthiness_like_the_reader(short_tmp):
+    def title(*entries):
+        path = write_chat(short_tmp / "p" / f"t{len(entries)}{len(str(entries))}.jsonl", [prompt("hi"), *entries])
+        return cf.check_file(str(path), cf._reader().to_ms)["title"]
+    assert title({"type": "summary", "summary": ""}) is False
+    assert title({"type": "ai-title", "aiTitle": "", "title": "Named"}) is True
+    assert title({"type": "ai-title", "aiTitle": None}) is False
+
+
 # ----- the banner script, run under Node with stub DOM objects (skipped when Node is not installed) -----
 
 BANNER_CASES = r"""
@@ -523,7 +568,7 @@ const host = {
   addEventListener(type, fn) { if (type === "click") clickHandler = fn; },
   querySelector(sel) { const m = /data-fmt="(\w+)"/.exec(sel); return m ? btn(m[1]) : null; },
 };
-const main = { attrs: {}, hasAttribute(k) { return k in this.attrs; }, setAttribute(k, v) { this.attrs[k] = v; }, focus() { focused = "main"; } };
+const main = { hidden: false, offsetParent: {}, attrs: {}, hasAttribute(k) { return k in this.attrs; }, setAttribute(k, v) { this.attrs[k] = v; }, focus() { focused = "main"; } };
 const snap = (extra) => Object.assign({
   status: "broken", headline: "Claude Code 2.1.330 changed its chat files: 7 of 9 chats couldn't be read, so they're missing here.",
   version: "2.1.330", key: "broken:2.1.330", dismissed: false, files: 12, ignored: 3, parsed: 2, affected: 7, total: 9,
@@ -574,6 +619,77 @@ const tick = () => new Promise((r) => setTimeout(r, 5));
 @pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
 def test_banner_caps_examples_uses_one_total_skips_unchanged_repaints_and_manages_focus():
     done = subprocess.run([shutil.which("node"), "-e", BANNER_CASES, str(HERE / "ui" / "formatcheck.js")],
+                          capture_output=True, text=True, timeout=60)
+    assert done.returncode == 0, done.stderr
+    assert done.stdout.strip() == "ok"
+
+
+BANNER_APP_CASES = r"""
+const assert = require("assert");
+const fs = require("fs");
+const vm = require("vm");
+
+let html = "", writes = 0, focused = null, clickHandler = null, dismissed = [];
+const btn = { dataset: { fmt: "dismiss" }, focus() { focused = "details"; } };
+const host = {
+  hidden: true,
+  get innerHTML() { return html; }, set innerHTML(v) { html = v; writes += 1; },
+  addEventListener(t, fn) { clickHandler = fn; }, querySelector() { return btn; },
+};
+const main = { hidden: false, offsetParent: {}, attrs: {}, hasAttribute(k) { return k in this.attrs; }, setAttribute(k, v) { this.attrs[k] = v; }, focus() { focused = "main"; } };
+const q = { focus() { focused = "q"; } };
+let current = null;
+const mk = (extra) => Object.assign({ status: "warning", headline: "H", version: "2.1", key: "warning:2.1", dismissed: false,
+  files: 5, ignored: 0, parsed: 4, affected: 1, total: 5, missing_fields: [], examples: [{ file: "a/1.jsonl", reason: "r" }] }, extra || {});
+const ctx = {
+  window: { pywebview: { api: {
+    chat_format_status: async () => current,
+    dismiss_chat_format_notice: async (key) => { dismissed.push(key); },
+  } }, addEventListener() {} },
+  document: { getElementById: (id) => ({ fmtbanner: host, main, q }[id] || null), createElement: () => ({}), body: {} },
+  navigator: {}, setInterval() {}, setTimeout, console,
+};
+vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+const F = ctx.window.CZFormat;
+const click = (name) => clickHandler({ target: { closest: () => ({ dataset: { fmt: name }, focus() {} }) } });
+
+(async () => {
+  current = mk(); await F.refresh(false);
+  assert.strictEqual(host.hidden, false);
+
+  // a changed count under the same key repaints
+  const w = writes;
+  current = mk({ affected: 2, total: 6, headline: "H2", examples: [{ file: "a/1.jsonl", reason: "r" }, { file: "a/2.jsonl", reason: "r" }] });
+  await F.refresh(false);
+  assert.ok(writes > w && html.includes("H2") && html.includes("a/2.jsonl"));
+
+  // dismiss in the app: hidden at once, the backend is told, focus goes to the main pane
+  click("dismiss");
+  await new Promise((r) => setTimeout(r, 5));
+  assert.strictEqual(host.hidden, true);
+  assert.deepStrictEqual(dismissed, ["warning:2.1"]);
+  assert.strictEqual(focused, "main");
+  current = mk({ dismissed: true }); await F.refresh(false);
+  assert.strictEqual(host.hidden, true);
+
+  // healthy again (the backend cleared the dismissal), then the same key again: shown, not stuck hidden
+  current = { status: "ok", headline: "", key: "ok:2.1", dismissed: false }; await F.refresh(false);
+  current = mk(); await F.refresh(false);
+  assert.strictEqual(host.hidden, false);
+
+  // when the main pane is hidden (terminal view) focus goes to the search box
+  main.hidden = true;
+  click("dismiss");
+  assert.strictEqual(focused, "q");
+  console.log("ok");
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+@pytest.mark.skipif(shutil.which("node") is None, reason="Node is not installed")
+def test_banner_in_the_app_repaints_on_change_forgets_a_dismissal_when_healthy_and_refocuses():
+    done = subprocess.run([shutil.which("node"), "-e", BANNER_APP_CASES, str(HERE / "ui" / "formatcheck.js")],
                           capture_output=True, text=True, timeout=60)
     assert done.returncode == 0, done.stderr
     assert done.stdout.strip() == "ok"

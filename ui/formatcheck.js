@@ -83,7 +83,8 @@ const CZFormat = (() => {
     if (!host) return;
     const s = status;
     const show = s && (s.status === "warning" || s.status === "broken") && !s.dismissed && !dismissedHere.has(s.key);
-    const sig = show ? `${s.key}|${detailsOpen}` : "";
+    // Everything that shows on screen, so a changed count or example repaints and a truly unchanged status doesn't.
+    const sig = show ? [s.key, detailsOpen, s.headline, s.affected, s.total, (s.examples || []).slice(0, MAX_EXAMPLES).map((e) => e.file).join(",")].join("|") : "";
     if (painted === sig) return;
     painted = sig;
     host.hidden = !show;
@@ -104,13 +105,26 @@ const CZFormat = (() => {
     catch (e) { fallback(); }
   }
 
+  // The banner is gone, so keyboard focus needs a new home: the main pane, or the search box when that is hidden
+  // (the terminal view).
+  function focusAfterDismiss() {
+    const main = $("main");
+    if (main && !main.hidden && main.offsetParent !== null) {
+      if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1");
+      main.focus({ preventScroll: true });
+      return;
+    }
+    const q = $("q");
+    if (q) q.focus();
+  }
+
   async function dismiss() {
     if (!status) return;
     const key = status.key;
-    dismissedHere.add(key);
+    if (isApp()) status = Object.assign({}, status, { dismissed: true }); // the backend keeps it; the next fetch says so too
+    else dismissedHere.add(key);
     paint();
-    const main = $("main"); // the banner is gone, so keyboard focus needs a new home
-    if (main) { if (!main.hasAttribute("tabindex")) main.setAttribute("tabindex", "-1"); main.focus({ preventScroll: true }); }
+    focusAfterDismiss();
     if (isApp()) { try { await window.pywebview.api.dismiss_chat_format_notice(key); } catch (e) { /* it comes back next start */ } }
   }
 
@@ -119,6 +133,7 @@ const CZFormat = (() => {
       const next = await fetchStatus(force);
       if (next && next.key !== (status && status.key)) detailsOpen = false;
       status = next || null;
+      if (status && status.status === "ok") dismissedHere.clear(); // healthy again: the next problem is news
     } catch (e) { status = null; }
     paint();
   }

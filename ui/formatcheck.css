@@ -1,5 +1,6 @@
 /* Caezen Home: the "Claude Code changed its chat files" banner (formatcheck.js). Uses the theme tokens from styles.css. */
 #fmtbanner { flex: none; padding: 8px 12px 0; background: var(--surface) }
+.main:focus { outline: none } /* #main takes focus when the banner is dismissed */
 #fmtbanner[hidden] { display: none }
 .fmt { display: flex; align-items: flex-start; gap: 10px; background: var(--bg); border: 1px solid var(--line); border-left: 3px solid var(--c, var(--amber)); border-radius: 6px; padding: 10px 12px; color: var(--ink-2) }
 .fmt.warn { --c: var(--amber) }

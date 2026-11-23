@@ -1,0 +1,2 @@
+{"parentUuid":null,"isSidechain":true,"type":"user","message":{"role":"user","content":"Warm-up task for a helper"},"uuid":"u-0.000Z","timestamp":"2026-11-13T12:00:00.000Z","userType":"external","cwd":"C:\\Work\\demo","sessionId":"66666666-ffff-4fff-8fff-000000000006","version":"2.1.330"}
+{"parentUuid":"u","isSidechain":false,"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Done."}]},"uuid":"a-3.000Z","timestamp":"2026-11-13T12:00:03.000Z","sessionId":"66666666-ffff-4fff-8fff-000000000006","version":"2.1.330"}

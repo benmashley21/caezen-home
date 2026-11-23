@@ -35,10 +35,10 @@ svg.i { width: 16px; height: 16px; flex: none; fill: none; stroke: currentColor;
 kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--line); border-radius: 4px; padding: 0 4px }
 
 /* Title bar: logo, tabs, search, usage, settings and New chat on one 42px line */
-.bar { display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 10px; background: var(--side); border-bottom: 1px solid var(--line); min-width: 0; flex: none }
-.chip { display: flex; align-items: center; gap: 8px; padding-right: 8px; font-weight: 600; white-space: nowrap }
+.bar { position: relative; display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 10px; background: var(--side); border-bottom: 1px solid var(--line); min-width: 0; flex: none }
+.chip { flex: none; display: flex; align-items: center; gap: 8px; padding-right: 8px; font-weight: 600; white-space: nowrap }
 .chip::before { content: ""; width: 20px; height: 20px; border-radius: 5px; background: var(--accent); flex: none; box-shadow: inset 0 0 0 5px var(--accent), inset 0 0 0 7px var(--surface) }
-.tabs { display: flex; align-items: stretch; height: 100%; gap: 2px; min-width: 0; flex: 1 1 auto; overflow-x: auto; scrollbar-width: none }
+.tabs { display: flex; align-items: stretch; height: 100%; gap: 2px; min-width: 0; flex: 1 1 0; overflow-x: auto; scrollbar-width: none }
 .tab { display: flex; align-items: center; gap: 7px; flex: none; padding: 0 6px 0 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--ink-2); max-width: 220px; white-space: nowrap }
 .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600 }
 .tab:hover { color: var(--ink) }
@@ -53,7 +53,7 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .tab.home { font-weight: 600 }
 .tab.home[aria-selected="true"] { color: var(--ink) }
 
-.search { display: flex; align-items: center; gap: 6px; width: min(340px, 30vw); min-width: 160px; height: 28px; padding: 0 6px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink-3) }
+.search { display: flex; align-items: center; gap: 6px; flex: none; width: 340px; height: 28px; padding: 0 6px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink-3) }
 .search:focus-within { border-color: var(--accent) }
 .search input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; outline: none }
 .search select { border: 0; background: transparent; color: var(--ink-2); font: inherit; font-size: 12px; cursor: pointer; padding: 0 2px }
@@ -61,7 +61,7 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .search kbd { flex: none }
 .search .sicon { flex: none }
 
-.usage { position: relative; min-width: 0 }
+.usage { position: relative; flex: none }
 .ubtn { all: unset; cursor: pointer; display: flex; align-items: center; gap: 12px; height: 28px; padding: 0 8px; border-radius: 6px; color: var(--ink-2); font-size: 12px; white-space: nowrap }
 .ubtn:hover { background: var(--hover) }
 .ubtn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
@@ -96,11 +96,40 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .ubtn-ref:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .ubtn.pulse { animation: upulse 1s ease-in-out 3 }
 @keyframes upulse { 50% { box-shadow: 0 0 0 4px rgba(196, 56, 44, .4) } }
+/* Narrowing title bar: the tab strip takes what is left, so the rest gives way in this order. Ctrl K hint and
+   extra model meters; scope buttons drop under the search box and the box shrinks; Week meter; Session meter
+   (the usage button stays, as a small ring); "Caezen Home" text; "New chat" icon-only; search box icon-only until focused. */
+@media (max-width: 1280px) {
+  .search { width: 280px }
+  .search kbd { display: none }
+  .uwrap .upill:nth-child(n+3) { display: none }
+}
+@media (max-width: 1100px) {
+  .search { width: 150px }
+  .qmode { position: absolute; top: calc(100% + 4px); right: 0; z-index: 25; background: var(--surface); opacity: 0; pointer-events: none }
+  .search:focus-within .qmode { opacity: 1; pointer-events: auto }
+}
+@media (max-width: 900px) {
+  .uwrap .upill:nth-child(n+2) { display: none }
+}
 @media (max-width: 760px) {
-  .ulabel, .ureset, .search .sicon, .search kbd { display: none }
+  .ulabel, .ureset { display: none }
   .ubar { width: 24px }
   .upop { left: auto; right: 0 }
-  .search { min-width: 0; width: 120px }
+  .search { width: 120px }
+  .uwrap, .ustate { display: none }
+  .ubtn::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: conic-gradient(var(--ink-2) 0 30%, var(--line) 0); -webkit-mask: radial-gradient(circle, transparent 4px, #000 5px); mask: radial-gradient(circle, transparent 4px, #000 5px) }
+  .chip { font-size: 0; gap: 0; padding-right: 0 }
+}
+@media (max-width: 640px) {
+  #newchat { width: 30px; padding: 0; justify-content: center }
+  #newchat .lbl { display: none }
+}
+@media (max-width: 520px) {
+  .search { width: 30px; padding: 0 6px; gap: 0 }
+  .search input { flex: none; width: 0 }
+  .search:focus-within { position: absolute; z-index: 25; left: 10px; right: 10px; top: 7px; width: auto; padding: 0 6px 0 8px; gap: 6px }
+  .search:focus-within input { flex: 1; width: auto }
 }
 
 .btn { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 500; white-space: nowrap }
@@ -112,7 +141,7 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .btn.sm { height: 24px; padding: 0 8px; font-size: 12px }
 .ibtn, .gear { display: grid; place-items: center; width: 30px; height: 28px; padding: 0; border: 0; background: transparent; border-radius: 6px; color: var(--ink-2) }
 .ibtn:hover, .gear:hover { background: var(--hover); color: var(--ink) }
-.gearwrap { position: relative; display: inline-flex }
+.gearwrap { position: relative; display: inline-flex; flex: none }
 .gpop { left: auto; right: 0; top: calc(100% + 6px); width: min(280px, calc(100vw - 32px)) }
 
 /* Shell: sidebar, main, and the terminal panel */

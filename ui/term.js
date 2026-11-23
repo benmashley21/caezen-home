@@ -301,8 +301,8 @@
     // Sidebar toggle straight after Home, in a chat tab only (Home always shows the projects panel). Not a .tab, so it never takes part in drag or reorder.
     let rail = "";
     if (active) {
-      const shown = !!railOpen[active], label = shown ? "Hide projects panel" : "Show projects panel";
-      rail = `<button class="rail-toggle" type="button" data-rail-show aria-label="${label}" aria-pressed="${shown}" title="${label} (shows the chat list beside the terminal)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-panel"/></svg></button>`;
+      const shown = !!railOpen[active], label = shown ? "Hide projects panel" : "Show projects panel";  // aria-label stays fixed; aria-pressed carries the state
+      rail = `<button class="rail-toggle" type="button" data-rail-show aria-label="Projects panel" aria-pressed="${shown}" title="${label} (chat list beside the terminal)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-panel"/></svg></button>`;
     }
     $("tabs").innerHTML =
       `<button class="tab home" type="button" data-view="home" role="tab" aria-selected="${!onTerminal}">Home</button>` + rail + items;
@@ -370,6 +370,7 @@
   // Mouse: pointer events rather than HTML5 drag and drop. The tab holds buttons, which drag poorly, and pointer
   // events give a click threshold, edge auto-scroll and a cancel on Escape or leaving the bar, all in plain code.
   const DRAG_PX = 5;
+  const STICKY_PX = 100;  // Home and the panel toggle stay pinned over the strip's left end: auto-scroll starts beyond them
   let drag = null;
 
   function dragCentres() {
@@ -423,7 +424,7 @@
     const bar = $("tabs").getBoundingClientRect();
     const outside = e.clientY < bar.top - 30 || e.clientY > bar.bottom + 30;
     drag.index = outside ? null : dropIndex(dragCentres().map((c) => c.mid), e.clientX);
-    drag.edge = e.clientX < bar.left + 36 ? -12 : e.clientX > bar.right - 36 ? 12 : 0;
+    drag.edge = e.clientX < bar.left + STICKY_PX + 36 ? -12 : e.clientX > bar.right - 36 ? 12 : 0;
     markDrop();
   }
 

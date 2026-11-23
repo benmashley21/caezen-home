@@ -240,6 +240,32 @@ const cases = [
     ok(!playwrightMissing(err("Cannot find module 'playwright-core'", "MODULE_NOT_FOUND")), "missing transitive module should fail");
     ok(!playwrightMissing(err("boom", "ERR_X")), "other load errors should fail");
   } },
+  { name: "panel toggle: sits after Home, flips rail-show and aria-pressed, and Home + toggle stay put when 8 tabs scroll", async run({ page }) {
+    await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.preview_tabs = Array.from({ length: 8 }, (_, i) => ({ title: "Chat number " + (i + 1) })); });
+    await page.reload();
+    await page.waitForSelector(".tab[data-sid]");
+    ok(await page.locator("[data-rail-show]").count() === 0, "toggle shown on Home");
+    await page.locator("[data-tab-go]").first().click();
+    const toggle = page.locator("[data-rail-show]");
+    same(await page.$$eval("#tabs > *", (e) => e.slice(0, 3).map((x) => x.classList.contains("home") ? "home" : x.classList.contains("rail-toggle") ? "toggle" : "tab")), ["home", "toggle", "tab"], "strip order");
+    ok(await toggle.getAttribute("aria-pressed") === "false" && await toggle.getAttribute("aria-label") === "Projects panel", "initial state");
+    await toggle.click();
+    ok(await page.$eval("#shell", (e) => e.classList.contains("rail-show")), "panel not shown");
+    ok(await toggle.getAttribute("aria-pressed") === "true", "aria-pressed not true");
+    await toggle.click();
+    ok(!(await page.$eval("#shell", (e) => e.classList.contains("rail-show"))), "panel not hidden");
+    const scrolled = await page.evaluate(() => { const t = document.getElementById("tabs"); t.scrollLeft = t.scrollWidth; return t.scrollLeft; });
+    ok(scrolled > 0, "strip did not overflow with 8 tabs (scrollLeft " + scrolled + ")");
+    const vis = await page.evaluate(() => {
+      const bar = document.getElementById("tabs").getBoundingClientRect();
+      const inView = (el) => {
+        const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
+        return r.left >= bar.left - 1 && r.right <= bar.right + 1 && !!hit && el.contains(hit);
+      };
+      return { home: inView(document.querySelector(".tab.home")), toggle: inView(document.querySelector("[data-rail-show]")) };
+    });
+    ok(vis.home && vis.toggle, "Home or toggle scrolled away: " + JSON.stringify(vis));
+  } },
   { name: "runner helpers: stripNonCode keeps ${} code, blanks comments, strings, regexes and template text", load: false, async run() {
     const src = ["// CZLine", "/* CZBlock */", 'const a = "CZStr"; const b = \'CZStr2\';', "const t = `CZText ${CZKept} CZText2 ${f({ x: CZNested })} CZEnd`;",
       "const r = /[\"'] CZRegex/; const q = 1 / 2; CZAfter();"].join("\n");

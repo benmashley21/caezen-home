@@ -294,13 +294,21 @@ const S = {
     assert.notStrictEqual(h.sids()[0], "preview-fake-1");
     assert.strictEqual(h.T.dropIndex([50, 150], 999), 2);
   },
+  async drag_left_past_first_tab_lands_at_index_0() {
+    const h = setup(); h.T.renderTabs(); h.T.show("preview-fake-1"); h.T.renderTabs();
+    h.down(2, 250); h.move(5); h.up();   // far left of every chat tab, over where Home and the toggle sit
+    same(h.sids(), ["preview-fake-3", "preview-fake-1", "preview-fake-2"]);
+    assert.strictEqual(h.T.dropIndex([50, 150], 0), 0);
+    assert.ok(h.tabsEl.html.indexOf("data-rail-show") < h.tabsEl.html.indexOf('data-sid="preview-fake-3"'), "toggle must stay before the chat tabs");
+  },
   async toggle_flips_panel_and_aria() {
     const h = setup(); h.T.renderTabs(); h.T.show("preview-fake-1"); h.T.renderTabs();
-    assert.ok(/aria-pressed="false"/.test(h.tabsEl.html) && /aria-label="Show projects panel"/.test(h.tabsEl.html));
+    assert.ok(/aria-pressed="false"/.test(h.tabsEl.html) && /title="Show projects panel/.test(h.tabsEl.html));
+    assert.ok(/aria-label="Projects panel"/.test(h.tabsEl.html), "aria-label must stay constant");
     h.clickRail();
     assert.ok(h.shellCls.s.has("rail-show"), "panel not shown");
-    assert.ok(/aria-pressed="true"/.test(h.tabsEl.html) && /aria-label="Hide projects panel"/.test(h.tabsEl.html));
-    assert.ok(/title="Hide projects panel/.test(h.tabsEl.html));
+    assert.ok(/aria-pressed="true"/.test(h.tabsEl.html) && /aria-label="Projects panel"/.test(h.tabsEl.html));
+    assert.ok(/title="Hide projects panel \(chat list beside the terminal\)"/.test(h.tabsEl.html));
     h.clickRail();
     assert.ok(!h.shellCls.s.has("rail-show"), "panel not hidden");
     assert.ok(/aria-pressed="false"/.test(h.tabsEl.html));
@@ -326,7 +334,7 @@ SCENARIOS = [
     "keyboard_at_ends_no_false_announcement", "keyboard_move_then_tab_closed",
     "reopen_keeps_position", "preview_ids_do_not_collide", "preview_hook_off_in_app",
     "click_keeps_focus_on_the_tab", "render_keeps_focus_inside_the_bar", "render_does_not_steal_focus",
-    "toggle_absent_on_home", "toggle_sits_right_after_home_and_is_not_a_tab", "toggle_flips_panel_and_aria", "toggle_keeps_focus_across_render",
+    "toggle_absent_on_home", "toggle_sits_right_after_home_and_is_not_a_tab", "toggle_flips_panel_and_aria", "drag_left_past_first_tab_lands_at_index_0", "toggle_keeps_focus_across_render",
 ]
 
 

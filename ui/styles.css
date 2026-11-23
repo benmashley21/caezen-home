@@ -53,10 +53,10 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .tab.drop-before { box-shadow: inset 2px 0 0 var(--accent) }
 .tab.drop-after { box-shadow: inset -2px 0 0 var(--accent) }
 .tab-btn.pop { font-size: 11px }
-.rail-toggle { display: grid; place-items: center; flex: none; align-self: center; width: 28px; height: 28px; padding: 0; border: 0; background: transparent; border-radius: 6px; color: var(--ink-2); cursor: pointer }
+.rail-toggle { display: grid; place-items: center; flex: none; align-self: center; position: sticky; left: 62px; z-index: 3; width: 28px; height: 28px; padding: 0; border: 0; background: var(--side); border-radius: 6px; color: var(--ink-2); cursor: pointer }
 .rail-toggle:hover { background: var(--hover); color: var(--ink) }
-.rail-toggle[aria-pressed="true"] { background: var(--sel); color: var(--accent) }
-.tab.home { font-weight: 600 }
+.rail-toggle[aria-pressed="true"] { background: var(--sel); color: var(--accent-text) }
+.tab.home { font-weight: 600; position: sticky; left: 0; z-index: 3; width: 60px; justify-content: center; padding: 0; background: var(--side) }
 .tab.home[aria-selected="true"] { color: var(--ink) }
 
 .search { display: flex; align-items: center; gap: 6px; flex: none; width: 340px; height: 28px; padding: 0 6px 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink-3) }

@@ -11,6 +11,7 @@ import secrets
 import sys
 
 from caezen_app import UI_PATH, Api, _close_allowed
+from caezen_backups_prune import start_in_background as prune_old_backups
 from caezen_data import DATA_DIR, PROJECTS_FILE, ensure_data_dir
 from caezen_git import GitCache
 from caezen_health import HealthCache
@@ -79,6 +80,7 @@ def main(argv: list = None) -> int:
     window.events.loaded += lambda: _on_loaded(window)
     window.events.shown += lambda: _on_shown(window, variant.title)
     window.events.closing += lambda: _close_allowed(api)  # a False return keeps the window open
+    prune_old_backups(DATA_DIR / "backups", variant.is_variant)  # background thread; a variant never prunes
     try:
         webview.start(gui="edgechromium", icon=str(ICON_PATH))
     except Exception:

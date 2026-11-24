@@ -33,7 +33,7 @@ def test_every_entry_is_complete():
 
 
 def test_defaults_and_old_names_derive_from_the_registry():
-    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "ask_chat_name": True, "needs_input": True, "finished": True, "usage": True, "git_fetch": True}
+    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "needs_input": True, "finished": True, "usage": True, "git_fetch": True}
     assert caezen_alerts.DEFAULT_SETTINGS is cs.DEFAULT_SETTINGS
     assert caezen_alerts.REOPEN_MODES == cs.REOPEN_MODES == ("auto", "ask", "off")
     assert "start_with_windows" not in cs.DEFAULT_SETTINGS  # it is the Startup shortcut, not a stored value
@@ -277,3 +277,55 @@ def test_the_page_renders_every_registry_entry():
         assert e["help"] in out["html"], e["key"]
         for value, label in e.get("choices", ()):
             assert f'value="{value}"' in out["html"] and label.replace("'", "'") in out["html"].replace("&#39;", "'"), (e["key"], value)
+
+
+# ----- chat_mode: the permission mode new chats start in -----
+
+
+def test_chat_mode_is_one_registry_entry_bypass_last_and_dontask_out():
+    e = cs.entry("chat_mode")
+    assert e["section"] == "Chats" and e["type"] == "choice" and e["default"] == "claude" and e["variants"] is True
+    assert cs.choice_values(e) == ("claude", "manual", "acceptEdits", "plan", "auto", "bypassPermissions")
+    assert e["choices"][-1] == ("bypassPermissions", "Bypass permissions (no checks)")
+    assert "without asking" in e["help"] and "dontAsk" not in cs.choice_values(e)
+    assert cs.check("chat_mode", "bypassPermissions") == "" and cs.check("chat_mode", "dontAsk") != ""
+
+
+def test_claude_labels_read_only_mode_model_and_effort_from_claude_code_settings(tmp_path):
+    f = tmp_path / "settings.json"
+    f.write_text('{"permissions": {"defaultMode": "auto"}, "model": "opus", "effortLevel": "high", "env": {"K": "secret"}}',
+                 encoding="utf-8")
+    assert cs.claude_labels(f) == {"chat_mode": {"claude": "Use my Claude Code setting (Auto)"},
+                                   "chat_model": {"claude": "Use my Claude Code setting (Opus)"},
+                                   "chat_effort": {"claude": "Use my Claude Code setting (High)"}}
+    plain = {k: {"claude": "Use my Claude Code setting"} for k in ("chat_mode", "chat_model", "chat_effort")}
+    for body in ('{"permissions": {"defaultMode": "bogus"}, "model": 5, "effortLevel": "huge"}', '{"permissions": 3}',
+                 "not json", "[]", '{"model": "a b; rm -rf"}', '{"model": ["x"]}'):
+        f.write_text(body, encoding="utf-8")
+        assert cs.claude_labels(f) == plain, body
+    assert cs.claude_labels(tmp_path / "missing.json") == plain
+    f.write_text('{"model": "claude-opus-4-5"}', encoding="utf-8")
+    assert cs.claude_labels(f)["chat_model"]["claude"] == "Use my Claude Code setting (claude-opus-4-5)"
+
+
+def test_model_and_effort_are_registry_entries_in_chats_after_ask_chat_name():
+    keys = [e["key"] for e in cs.SETTINGS if e["section"] == "Chats"]
+    assert keys[:2] == ["reopen_mode", "ask_chat_name"] and keys[2:] == ["chat_mode", "chat_model", "chat_effort"]
+    assert cs.choice_values(cs.entry("chat_model")) == ("claude", "fable", "opus", "sonnet", "haiku")
+    effort = cs.entry("chat_effort")
+    assert cs.choice_values(effort) == ("claude", "low", "medium", "high", "xhigh", "max", "ultracode")
+    assert effort["choices"][-1] == ("ultracode", "Ultracode (multi-agent workflows)")
+    assert "tokens" in effort["help"] and "dynamic workflows" in effort["help"]
+    assert cs.entry("ask_chat_name")["label"] == "Ask for a name and options when starting a new chat"
+
+
+def test_page_layout_takes_label_overrides_and_the_page_shows_the_current_mode(tmp_path, monkeypatch):
+    page = cs.page_layout({}, labels={"chat_mode": {"claude": "Use X (Auto)"}})
+    row = next(e for s in page["sections"] for e in s["entries"] if e["key"] == "chat_mode")
+    assert row["choices"][0] == {"value": "claude", "label": "Use X (Auto)"} and row["value"] == "claude"
+    f = tmp_path / "s.json"
+    f.write_text('{"permissions": {"defaultMode": "plan"}}', encoding="utf-8")
+    monkeypatch.setattr(cs, "CLAUDE_SETTINGS", f)
+    _, rows = page_entries(make_api(tmp_path))
+    assert rows["chat_mode"]["choices"][0]["label"] == "Use my Claude Code setting (Plan first)"
+    assert rows["chat_model"]["choices"][0]["label"] == "Use my Claude Code setting"

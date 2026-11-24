@@ -153,3 +153,8 @@ def test_no_claude_on_the_path_is_said_plainly(tmp_path, monkeypatch):
 
     assert api.quick_task(p.key, "x")["message"] == "claude was not found on PATH."
     assert runner.calls == []
+
+
+def test_bg_argv_puts_the_mode_before_the_task():
+    assert bg_argv(CLAUDE, "T", "do it", ["--permission-mode=plan"]) == [
+        CLAUDE, "--bg", "-n", "T", "--permission-mode=plan", "do it"]

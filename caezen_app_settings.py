@@ -9,7 +9,8 @@ import threading
 from pathlib import Path
 
 from caezen_data import APP_DIR, DATA_DIR
-from caezen_settings import VARIANT_REASON, app_version, check, page_layout
+import caezen_settings
+from caezen_settings import VARIANT_REASON, app_version, check, claude_labels, page_layout
 from caezen_win import LOG_PATH
 
 log = logging.getLogger("caezen_app")
@@ -40,7 +41,8 @@ class SettingsActions:
     def _settings_page(self) -> dict:
         about = {"version": self._app_version(), "data_dir": str(DATA_DIR), "log_file": str(self._log_path()),
                  "variant": self._variant}
-        return page_layout(self._alert_settings(), self._startup_state(), self._variant, about)
+        labels = claude_labels(caezen_settings.CLAUDE_SETTINGS)
+        return page_layout(self._alert_settings(), self._startup_state(), self._variant, about, labels)
 
     def _startup_state(self):
         if sys.platform != "win32":

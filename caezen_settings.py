@@ -10,6 +10,7 @@ Sections are fixed in SECTIONS; put the entry in the one it belongs to. An entry
 here: it is the Start-with-Windows row, which the page draws and the Startup shortcut (caezen_startup) owns.
 """
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -26,9 +27,32 @@ SETTINGS = [
      "help": "What to do with the chats that were open when you last closed it.",
      "type": "choice", "default": "auto", "variants": True,
      "choices": [("auto", "Reopen my chats"), ("ask", "Ask me first"), ("off", "Don't reopen")]},
-    {"key": "ask_chat_name", "section": "Chats", "label": "Ask for a name when starting a new chat",
-     "help": "Name a chat before it opens, so it shows that name everywhere.",
+    {"key": "ask_chat_name", "section": "Chats", "label": "Ask for a name and options when starting a new chat",
+     "help": "Name a chat, and pick its model, effort and mode, before it opens. The name shows everywhere.",
      "type": "bool", "default": True, "variants": True},
+    # chat_mode: bypassPermissions is offered, last and labelled, with the risk spelled out in the help text: Claude then
+    # runs commands and edits files without asking. dontAsk is deliberately left out. Only these fixed values are ever
+    # passed to claude (see caezen_launch.launch_args), whatever settings.json holds. chat_model and chat_effort the same.
+    {"key": "chat_mode", "section": "Chats", "label": "Mode for new chats",
+     "help": "How new chats and quick tasks start. Chats you reopen keep their own mode. "
+             "“Bypass permissions” means Claude runs commands and edits files without asking you first.",
+     "type": "choice", "default": "claude", "variants": True,
+     "choices": [("claude", "Use my Claude Code setting"), ("manual", "Ask before acting"),
+                 ("acceptEdits", "Accept edits"), ("plan", "Plan first"), ("auto", "Auto"),
+                 ("bypassPermissions", "Bypass permissions (no checks)")]},
+    {"key": "chat_model", "section": "Chats", "label": "Model for new chats",
+     "help": "Which model new chats and quick tasks use. Chats you reopen keep their own.",
+     "type": "choice", "default": "claude", "variants": True,
+     "choices": [("claude", "Use my Claude Code setting"), ("fable", "Fable"), ("opus", "Opus"),
+                 ("sonnet", "Sonnet"), ("haiku", "Haiku")]},
+    {"key": "chat_effort", "section": "Chats", "label": "Effort for new chats",
+     "help": "How hard Claude thinks in new chats and quick tasks. Chats you reopen keep their own. "
+             "Ultracode uses far more tokens, and Claude Code only honours it when dynamic workflows are on in /config "
+             "and the model supports it.",
+     "type": "choice", "default": "claude", "variants": True,
+     "choices": [("claude", "Use my Claude Code setting"), ("low", "Low"), ("medium", "Medium"), ("high", "High"),
+                 ("xhigh", "Extra high"), ("max", "Max"),
+                 ("ultracode", "Ultracode (multi-agent workflows)")]},
     {"key": "needs_input", "section": "Notifications", "label": "When a chat needs you",
      "help": "A desktop notification when a background chat is waiting for your answer.",
      "type": "bool", "default": True, "variants": True},
@@ -77,6 +101,39 @@ def check(key, value) -> str:
     return ""
 
 
+CLAUDE_SETTINGS = Path.home() / ".claude" / "settings.json"
+_MODE_NAMES = {"default": "Ask before acting", "acceptEdits": "Accept edits", "plan": "Plan first", "auto": "Auto",
+               "dontAsk": "Don't ask", "bypassPermissions": "Bypass permissions"}
+_EFFORT_NAMES = {"low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max"}
+_MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,39}")
+
+
+def _model_name(value):
+    if not isinstance(value, str) or not _MODEL_NAME.fullmatch(value):
+        return None
+    return value.capitalize() if value in ("fable", "opus", "sonnet", "haiku") else value
+
+
+def claude_labels(path: Path = None) -> dict:
+    """{chat_mode|chat_model|chat_effort: {"claude": label}}: "Use my Claude Code setting" with what Claude Code's own
+    settings.json says added ("... (Auto)"). Only permissions.defaultMode, model and effortLevel are read; a missing,
+    unreadable or odd file gives the plain label for that entry."""
+    try:
+        data = json.loads((path or CLAUDE_SETTINGS).read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            data = {}
+    except (OSError, ValueError):
+        data = {}
+    perms = data.get("permissions")
+    current = {"chat_mode": _MODE_NAMES.get(perms.get("defaultMode")) if isinstance(perms, dict) else None,
+               "chat_model": _model_name(data.get("model")), "chat_effort": _EFFORT_NAMES.get(data.get("effortLevel"))}
+    out = {}
+    for key, name in current.items():
+        base = dict(_BY_KEY[key]["choices"])["claude"]
+        out[key] = {"claude": f"{base} ({name})" if isinstance(name, str) else base}
+    return out
+
+
 def app_version(folder: Path, run=subprocess.run) -> str:
     """git describe for the app folder, or "unknown" when it is not a git checkout or git is missing."""
     try:
@@ -88,18 +145,21 @@ def app_version(folder: Path, run=subprocess.run) -> str:
     return text if done.returncode == 0 and text else "unknown"
 
 
-def page_layout(values: dict, startup=(False, ""), variant: str = "", about: dict = None) -> dict:
+def page_layout(values: dict, startup=(False, ""), variant: str = "", about: dict = None,
+                labels: dict = None) -> dict:
     """What the Settings page shows: every registry entry grouped by section, with its current value.
 
     values is the stored settings dict; startup is (on, reason it can't be changed or ""). Pure, so the app, the
-    browser tests (`python caezen_settings.py --page`) and the unit tests all build the page the same way.
+    browser tests (`python caezen_settings.py --page`) and the unit tests all build the page the same way. labels
+    is {key: {choice value: label}} to show a choice's label with something only known at page-build time.
     """
     sections = []
     for name in SECTIONS:
         rows = []
         for e in (e for e in SETTINGS if e["section"] == name):
             row = {"key": e["key"], "label": e["label"], "help": e["help"], "type": e["type"],
-                   "choices": [{"value": v, "label": t} for v, t in e.get("choices", ())]}
+                   "choices": [{"value": v, "label": (labels or {}).get(e["key"], {}).get(v, t)}
+                           for v, t in e.get("choices", ())]}
             if e["type"] == "startup":
                 row["value"], reason = bool(startup[0]), startup[1]
             else:

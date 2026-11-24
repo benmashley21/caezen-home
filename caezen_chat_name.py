@@ -31,7 +31,13 @@ def ps_quote(text: str) -> str:
     return "'" + re.sub("(['\u2018\u2019\u201a\u201b])", r"\1\1", text) + "'"
 
 
-def ps_command(name: str) -> str:
-    """The script a pop-out tab runs: the name sits in a PowerShell literal and reaches claude as one argument."""
+_LAUNCH_ARG = re.compile(r"--(?:permission-mode|model|effort)=[A-Za-z0-9]+")
+
+
+def ps_command(name: str, extra=()) -> str:
+    """The script a pop-out tab runs: the name sits in a PowerShell literal and reaches claude as one argument. extra
+    is the launch arguments (caezen_launch.args_for), appended as plain text; anything that is not exactly one of
+    those flags with a bare-word value is dropped, so nothing else can reach the script."""
+    tail = "".join(" " + a for a in extra if _LAUNCH_ARG.fullmatch(a))
     clean = clean_chat_name(name)
-    return f'$n = {ps_quote(clean)}; claude "--name=$n"' if clean else "claude"
+    return f'$n = {ps_quote(clean)}; claude "--name=$n"{tail}' if clean else "claude" + tail

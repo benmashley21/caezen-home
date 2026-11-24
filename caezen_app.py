@@ -52,6 +52,7 @@ from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project
 from caezen_model_mix import ModelMix
 from caezen_projects import APPS_ROOT, ProjectError, ProjectStore
 from caezen_projects import suggestions as find_suggestions
+from caezen_launch import args_for, clean_options
 from caezen_startup import Startup
 from caezen_tasks import GROUP_MESSAGE
 from caezen_term import TermManager
@@ -250,8 +251,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def open_chat(self, chat_id: str) -> dict:
         return self._guarded(self._open_chat, chat_id)
 
-    def new_chat(self, project_key: str, name: str = "") -> dict:
-        return self._guarded(self._new_chat, project_key, name)
+    def new_chat(self, project_key: str, name: str = "", options=None) -> dict:
+        return self._guarded(self._new_chat, project_key, name, options)
 
     def open_folder(self, project_key: str) -> dict:
         return self._guarded(self._open_folder, project_key)
@@ -259,8 +260,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def move_chat(self, chat_id: str, project_key: str) -> dict:
         return self._guarded(self._move_chat, chat_id, project_key)
 
-    def term_open(self, kind: str, ident: str, name: str = "") -> dict:
-        return self._guarded(self._term_open, kind, ident, name)
+    def term_open(self, kind: str, ident: str, name: str = "", options=None) -> dict:
+        return self._guarded(self._term_open, kind, ident, name, options)
 
     def term_close(self, session_id: str) -> dict:
         return self._guarded(self._term_close, session_id)
@@ -329,7 +330,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._start_tab(title, cwd, "claude " + " ".join(args))
         return _ok(f"Opened “{title}” in a new tab")
 
-    def _term_open(self, kind: str, ident: str, name: str = "") -> dict:
+    def _term_open(self, kind: str, ident: str, name: str = "", options=None) -> dict:
         if self._terms is None:
             raise ActionError("The terminal is not available in this session.")
         if kind == "chat":
@@ -351,17 +352,17 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         if kind == "new":
             if claude.lower().endswith((".cmd", ".bat")):  # an npm shim runs through cmd.exe
                 name = cmd_safe(clean_chat_name(name))
-            args = name_args(name)
+            args = [*name_args(name), *args_for(self._alert_settings(), options)]
             title = clean_chat_name(name) or project.name
         used = clean_chat_name(name) if kind == "new" else ""
         try:
             session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident,
-                                        name=used)
+                                        name=used, options=clean_options(options) if kind == "new" else {})
         except Exception as exc:
             log.exception("could not start claude in a terminal")
             raise ActionError(f"Couldn't start Claude Code: {exc}") from exc
         return {"ok": True, "message": f"Opened “{title}”", "session_id": session.id,
-                "title": title, "attached": attached, "name": used}
+                "title": title, "attached": attached, "name": used, "options": session.options}
 
     def _term_close(self, session_id: str) -> dict:
         if self._terms is None:
@@ -382,7 +383,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             return _fail("The terminal server is not running.")
         return {"ok": True, "message": "", "port": self._term_server.port, "token": self._term_server.token}
 
-    def _new_chat(self, project_key: str, name: str = "") -> dict:
+    def _new_chat(self, project_key: str, name: str = "", options=None) -> dict:
         project = self._project(project_key)
         if project is None:
             return _fail("Couldn't find that project. Try Refresh.")
@@ -391,7 +392,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         if not _isdir(project.path):
             return _fail(f"Folder not found: {project.path}")
         clean = cmd_safe(clean_chat_name(name))  # wt starts pwsh, which hands a claude.cmd shim to cmd.exe
-        self._start_tab(clean or project.name, project.path, ps_command(clean))
+        self._start_tab(clean or project.name, project.path, ps_command(clean, args_for(self._alert_settings(), options)))
         return _ok(f"Started a new {project.name} chat")
 
     def _open_folder(self, project_key: str) -> dict:

@@ -340,3 +340,11 @@ def test_rail_chats_is_one_general_switch_off_by_default():
     assert (e["section"], e["type"], e["default"], e["label"]) == ("General", "bool", False, "Show chats in the sidebar")
     assert e["help"] == "List each project's chats under it in the sidebar."
     assert cs.check("rail_chats", True) == "" and cs.check("rail_chats", "yes") != ""
+
+
+def test_page_layout_sends_the_read_only_shortcuts_list():
+    page = cs.page_layout({})
+    assert page["shortcuts"] == [dict(x) for x in cs.SHORTCUTS] and len(page["shortcuts"]) >= 10
+    assert next(s for s in page["sections"] if s["name"] == "Shortcuts")["entries"] == []
+    for x in page["shortcuts"]:
+        assert x["what"].strip() and x["where"].strip() and x["keys"] and all(k.strip() for k in x["keys"])

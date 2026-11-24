@@ -75,7 +75,7 @@ const cases = [
     await page.waitForSelector(".settings-page .ssec");
     same(await page.evaluate(() => CZ.getView()), "settings", "view");
     ok(await page.evaluate(() => document.getElementById("gpop") === null), "the old popover is gone");
-    same(await page.$$eval(".snavb", (e) => e.map((x) => x.textContent.trim())), ["General", "Chats", "Notifications", "Projects & Git", "About"], "sections");
+    same(await page.$$eval(".snavb", (e) => e.map((x) => x.textContent.trim())), ["General", "Chats", "Notifications", "Projects & Git", "Shortcuts", "About"], "sections");
     same(await page.evaluate(() => document.activeElement.id), "set-h", "focus is on the heading");
     same(await page.$eval("#gear", (e) => e.getAttribute("aria-pressed")), "true", "gear pressed");
     await page.click("#gear");
@@ -105,6 +105,17 @@ const cases = [
     same(await page.$$eval("[data-sset-open]", (e) => e.map((x) => x.textContent.trim())), ["Open folder", "Open log"], "buttons");
     await page.click('[data-sset-open="log"]');
     await page.waitForFunction(() => document.getElementById("toast").textContent.includes("log"));
+  } },
+  { name: "settings: the Shortcuts section lists the keys as kbd chips and search matches their keys and words", async run({ page }) {
+    await page.click("#gear");
+    await page.click('[data-sset-nav="shortcuts"]');
+    ok(await page.locator("#set-sec-shortcuts kbd").count() >= 10, "kbd chips");
+    ok(await page.locator("#set-sec-shortcuts input, #set-sec-shortcuts button").count() === 0, "read-only");
+    await page.fill("#set-q", "ctrl+k");
+    same(await page.$$eval(".snavb:not([hidden])", (e) => e.map((x) => x.textContent.trim())), ["Shortcuts"], "nav");
+    ok(await page.locator("#set-sec-shortcuts .srow:not([hidden])").count() === 1, "one row for Ctrl+K");
+    await page.fill("#set-q", "middle");
+    ok((await page.$eval("#set-sec-shortcuts .srow:not([hidden])", (e) => e.textContent)).includes("Close the tab"), "middle-click row");
   } },
   { name: "settings: search filters by label and help, hides empty sections, and says when nothing matches", async run({ page }) {
     await page.click("#gear");

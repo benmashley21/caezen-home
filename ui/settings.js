@@ -82,9 +82,20 @@
       row("log", "Log file", a.log_file || "", open("log", "Open log"));
   }
 
-  const sectionRows = (s, a) => (s.name === "About" ? aboutRows(a) : s.entries.map((e) => (e.type === "choice" ? choiceRow(e) : switchRow(e))).join(""));
+  // Shortcuts: read-only, from the app's own list (SHORTCUTS in caezen_settings.py). Search matches the words and the keys.
+  function shortcutRows(list) {
+    const chips = (k) => k.split("+").map((x) => `<kbd>${esc(x)}</kbd>`).join("+");
+    return (list || []).map((x, i) => {
+      const text = textOf(x.what, x.where, x.keys.join(" "), x.keys.join(" ").replace(/\+/g, " "));
+      return `<div class="srow sshort" data-setting-row="shortcut-${i}" data-text="${esc(text)}"${matches(text) ? "" : " hidden"}>
+        <div class="stext"><span class="slabel">${esc(x.what)}</span><p class="shelp">${esc(x.where)}</p></div>
+        <span class="skeys">${x.keys.map(chips).join('<span class="sor">or</span>')}</span></div>`;
+    }).join("");
+  }
+
+  const sectionRows = (s, d) => (s.name === "About" ? aboutRows(d.about) : s.name === "Shortcuts" ? shortcutRows(d.shortcuts) : s.entries.map((e) => (e.type === "choice" ? choiceRow(e) : switchRow(e))).join(""));
   function visibleCount(s) {
-    const html = sectionRows(s, state.data.about);
+    const html = sectionRows(s, state.data);
     return (html.match(/data-setting-row=/g) || []).length - (html.match(/data-text="[^"]*" hidden/g) || []).length;
   }
 
@@ -100,7 +111,7 @@
     const first = sections.find((x) => x.shown);
     const nav = sections.map(({ s, shown }) => `<button class="snavb" type="button" data-sset-nav="${slug(s.name)}"${first && first.s === s ? ' aria-current="true"' : ""}${shown ? "" : " hidden"}>${esc(s.name)}</button>`).join("");
     const body = sections.map(({ s, shown }) => `<section class="ssec" id="set-sec-${slug(s.name)}" data-sset-sec="${slug(s.name)}" aria-labelledby="set-sec-${slug(s.name)}-h"${shown ? "" : " hidden"}>
-        <h3 id="set-sec-${slug(s.name)}-h">${esc(s.name)}</h3><div class="srows">${sectionRows(s, d.about)}</div></section>`).join("");
+        <h3 id="set-sec-${slug(s.name)}-h">${esc(s.name)}</h3><div class="srows">${sectionRows(s, d)}</div></section>`).join("");
     return `<div class="settings-page">${head}<div class="sbody"><nav class="snav" aria-label="Settings sections">${nav}</nav>
       <div class="ssections">${body}<p class="note snone" id="set-none"${sections.some((x) => x.shown) ? " hidden" : ""}>No settings match “${esc(state.q)}”.</p></div></div></div>`;
   }

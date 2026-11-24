@@ -52,7 +52,7 @@ def fingerprint(folder: Path) -> str:
 def code_version(folder: Path, run=subprocess.run) -> str:
     """git HEAD of the app folder; the file fingerprint when git or the checkout is missing."""
     try:
-        done = run(["git", "-C", str(folder), "rev-parse", "HEAD"], capture_output=True, text=True, timeout=5, **QUIET)
+        done = run(["git", "-C", str(folder), "rev-parse", "HEAD"], timeout=5, **QUIET)  # QUIET already captures text output
         text = (done.stdout or "").strip()
         if done.returncode == 0 and text:
             return text
@@ -79,9 +79,12 @@ class UpdateActions:
         return code_version(getattr(self, "_update_folder", None) or APP_DIR, run)
 
     def _start_update_watch(self) -> None:  # underscore: not published to the page
-        """Records the code version this window started with. Called once at start-up."""
-        with self._update_lock_():
-            self._update_start = self._update_version()
+        """Records the code version this window started with. Called once at start-up; never stops the app starting."""
+        try:
+            with self._update_lock_():
+                self._update_start = self._update_version()
+        except Exception:  # the banner is a nicety: no version means no banner, never a failed start
+            log.exception("update watch: could not read the code version")
 
     def update_status(self) -> dict:
         """{updated, from, to}: has the code on disk changed since this window started? Cached for 30 s; never raises."""

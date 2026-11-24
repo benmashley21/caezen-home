@@ -198,10 +198,12 @@ const CZReopen = (() => {
   }
 
   // The page data (projects, chats) arrives a moment after the scripts run; adopted tabs need it for their colour.
-  // app.js starts with empty lists, so "loaded" means something is in them (a machine with neither waits the full 5 s).
+  // app.js signals when its first load has finished, so a machine with no projects or chats doesn't wait.
   async function dataReady() {
     const loaded = () => { const d = CZ.getData(); return !!d && ((d.projects || []).length > 0 || (d.chats || []).length > 0); };
-    for (let i = 0; i < 100 && !loaded(); i += 1) await sleep(50);
+    if (loaded()) return;
+    if (CZ.dataLoaded) { await Promise.race([CZ.dataLoaded(), sleep(5000)]); return; }  // app.js settles it after the first load
+    for (let i = 0; i < 100 && !loaded(); i += 1) await sleep(50);  // older app.js without the signal
   }
 
   // A menu or popover is open, or something other than the page itself has the keyboard.

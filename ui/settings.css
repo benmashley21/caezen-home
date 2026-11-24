@@ -33,12 +33,12 @@
 .sradios { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px }
 .sopt { display: flex; align-items: center; gap: 7px; cursor: pointer }
 .sabout .btn { flex: none }
-.sw { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 36px; height: 20px; margin: 0; border-radius: 10px; border: 1px solid var(--ink-3); background: var(--line); cursor: pointer; transition: background .15s, border-color .15s }
-.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink-3); transition: transform .15s, background .15s }
-.sw:checked { background: var(--accent); border-color: var(--accent) }
-.sw:checked::after { transform: translateX(16px); background: var(--accent-ink) }
-.sw:disabled { opacity: .5; cursor: default }
-@media (prefers-reduced-motion: reduce) { .sw, .sw::after { transition: none } }
+input.sw { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 36px; height: 20px; margin: 0; border-radius: 10px; border: 1px solid var(--ink-3); background: var(--line); cursor: pointer; transition: background .15s, border-color .15s }
+input.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink-3); transition: transform .15s, background .15s }
+input.sw:checked { background: var(--accent); border-color: var(--accent) }
+input.sw:checked::after { transform: translateX(16px); background: var(--accent-ink) }
+input.sw:disabled { opacity: .5; cursor: default }
+@media (prefers-reduced-motion: reduce) { input.sw, input.sw::after { transition: none } }
 @media (max-width: 900px) {
   .sbody { grid-template-columns: minmax(0, 1fr); gap: 10px }
   .snav { position: static; flex-direction: row; flex-wrap: wrap }

@@ -16,6 +16,7 @@
     const snap = window.CAEZEN_SNAPSHOT || {};
     if (!snap.settings_page) return { ok: false, message: "No preview data: the snapshot has no settings_page." };
     const d = JSON.parse(JSON.stringify(snap.settings_page));
+    if (snap.theme) d.sections.forEach((sec) => sec.entries.forEach((e) => { if (e.key === "theme") e.value = snap.theme; }));
     if (snap.reopen_mode) d.sections.forEach((sec) => sec.entries.forEach((e) => { if (e.key === "reopen_mode") e.value = snap.reopen_mode; }));
     return d;
   }
@@ -247,6 +248,7 @@
     if (r && r.ok) {
       entry.value = key === "start_with_windows" ? !!r.enabled : r.value;
       paint(key, entry.value);
+      if (key === "theme") CZTheme.apply(entry.value);  // live, no restart
       status("Saved");
       return;
     }

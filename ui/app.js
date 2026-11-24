@@ -5,19 +5,12 @@ const CZ = (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  const COLLAPSED_KEY = "caezen.railCollapsed";
 
   let data = { projects: [], chats: [], live: {}, suggestions: [], now: Date.now() };
   let view = "home", query = "", toastT = 0, archivedOpen = false, projTab = "chats";
-  // Rail projects the user has folded up. Kept in memory, and in localStorage when the browser allows it.
-  const collapsed = new Set(readCollapsed());
-  function readCollapsed() {
-    try { const v = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || "[]"); return Array.isArray(v) ? v : []; }
-    catch (e) { return []; }
-  }
-  function saveCollapsed() {
-    try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed])); } catch (e) { /* in-memory only */ }
-  }
+  // Rail projects the user has folded up. The app remembers them across restarts (prefs.js); start() loads them.
+  const collapsed = new Set(CZPrefs.get("collapsed"));
+  const saveCollapsed = () => { CZPrefs.set("collapsed", [...collapsed]); };
   // Project order: custom (projects.json), recent activity, or A–Z. The app always opens on Custom, the user's own
   // arrangement; another order picked from the Projects ⋯ menu lasts until the window closes.
   const DEFAULT_SORT = "custom";
@@ -477,9 +470,11 @@ const CZ = (() => {
   }
   // Start once the other page scripts have run, so CZ.term exists before the first render.
   const start = () => {
-    if (isApp()) load(false);
-    else if (window.CAEZEN_SNAPSHOT) load(false);
-    else window.addEventListener("pywebviewready", () => load(false));
+    CZPrefs.ready().then(() => {  // the saved folds first, so the first render already has them (waits for the app)
+      collapsed.clear();
+      CZPrefs.get("collapsed").forEach((k) => collapsed.add(k));
+      load(false);
+    });
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();

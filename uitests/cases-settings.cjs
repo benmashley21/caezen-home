@@ -66,7 +66,7 @@ const cases = [
     await page.reload();
     await page.click("#gear");
     await page.waitForSelector(".settings-page fieldset.schoice");
-    same(await page.locator("fieldset.schoice input:checked").evaluateAll((e) => e.map((x) => x.value)), ["ask"], "selected mode");
+    same(await page.locator("input[data-setting='reopen_mode']:checked").evaluateAll((e) => e.map((x) => x.value)), ["ask"], "selected mode");
   } },
   { name: "settings: the gear opens the Settings page with its sections listed, focus on the heading, and the gear toggles back", async run({ page }) {
     await page.click("#rail .ritem >> nth=1");

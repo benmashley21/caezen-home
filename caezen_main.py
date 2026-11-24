@@ -25,7 +25,7 @@ from caezen_term_server import TermServer
 from caezen_variant import VariantError, parse_variant
 from caezen_win import (
     ICON_PATH, LOG_PATH, _on_loaded, _on_shown, claim_single_instance, set_app_user_model_id, setup_logging,
-    window_background,
+    ui_uri, window_background,
 )
 
 log = logging.getLogger("caezen_app")
@@ -80,10 +80,11 @@ def main(argv: list = None) -> int:
     api.warm_version()  # git describe for the Settings page, off the UI thread
     api._start_alerts(_no_toast if variant.is_variant else ToastNotifier(ICON_PATH).show)  # 30 s job poll, usage toasts
     where = {"x": OFFSCREEN[0], "y": OFFSCREEN[1], "focus": False} if smoke else {}  # never steals focus
+    theme = api._alert_settings().get("theme", "system")  # applied by ui/theme.js before the first paint
     window = webview.create_window(
-        variant.title, UI_PATH.as_uri(), js_api=api,
+        variant.title, ui_uri(UI_PATH.as_uri(), theme), js_api=api,
         width=1200, height=800, min_size=(760, 520), resizable=True,
-        background_color=window_background(), **where,
+        background_color=window_background(theme), **where,
     )
     if smoke:
         Smoke(window, smoke[0], smoke[1])

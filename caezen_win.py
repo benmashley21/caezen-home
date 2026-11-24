@@ -102,8 +102,18 @@ def _on_shown(window, title: str = WINDOW_TITLE) -> None:
         log.exception("could not set the window icon")
 
 
-def window_background() -> str:
-    """Matches the page's own background so the window does not flash the wrong colour."""
+def ui_uri(base: str, theme: str) -> str:
+    """The page address, carrying a light or dark choice so ui/theme.js can apply it before the first paint (the
+    page can't ask the app yet, and WebView2 keeps no storage between runs)."""
+    return f"{base}?theme={theme}" if theme in ("light", "dark") else base
+
+
+def window_background(theme: str = "system") -> str:
+    """Matches the page's own background so the window does not flash the wrong colour. A chosen theme wins over Windows'."""
+    if theme == "light":
+        return LIGHT_BG
+    if theme == "dark":
+        return DARK_BG
     try:
         import winreg
         key = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"

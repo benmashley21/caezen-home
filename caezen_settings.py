@@ -19,6 +19,10 @@ TYPES = ("bool", "choice", "startup")
 VARIANT_REASON = "Set by the main Caezen Home window."
 
 SETTINGS = [
+    {"key": "theme", "section": "General", "label": "Theme",
+     "help": "Light or dark. Match Windows follows your Windows app mode.",
+     "type": "choice", "default": "system", "variants": True,
+     "choices": [("system", "Match Windows"), ("light", "Light"), ("dark", "Dark")]},
     {"key": "start_with_windows", "section": "General", "label": "Start Caezen Home when I sign in",
      "help": "Adds a shortcut to your Startup folder. Turn it off to remove it.",
      "type": "startup", "default": False, "variants": False},

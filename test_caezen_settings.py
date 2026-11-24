@@ -33,7 +33,7 @@ def test_every_entry_is_complete():
 
 
 def test_defaults_and_old_names_derive_from_the_registry():
-    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "ask_chat_name": True, "needs_input": True, "finished": True, "usage": True, "git_fetch": True}
+    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "ask_chat_name": True, "needs_input": True, "finished": True, "usage": True, "git_fetch": True, "theme": "system"}
     assert caezen_alerts.DEFAULT_SETTINGS is cs.DEFAULT_SETTINGS
     assert caezen_alerts.REOPEN_MODES == cs.REOPEN_MODES == ("auto", "ask", "off")
     assert "start_with_windows" not in cs.DEFAULT_SETTINGS  # it is the Startup shortcut, not a stored value

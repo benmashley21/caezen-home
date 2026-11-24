@@ -217,14 +217,14 @@ def test_a_bar_without_a_number_is_skipped():
 
 def test_missing_settings_file_gives_the_defaults(tmp_path):
     assert load_settings(tmp_path / "settings.json") == DEFAULT_SETTINGS
-    assert DEFAULT_SETTINGS == {"needs_input": True, "finished": True, "usage": True, "git_fetch": True, "reopen_mode": "auto", "ask_chat_name": True}
+    assert DEFAULT_SETTINGS == {"needs_input": True, "finished": True, "usage": True, "git_fetch": True, "reopen_mode": "auto", "ask_chat_name": True, "theme": "system"}
 
 
 def test_settings_round_trip_through_the_file(tmp_path):
     path = tmp_path / "settings.json"
     save_settings(path, {"needs_input": False, "finished": True, "usage": False})
 
-    assert load_settings(path) == {"needs_input": False, "finished": True, "usage": False, "git_fetch": True, "reopen_mode": "auto", "ask_chat_name": True}
+    assert load_settings(path) == {"needs_input": False, "finished": True, "usage": False, "git_fetch": True, "reopen_mode": "auto", "ask_chat_name": True, "theme": "system"}
     assert json.loads(path.read_text(encoding="utf-8"))["usage"] is False
 
 
@@ -352,7 +352,7 @@ def test_settings_saved_through_the_poller_are_read_back(tmp_path):
     alerts, _ = make_alerts(tmp_path, FakeLive(None))
 
     assert alerts.save({"finished": False})["finished"] is False
-    assert alerts.settings() == {"needs_input": True, "finished": False, "usage": True, "git_fetch": True, "reopen_mode": "auto", "ask_chat_name": True}
+    assert alerts.settings() == {"needs_input": True, "finished": False, "usage": True, "git_fetch": True, "reopen_mode": "auto", "ask_chat_name": True, "theme": "system"}
 
 
 def test_dismissing_a_finished_chat_removes_it_from_the_board(tmp_path):

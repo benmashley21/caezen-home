@@ -26,6 +26,7 @@ AZURE_HOSTS = ("dev.azure.com", "ssh.dev.azure.com")
 QUIET = {  # a GUI app has no console, so keep git and gh from flashing one up
     "capture_output": True, "text": True, "encoding": "utf-8", "errors": "replace", "check": False,
     "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    "stdin": subprocess.DEVNULL,  # never the app's own: after a terminal tab ends it can be a closed handle (WinError 6)
 }
 
 

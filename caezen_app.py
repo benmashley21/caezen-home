@@ -220,7 +220,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
 
     def _empty(self, message: str) -> dict:
         return {"ok": False, "message": message, "projects": [], "chats": [], "live": {},
-                "suggestions": [], "needs": [], "now": self._now(), "variant": self._variant}
+                "suggestions": [], "needs": [], "now": self._now(), "variant": self._variant, "scan_failed": True}
 
     def _payload(self, projects: list, snap: Snapshot) -> dict:
         overrides, err = load_overrides(self._assign_path)
@@ -243,6 +243,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             "needs": self._needs(),
             "now": self._now(),
             "variant": self._variant,
+            "scan_failed": snap.scan_failed,  # the page asks again soon instead of waiting for the 30 s poll
         }
 
     def _git_facts(self, p: Project) -> dict:

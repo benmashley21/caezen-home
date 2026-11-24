@@ -122,12 +122,12 @@ const CZ = (() => {
         ? `<button class="caret" type="button" data-toggle="${p.key}" aria-expanded="${open}" aria-label="${open ? "Fold" : "Unfold"} ${esc(p.name)}">${ic("chev")}</button>`
         : `<span class="caret-sp" aria-hidden="true"></span>`;
       const row = `<div class="trow" style="--d:${Math.min(depth, 5)}"${CZRail.rowAttrs(p, sortMode)}>${caret}<button class="ritem${p.total_chats ? "" : " idle"}" type="button" data-view="${p.key}" style="--c:${p.color}" aria-current="${view === p.key}"><span class="dot"></span><span class="nm">${esc(p.name)}</span><span class="need-dot" data-dot="${p.key}" hidden></span><span class="ct">${p.total_chats || ""}</span></button>${CZRail.moreBtn(p, sortMode)}</div>`;
-      return row + (open ? treeRows(kids, shown, depth + 1) + CZRailChats.rows(p, own, depth) : "");
+      return row + (open ? CZRailChats.rows(p, own, depth) + treeRows(kids, shown, depth + 1) : "");
     }).join("");
   }
 
   function renderRail() {
-    const { act, idle, misc } = ordered();
+    const { act, idle, misc } = ordered(); CZRailChats.begin();
     const archived = archivedRoots();
     const notHidden = (c) => !c.hidden;
     const rail = $("rail");

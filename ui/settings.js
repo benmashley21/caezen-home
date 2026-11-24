@@ -294,5 +294,8 @@
     if (act) openPath(act.dataset.ssetOpen);
   });
 
-  CZ.settings = { page, open, back, toggle, escape };
+  // Another part of the page changed a setting: the switch follows (the rail Show chats menu item).
+  function sync(key, value) { const e = find(key); if (e) e.value = value; paint(key, value); }
+
+  CZ.settings = { page, open, back, toggle, escape, sync };
 })();

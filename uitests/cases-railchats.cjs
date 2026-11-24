@@ -12,7 +12,7 @@ const chatsUnder = (s, key) => { const out = []; for (let i = s.indexOf(key) + 1
 const expectIds = (fixture, project) => fixture.chats.filter((c) => c.project === project && !c.archived)
   .sort((a, b) => (b.pinned - a.pinned) || (b.mtime - a.mtime)).map((c) => c.id);
 const rowState = (page, id) => page.$eval(`#rail [data-railchat="${id}"]`, (b) => ({
-  text: b.textContent.trim(), title: b.title, current: b.getAttribute("aria-current"),
+  text: b.querySelector(".nm").textContent.trim(), title: b.title, icon: !!b.querySelector("svg.i"), current: b.getAttribute("aria-current"),
   dot: !b.querySelector(".need-dot").hidden, spin: !!b.querySelector(".spin") }));
 const addChats = (page, n, project = "mid-site") => page.evaluate(([count, key]) => {
   const d = JSON.parse(JSON.stringify(CZ.getData()));
@@ -70,6 +70,77 @@ const cases = [
     ok(!s.includes("c08"), "an archived chat is in the rail");
     ok(s.indexOf("c04") > s.indexOf("alpha-api") && s.indexOf("c04") < s.indexOf("alpha-web"), "Alpha API's chats sit under it");
     same(chatsUnder(s, "mid-site")[0], "c02", "the pinned chat first");
+  } },
+  { name: "rail chats: a project's own chats come before its sub-projects, with a chat icon so a chat is not taken for one", async run({ page }) {
+    await on(page);
+    await page.evaluate(() => {
+      const d = CZ.getData();
+      d.chats.push({ id: "c97", title: "Alpha API", mtime: d.now, msgs: 1, cwd: "C:/Fixture", project: "alpha-group", pinned: false, archived: false, job: null });
+      CZ.render();
+    });
+    const s = await seq(page);
+    same(s.slice(s.indexOf("alpha-group"), s.indexOf("alpha-group") + 3), ["alpha-group", "c97", "alpha-api"], "own chat, then sub-project");
+    ok((await rowState(page, "c97")).icon, "the chat row has an icon");
+    same(await page.locator('#rail [data-view="alpha-api"] svg.i').count(), 0, "a sub-project row has no chat icon");
+    same(await page.evaluate(() => [document.querySelector('#rail [data-railchat="c97"]'), document.querySelector('#rail [data-view="alpha-api"]')].map((e) => e.closest(".trow").style.getPropertyValue("--d"))), ["1", "1"], "indent");
+  } },
+  { name: "rail chats: the chat in front shows even past the 8-row cap, as the last row before +N more", async run({ page }) {
+    await on(page);
+    await addChats(page, 10);
+    await page.evaluate(() => CZ.openChat(CZ.getData().chats.find((c) => c.id === "x9")));
+    await page.waitForFunction(() => CZ.getView().startsWith("term:"));
+    const s = await seq(page);
+    const own = chatsUnder(s, "mid-site");
+    same([own.length, own[own.length - 1], s[s.indexOf("x9") + 1]], [8, "x9", "+more:mid-site"], "rows");
+    same(await page.$eval('#rail [data-railmore="mid-site"]', (b) => b.textContent.trim()), "+5 more", "label");
+    same((await rowState(page, "x9")).current, "true", "it is the current row");
+  } },
+  { name: "rail chats: the front chat's highlight is clearly different from the rail, light and dark", async run({ page }) {
+    await on(page);
+    await page.click('#rail [data-railchat="c06"]');
+    await page.waitForFunction(() => CZ.getView().startsWith("term:"));
+    await page.evaluate(() => { document.getElementById("shell").classList.add("rail-show"); });
+    for (const scheme of ["light", "dark"]) {
+      await page.emulateMedia({ colorScheme: scheme });
+      const r = await page.evaluate(() => {
+        const lum = (c) => { const [r, g, b] = c.match(/[\d.]+/g).map(Number).map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
+        const row = getComputedStyle(document.querySelector('#rail [data-railchat="c06"]')), rail = getComputedStyle(document.getElementById("rail"));
+        const a = lum(row.backgroundColor) + 0.05, b = lum(rail.backgroundColor) + 0.05;
+        return { ratio: Math.max(a, b) / Math.min(a, b), bar: row.boxShadow };
+      });
+      ok(r.ratio >= 1.15 && r.bar !== "none", `${scheme}: contrast ${r.ratio.toFixed(2)}, bar ${r.bar}`);
+    }
+  } },
+  { name: "rail chats: the Settings switch follows the Projects menu while Settings is open", async run({ page }) {
+    await page.click("#gear");
+    await page.waitForSelector('input[data-setting="rail_chats"]');
+    ok(!(await page.isChecked('input[data-setting="rail_chats"]')), "off at first");
+    await on(page);
+    ok(await page.isChecked('input[data-setting="rail_chats"]'), "the switch did not follow the menu");
+  } },
+  { name: "rail chats: a refused save puts the rows back and says why; the menu stays in step", async run({ page }) {
+    await page.evaluate(() => {
+      window.pywebview = { api: new Proxy({}, { get: (_, name) => async () => (name === "set_setting" ? { ok: false, message: "Could not save" } : null) }) };
+    });
+    await page.click("[data-railmenu]"); await clickItem(page, "Show chats");
+    await page.waitForFunction(() => { const t = document.getElementById("toast"); return !t.hidden && t.textContent.includes("Could not save"); });
+    same(await page.locator("#rail [data-railchat]").count(), 0, "rows after the refusal");
+    await page.click("[data-railmenu]");
+    same((await menu(page)).items.slice(-1), ["Show chats"], "menu item after the refusal");
+  } },
+  { name: "rail chats: a title with markup in it is shown as text", async run({ page }) {
+    const evil = '<img src=x onerror=alert(1)>"';
+    await page.evaluate((t) => { CZ.getData().chats.find((c) => c.id === "c06").title = t; }, evil);
+    await on(page);
+    const r = await rowState(page, "c06");
+    same([r.text, r.title], [evil, evil], "text and title attribute");
+    same(await page.locator("#rail img").count(), 0, "an element was injected");
+  } },
+  { name: "rail chats: a chat that needs you says so to a screen reader", async run({ page }) {
+    await page.evaluate(() => { CZ.getData().needs = [{ sid: "c06", kind: "needs_input", title: "x", at: 1 }]; });
+    await on(page);
+    ok((await page.$eval('#rail [data-railchat="c06"]', (b) => b.innerText)).includes("(needs you)"), "no (needs you) text");
+    ok(!(await page.$eval('#rail [data-railchat="c10"]', (b) => b.innerText)).includes("(needs you)"), "another row says it");
   } },
   { name: "rail chats: archived projects show their chats in the Archived list", async run({ page }) {
     await on(page);

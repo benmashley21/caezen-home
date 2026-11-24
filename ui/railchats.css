@@ -1,6 +1,9 @@
-/* Chat rows under a project in the rail (railchats.js). They reuse .trow and .ritem; only the size and colour differ. */
+/* Chat rows under a project in the rail (railchats.js). They reuse .trow and .ritem; the size, the chat icon and the
+   active highlight differ. The highlight is an accent tint plus a bar on the left, so it shows in both themes. */
 .rail .rchat { height: 24px; font-size: 12.5px; color: var(--ink-2) }
-.rail .rchat[aria-current="true"] { color: var(--ink) }
-.rail .rmore { color: var(--ink-3) }
+.rail .rchat > .i { width: 12px; height: 12px; flex: none; color: var(--ink-3) }
+.rail .rchat[aria-current="true"] { color: var(--ink); background: color-mix(in srgb, var(--accent) 20%, var(--side)); box-shadow: inset 3px 0 0 var(--accent) }
+.rail .rchat[aria-current="true"] > .i { color: var(--accent-text) }
+.rail .rmore { color: var(--ink-3); padding-left: 26px }
 .rail .rchat .spin { width: 9px; height: 9px; color: var(--amber, var(--ink-3)) }
 .rail .crow .caret-sp { height: 24px }

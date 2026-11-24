@@ -4,6 +4,7 @@
 data and never raises into JS. Data comes from caezen_data; actions start Windows Terminal
 tabs or Explorer with subprocess.Popen and do not wait for them.
 """
+import base64
 import logging
 import re
 import shutil
@@ -30,7 +31,7 @@ from caezen_app_settings import SettingsActions
 from caezen_app_startup import StartupActions
 from caezen_app_tasks import TaskActions
 from caezen_app_usage import UsageActions
-from caezen_chat_name import clean_chat_name, name_args, ps_quote
+from caezen_chat_name import clean_chat_name, cmd_safe, name_args, ps_command
 from caezen_chats import ChatError, chat_rows, load_state
 from caezen_data import (
     ASSIGN_FILE,
@@ -79,6 +80,14 @@ def _now_ms() -> int:
 
 def _isdir(path: str) -> bool:
     return bool(path) and Path(path).is_dir()
+
+
+def _command_args(command: str) -> list:
+    """pwsh arguments for a script. Only the plain `claude` goes as text: any script (it may carry a chat name) is sent as
+    -EncodedCommand, base64 of UTF-16, so wt.exe never sees a `;` or `"` of it."""
+    if command == "claude" or command.startswith("claude "):
+        return ["-Command", command]
+    return ["-EncodedCommand", base64.b64encode(command.encode("utf-16-le")).decode("ascii")]
 
 
 def _tab_title(title: str) -> str:
@@ -333,13 +342,17 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
                 raise ActionError(GROUP_MESSAGE)
             if not _isdir(project.path):
                 raise ActionError(f"Folder not found: {project.path}")
-            args, cwd, attached = name_args(name), project.path, False
-            title = clean_chat_name(name) or project.name
+            args, cwd, attached, title = [], project.path, False, project.name
         else:
             raise ActionError("Unknown terminal kind.")
         claude = self._claude_path or shutil.which("claude")
         if not claude:
             raise ActionError("claude was not found on PATH.")
+        if kind == "new":
+            if claude.lower().endswith((".cmd", ".bat")):  # an npm shim runs through cmd.exe
+                name = cmd_safe(clean_chat_name(name))
+            args = name_args(name)
+            title = clean_chat_name(name) or project.name
         try:
             session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident)
         except Exception as exc:
@@ -376,8 +389,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         if not _isdir(project.path):
             return _fail(f"Folder not found: {project.path}")
         clean = clean_chat_name(name)
-        command = "claude -n " + ps_quote(clean) if clean else "claude"
-        self._start_tab(clean or project.name, project.path, command)
+        self._start_tab(clean or project.name, project.path, ps_command(clean))
         return _ok(f"Started a new {project.name} chat")
 
     def _open_folder(self, project_key: str) -> dict:
@@ -439,7 +451,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def _start_tab(self, title: str, cwd: str, command: str) -> None:
         argv = [
             "wt.exe", "-w", "0", "nt", "--title", _tab_title(title), "--suppressApplicationTitle",
-            "-d", cwd, "pwsh", "-NoLogo", "-NoExit", "-Command", command,
+            "-d", cwd, "pwsh", "-NoLogo", "-NoExit", *_command_args(command),
         ]
         self._launch(argv, cwd=self._trusted(cwd))
 

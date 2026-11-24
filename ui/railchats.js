@@ -44,7 +44,7 @@ const CZRailChats = (() => {
     if (front >= CAP) shown = [...shown.slice(0, CAP - 1), chats[front]];  // the chat in front is never hidden by the cap
     const list = shown.map((c) => {
       const l = c0.live[c.id];
-      return `<div class="trow crow" ${pad}><span class="caret-sp" aria-hidden="true"></span><button class="ritem rchat" type="button" data-railchat="${c.id}" data-open="${c.id}" title="${CZ.esc(c.title)}" aria-current="${c.id === c0.active}">` +
+      return `<div class="trow crow" ${pad} draggable="true" data-dragchat="${c.id}"><span class="caret-sp" aria-hidden="true"></span><button class="ritem rchat" type="button" data-railchat="${c.id}" data-open="${c.id}" title="${CZ.esc(c.title)}" aria-current="${c.id === c0.active}">` +
         `${CZ.ic("chat")}<span class="nm">${CZ.esc(c.title)}</span>${l && l.status === "busy" ? `<span class="spin" aria-hidden="true"></span><span class="sr">(working)</span>` : ""}` +
         `<span class="need-dot"${c0.needs.has(c.id) ? "" : " hidden"}><span class="sr">(needs you)</span></span></button></div>`;
     });

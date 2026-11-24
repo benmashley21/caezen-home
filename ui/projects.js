@@ -232,6 +232,9 @@
     return p && p.color ? p.color : "";
   }
 
+  // Every sub-project under key, at any depth.
+  const subKeys = (key) => CZ.tree.subtreeKeys(key).filter((k) => k !== key);
+
   function openDialog(opts) {
     editKey = opts.key || null;
     locTouched = false;
@@ -255,6 +258,9 @@
     syncFolderName();
     clearErrors();
     setColour(opts.color || parentColour() || PRESETS[0]);  // a new sub-project starts in its parent's colour
+    // Editing a project with sub-projects offers to give them all this colour too (off unless ticked).
+    $("pf-cascade").checked = false;
+    $("pf-cascade-row").hidden = !(editKey && subKeys(editKey).length);
     layout();
     if (adding() && mode === "existing") checkExisting();
     if (!dlg.open) dlg.showModal();
@@ -323,12 +329,21 @@
         : await papi.add(name, path, hex, keywords, creating(), initGit, parent);
     }
     if (!r || !r.ok) return showError(r && r.message);
+    const said = r.message;  // the toast names the project saved, not the last sub-project
+    let cascaded = 0, failed = 0;
+    if (editKey && !$("pf-cascade-row").hidden && $("pf-cascade").checked) {
+      for (const k of subKeys(editKey)) {  // one save each, through the same edit path as the dialog
+        const s = await papi.edit(k, { color: hex });
+        if (s && s.ok) { cascaded++; r = s; } else failed++;
+      }
+    }
 
     dlg.close();
     CZ.setData(r.data);
     if (adding() && r.key) CZ.setView(r.key);
     CZ.render();
-    CZ.toast(moved ? moved.message : r.message);
+    const extra = cascaded || failed ? ` · ${cascaded} sub-project${cascaded === 1 ? "" : "s"} recoloured${failed ? `, ${failed} not` : ""}` : "";
+    CZ.toast((moved ? moved.message : said) + extra);
   }
 
   // ----- archive, suggestions -----

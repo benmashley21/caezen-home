@@ -30,6 +30,7 @@ from caezen_app_search import SearchActions
 from caezen_app_settings import SettingsActions
 from caezen_app_startup import StartupActions
 from caezen_app_tasks import TaskActions
+from caezen_app_ui_state import UiStateActions
 from caezen_app_usage import UsageActions
 from caezen_chat_name import clean_chat_name, cmd_safe, name_args, ps_command
 from caezen_chats import ChatError, chat_rows, load_state
@@ -37,6 +38,7 @@ from caezen_data import (
     ASSIGN_FILE,
     CHAT_STATE_FILE,
     CLAUDE_PROJECTS,
+    DATA_DIR,
     APP_DIR,
     ConfigError,
     Project,
@@ -53,6 +55,7 @@ from caezen_model_mix import ModelMix
 from caezen_projects import APPS_ROOT, ProjectError, ProjectStore
 from caezen_projects import suggestions as find_suggestions
 from caezen_startup import Startup
+from caezen_ui_state import UiState, path_for
 from caezen_tasks import GROUP_MESSAGE
 from caezen_term import TermManager
 from caezen_tree import tree_fields
@@ -125,7 +128,7 @@ def _project_json(p: Project) -> dict:
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
           ChatActions, AgentActions, AgentWriteActions, AlertActions, TaskActions, RelocateActions, FormatActions,
-          OpenTabActions, SettingsActions):
+          OpenTabActions, SettingsActions, UiStateActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
@@ -133,7 +136,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
                  memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None,
                  move_roots=None, usage_monitor: UsageMonitor = None, mix: ModelMix = None,
                  chat_state_path: Path = CHAT_STATE_FILE, claude_run=subprocess.run, sync=None,
-                 health: HealthCache = None, startup: Startup = None, variant: str = ""):
+                 health: HealthCache = None, startup: Startup = None, variant: str = "", ui_state_path: Path = None):
         self._snapshot_loader = snapshot_loader
         self._sync = sync  # caezen_sync.CaezenSync: shares the data with the claude-memory copy; None in tests
         self._projects_loader = projects_loader
@@ -162,6 +165,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._health.auto_fetch = self._git_fetch_on
         self._startup = startup or Startup()  # the Startup shortcut; a session with none cannot change it
         self._variant = variant  # "" for the main window; the page hides what a variant leaves out
+        self._ui_state = UiState(ui_state_path or path_for(DATA_DIR, variant))  # folded projects, usage meter style
 
     # ----- data -----
 

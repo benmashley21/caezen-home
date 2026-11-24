@@ -29,6 +29,7 @@ from caezen_app_search import SearchActions
 from caezen_app_startup import StartupActions
 from caezen_app_tasks import TaskActions
 from caezen_app_usage import UsageActions
+from caezen_chat_name import clean_chat_name, name_args, ps_quote
 from caezen_chats import ChatError, chat_rows, load_state
 from caezen_data import (
     ASSIGN_FILE,
@@ -239,8 +240,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def open_chat(self, chat_id: str) -> dict:
         return self._guarded(self._open_chat, chat_id)
 
-    def new_chat(self, project_key: str) -> dict:
-        return self._guarded(self._new_chat, project_key)
+    def new_chat(self, project_key: str, name: str = "") -> dict:
+        return self._guarded(self._new_chat, project_key, name)
 
     def open_folder(self, project_key: str) -> dict:
         return self._guarded(self._open_folder, project_key)
@@ -248,8 +249,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def move_chat(self, chat_id: str, project_key: str) -> dict:
         return self._guarded(self._move_chat, chat_id, project_key)
 
-    def term_open(self, kind: str, ident: str) -> dict:
-        return self._guarded(self._term_open, kind, ident)
+    def term_open(self, kind: str, ident: str, name: str = "") -> dict:
+        return self._guarded(self._term_open, kind, ident, name)
 
     def term_close(self, session_id: str) -> dict:
         return self._guarded(self._term_close, session_id)
@@ -318,7 +319,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._start_tab(title, cwd, "claude " + " ".join(args))
         return _ok(f"Opened “{title}” in a new tab")
 
-    def _term_open(self, kind: str, ident: str) -> dict:
+    def _term_open(self, kind: str, ident: str, name: str = "") -> dict:
         if self._terms is None:
             raise ActionError("The terminal is not available in this session.")
         if kind == "chat":
@@ -331,7 +332,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
                 raise ActionError(GROUP_MESSAGE)
             if not _isdir(project.path):
                 raise ActionError(f"Folder not found: {project.path}")
-            args, cwd, title, attached = [], project.path, project.name, False
+            args, cwd, attached = name_args(name), project.path, False
+            title = clean_chat_name(name) or project.name
         else:
             raise ActionError("Unknown terminal kind.")
         claude = self._claude_path or shutil.which("claude")
@@ -364,7 +366,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             return _fail("The terminal server is not running.")
         return {"ok": True, "message": "", "port": self._term_server.port, "token": self._term_server.token}
 
-    def _new_chat(self, project_key: str) -> dict:
+    def _new_chat(self, project_key: str, name: str = "") -> dict:
         project = self._project(project_key)
         if project is None:
             return _fail("Couldn't find that project. Try Refresh.")
@@ -372,7 +374,9 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             return _fail(GROUP_MESSAGE)
         if not _isdir(project.path):
             return _fail(f"Folder not found: {project.path}")
-        self._start_tab(project.name, project.path, "claude")
+        clean = clean_chat_name(name)
+        command = "claude -n " + ps_quote(clean) if clean else "claude"
+        self._start_tab(clean or project.name, project.path, command)
         return _ok(f"Started a new {project.name} chat")
 
     def _open_folder(self, project_key: str) -> dict:

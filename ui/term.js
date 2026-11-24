@@ -42,7 +42,10 @@
   // chat has a transcript and so a row in the data. Until then, or with no id, a new tab is no chat yet.
   const chatRow = (id) => ((CZ.getData() || {}).chats || []).find((c) => c.id === id);
   const chatExists = (id) => !!chatRow(id);
-  const chatIdOf = (t) => (t.kind === "chat" ? t.ident : t.kind === "new" && t.chatId && chatExists(t.chatId) ? t.chatId : null);
+  // A chat tab whose Claude moved to another conversation (/clear, /resume: relink() sets tab.chatId) counts as that one,
+  // and once it has a transcript, like a New chat tab; until then it is no chat yet, and not the one it was opened for.
+  const movedOn = (t) => t.kind === "chat" && !!t.chatId && t.chatId !== t.ident;
+  const chatIdOf = (t) => (t.kind === "chat" && !movedOn(t) ? t.ident : (t.kind === "new" || movedOn(t)) && t.chatId && chatExists(t.chatId) ? t.chatId : null);
 
   function snapshot() {
     const ids = [];
@@ -175,7 +178,7 @@
 
   // The live tab for a chat or project, if one is open: focusExisting callers show it rather than attach again.
   function tabFor(kind, ident) {
-    for (const tab of tabs.values()) if (!tab.ended && (tab.kind === kind && tab.ident === ident || kind === "chat" && chatIdOf(tab) === ident)) return tab;
+    for (const tab of tabs.values()) if (!tab.ended && (kind === "chat" ? chatIdOf(tab) === ident : tab.kind === kind && tab.ident === ident)) return tab;
     return null;
   }
 
@@ -256,7 +259,8 @@
     if (!tab) return;
     const meta = { title: tab.title, name: tab.name, options: tab.options, color: tab.color, projectKey: tab.projectKey };
     const chat = chatIdOf(tab);  // a New chat tab whose chat has begun comes back as that chat, not as another blank one
-    const kind = chat ? "chat" : tab.kind, ident = chat || tab.ident;
+    const blank = !chat && movedOn(tab);  // moved on to a conversation with no transcript yet: not the chat it was opened for, so a new chat
+    const kind = chat ? "chat" : blank ? "new" : tab.kind, ident = chat || (blank ? tab.projectKey : tab.ident);
     const at = order.indexOf(sid);
     discard(sid);
     const before = new Set(order);
@@ -444,18 +448,34 @@
   // Fresh data may hold the chat of a New chat tab for the first time: from then on the tab counts as that chat (the list to
   // reopen, the open-chat lookups). A linked tab also follows its chat to another project (Move to...): its colour and
   // projectKey change with it. True when a tab was linked or moved.
+  // The app follows each tab's claude to the conversation it is on now (data.term_chats: tab session id -> chat id). A tab whose
+  // claude switched (/clear, /resume) is relinked: the old chat is no longer its own, the new one is once it has a transcript.
+  function relink() {
+    const now = (CZ.getData() || {}).term_chats || {};
+    let n = 0;
+    for (const t of tabs.values()) {
+      const id = t.preview ? "" : now[t.sid];
+      if (!id || id === (t.chatId || (t.kind === "chat" ? t.ident : ""))) continue;
+      const was = chatIdOf(t);
+      t.chatId = id; t.linked = false; n += 1;
+      if (was && lastChat === was) lastChat = null;  // the link below puts the new one back if this tab is in front
+    }
+    return n > 0;
+  }
+
   function linkNew() {
     let linked = false, moved = false;
+    const relinked = relink();
     for (const t of tabs.values()) {
-      const chat = t.kind === "new" && !t.preview && t.chatId ? chatRow(t.chatId) : null;
+      const chat = (t.kind === "new" || movedOn(t)) && !t.preview && t.chatId ? chatRow(t.chatId) : null;
       if (!chat) continue;
       if (!t.linked) { t.linked = linked = true; if (active === t.sid) lastChat = t.chatId; }
       const project = ((CZ.getData() || {}).projects || []).find((p) => p.key === chat.project);
       if (project && chat.project !== t.projectKey) { t.projectKey = chat.project; t.color = project.color; moved = true; }
     }
-    if (linked) notifyChange("link");  // not the person's own change: see reopen.js changed()
+    if (linked || relinked) notifyChange("link");  // not the person's own change: see reopen.js changed()
     if (moved) renderTabs();
-    return linked || moved;
+    return linked || moved || relinked;
   }
 
   CZ.term = { order: () => order.slice(), chatOf: (sid) => (tabs.has(sid) ? chatIdOf(tabs.get(sid)) : null), awaitingChat, linkNew, open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };

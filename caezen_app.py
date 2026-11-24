@@ -202,6 +202,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def _load_raw(self):
         projects = self._projects_loader()
         snap = self._snapshot_loader()
+        if snap.live_ok and self._terms is not None:
+            self._terms.relink(snap.interactive)  # a tab whose claude moved to another conversation (/clear, /resume) follows it
         snap = snap.keeping(self._loaded[1]) if self._loaded else snap  # a half that failed keeps what it had
         for err in snap.errors:
             log.warning("%s", err)
@@ -244,6 +246,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             "now": self._now(),
             "variant": self._variant,
             "scan_failed": snap.scan_failed,  # the page asks again soon instead of waiting for the 30 s poll
+            "term_chats": self._terms.chat_ids() if self._terms is not None else {},  # tab session id -> the chat its claude is on now
         }
 
     def _git_facts(self, p: Project) -> dict:
@@ -352,6 +355,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             raise ActionError("The terminal is not available in this session.")
         if kind == "chat":
             args, cwd, title, attached = self._chat_target(ident)
+            chat_id = "" if attached else ident  # a resumed chat is followed too, in case it moves on with /clear or /resume
         elif kind == "new":
             project = self._project(ident)
             if project is None:
@@ -361,13 +365,13 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             if not _isdir(project.path):
                 raise ActionError(f"Folder not found: {project.path}")
             args, cwd, attached, title = [], project.path, False, project.name
+            chat_id = ""
         else:
             raise ActionError("Unknown terminal kind.")
         claude = self._claude_path or shutil.which("claude")
         if not claude:
             raise ActionError("claude was not found on PATH.")
         picked = {}
-        chat_id = ""
         if kind == "new":
             if claude.lower().endswith((".cmd", ".bat")):  # an npm shim runs through cmd.exe
                 name = cmd_safe(clean_chat_name(name))

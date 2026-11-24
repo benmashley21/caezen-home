@@ -12,6 +12,8 @@ import time
 import uuid
 from collections import deque
 
+from caezen_procs import descendants, parent_map
+
 TERM_ENV = {"TERM": "xterm-256color", "COLORTERM": "truecolor"}
 DEFAULT_SIZE = (24, 80)  # rows, cols
 READ_SIZE = 4096
@@ -37,7 +39,8 @@ class Session:
         self.options = dict(options or {})  # the per-chat model / effort / mode picked in the New chat dialog
         self.name = name  # the name given to a new chat ("" when unnamed), kept apart from the title
         self.ident = ident  # the chat id or project key this tab was opened for
-        self.chat_id = chat_id  # a new chat's Claude session id (--session-id), so its transcript can be matched to the tab
+        self.chat_id = chat_id  # the Claude session id the tab is on (--session-id / --resume); TermManager.relink follows /clear and /resume
+        self.pid = getattr(proc, "pid", None)  # the process pywinpty started: Claude Code, or a shim that started it
         self.rows, self.cols = DEFAULT_SIZE  # the size the pty was last given, so a page that re-adopts the session can match it
         self.status = "running"
         self.exit_code = None
@@ -135,6 +138,42 @@ class TermManager:
             for s in sessions
         ]
 
+    def chat_ids(self) -> dict:
+        """{session id: the Claude session id it is on now} for each running tab that follows one (not an attached background chat)."""
+        with self._lock:
+            return {s.id: s.chat_id for s in self._sessions.values() if s.chat_id and s.status == "running" and not s.attached}
+
+    def relink(self, by_pid: dict, tree=None) -> dict:
+        """Points each running tab at the session its claude is on now. /clear and /resume start another conversation in the
+        same process, so the id the tab was opened with goes stale. by_pid is {claude pid: session id} from `claude agents`.
+        A tab matches by its pty pid, else by the one interactive claude below it (a shim in between); an unclear match
+        (none, or several that are not its own chat) leaves the tab alone. Returns {session id: (old, new)} for what changed.
+        tree(pid) -> the pids below it; by default the real process tree, read once per call and only if a tab needs it."""
+        if not by_pid:
+            return {}
+        parents = {}
+
+        def below_of(pid):
+            if tree is not None:
+                return tree(pid)
+            if not parents:
+                parents.update(parent_map())
+            return descendants(pid, parents)
+
+        with self._lock:
+            tabs = [s for s in self._sessions.values() if s.chat_id and s.status == "running" and not s.attached and s.pid]
+        moved = {}
+        for s in tabs:
+            now = by_pid.get(s.pid)
+            if now is None:
+                below = {by_pid[p] for p in below_of(s.pid) if p in by_pid}
+                now = next(iter(below)) if len(below) == 1 else (s.chat_id if s.chat_id in below else None)
+            if now and now != s.chat_id:
+                moved[s.id] = (s.chat_id, now)
+                s.chat_id = now
+                log.info("session %s moved from chat %s to %s", s.id, moved[s.id][0], now)
+        return moved
+
     def write(self, sid: str, data: str) -> bool:
         session = self.get(sid)
         if session is None or session.status == "ended":
@@ -164,9 +203,10 @@ class TermManager:
         return True
 
     def close_matching(self, kind: str, ident: str) -> int:
-        """Closes every session opened for this kind and chat id or project key. Returns how many were closed."""
+        """Closes every session opened for this kind and chat id or project key. Returns how many were closed.
+        A chat tab counts as the chat it is on now (it may have moved on with /clear or /resume), not the one it opened with."""
         with self._lock:
-            sids = [s.id for s in self._sessions.values() if s.kind == kind and s.ident == ident]
+            sids = [s.id for s in self._sessions.values() if s.kind == kind and ((s.chat_id or s.ident) if kind == "chat" else s.ident) == ident]
         for sid in sids:
             self.close(sid)
         return len(sids)

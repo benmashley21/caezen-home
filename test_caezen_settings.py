@@ -33,7 +33,7 @@ def test_every_entry_is_complete():
 
 
 def test_defaults_and_old_names_derive_from_the_registry():
-    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "needs_input": True, "finished": True, "usage": True, "git_fetch": True}
+    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "needs_input": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15"}
     assert caezen_alerts.DEFAULT_SETTINGS is cs.DEFAULT_SETTINGS
     assert caezen_alerts.REOPEN_MODES == cs.REOPEN_MODES == ("auto", "ask", "off")
     assert "start_with_windows" not in cs.DEFAULT_SETTINGS  # it is the Startup shortcut, not a stored value
@@ -55,10 +55,11 @@ def test_a_new_registry_entry_is_loaded_saved_and_validated(tmp_path, monkeypatc
 def test_check_refuses_unknown_keys_bad_values_and_the_startup_row():
     assert cs.check("nope", True)
     assert cs.check(None, True)
-    assert cs.check("usage", "yes") and cs.check("usage", 1)
+    assert cs.check("finished", "yes") and cs.check("finished", 1)
+    assert cs.check("usage_alerts", False) and cs.check("usage_alerts", "85") and cs.check("git_fetch_every", "7") and cs.check("reopen_limit", 8)
     assert cs.check("reopen_mode", "sometimes") and cs.check("reopen_mode", ["auto"])
     assert cs.check("start_with_windows", True)
-    assert cs.check("reopen_mode", "ask") == "" and cs.check("usage", False) == ""
+    assert cs.check("reopen_mode", "ask") == "" and cs.check("usage_alerts", "off") == ""
 
 
 def test_the_old_reopen_offer_toggle_still_migrates(tmp_path):
@@ -95,14 +96,14 @@ def test_settings_page_lays_out_every_entry_by_section(tmp_path):
     assert set(rows) == {e["key"] for e in cs.SETTINGS}
     assert rows["reopen_mode"]["value"] == "auto"
     assert rows["reopen_mode"]["choices"][1] == {"value": "ask", "label": "Ask me first"}
-    assert rows["usage"]["value"] is True
+    assert rows["usage_alerts"]["value"] == "80-95" and rows["git_fetch_every"]["value"] == "15" and rows["reopen_limit"]["value"] == "8"
     assert {"data_dir", "log_file", "variant", "version"} <= set(r["about"])
 
 
 def test_set_setting_saves_through_the_alerts_and_reads_back(tmp_path):
     api = make_api(tmp_path)
-    assert api.set_setting("usage", False) == {"ok": True, "message": "Saved", "key": "usage", "value": False}
-    assert api.alert_settings()["settings"]["usage"] is False
+    assert api.set_setting("usage_alerts", "off") == {"ok": True, "message": "Saved", "key": "usage_alerts", "value": "off"}
+    assert api.alert_settings()["settings"]["usage_alerts"] == "off"
     assert api.set_setting("reopen_mode", "ask")["value"] == "ask"
     assert page_entries(api)[1]["reopen_mode"]["value"] == "ask"
     assert load_settings(tmp_path / "settings.json")["reopen_mode"] == "ask"
@@ -111,7 +112,7 @@ def test_set_setting_saves_through_the_alerts_and_reads_back(tmp_path):
 def test_set_setting_rejects_bad_keys_and_values_without_saving(tmp_path):
     api = make_api(tmp_path)
     before = api.alert_settings()["settings"]
-    for key, value in [("nope", True), ("usage", "yes"), ("reopen_mode", "sometimes"), ("start_with_windows", True), ([], 1)]:
+    for key, value in [("nope", True), ("usage_alerts", "yes"), ("reopen_mode", "sometimes"), ("start_with_windows", True), ([], 1)]:
         r = api.set_setting(key, value)
         assert r["ok"] is False and r["message"], (key, value)
     assert api.alert_settings()["settings"] == before
@@ -122,12 +123,12 @@ def test_a_variant_window_cannot_change_what_the_registry_reserves(tmp_path, mon
     api._variant = "newlook"
     _, rows = page_entries(api)
     assert rows["start_with_windows"]["disabled_reason"] == VARIANT_REASON
-    assert "disabled_reason" not in rows["usage"]
-    assert api.set_setting("usage", False)["ok"] is True  # alert settings are shared and open to a variant
-    reserved = dict(cs.entry("usage"), variants=False)
-    monkeypatch.setitem(cs._BY_KEY, "usage", reserved)
-    assert api.set_setting("usage", True) == {"ok": False, "message": VARIANT_REASON}
-    assert api.alert_settings()["settings"]["usage"] is False
+    assert "disabled_reason" not in rows["usage_alerts"]
+    assert api.set_setting("usage_alerts", "off")["ok"] is True  # alert settings are shared and open to a variant
+    reserved = dict(cs.entry("usage_alerts"), variants=False)
+    monkeypatch.setitem(cs._BY_KEY, "usage_alerts", reserved)
+    assert api.set_setting("usage_alerts", "90") == {"ok": False, "message": VARIANT_REASON}
+    assert api.alert_settings()["settings"]["usage_alerts"] == "off"
 
 
 def test_the_startup_row_reports_the_shortcut(tmp_path, monkeypatch):
@@ -142,9 +143,9 @@ def test_the_startup_row_reports_the_shortcut(tmp_path, monkeypatch):
 
 
 def test_page_layout_is_pure_and_matches_the_cli():
-    page = cs.page_layout({"usage": False}, startup=(True, ""), variant="newlook", about={"version": "x"})
+    page = cs.page_layout({"usage_alerts": "off"}, startup=(True, ""), variant="newlook", about={"version": "x"})
     rows = {e["key"]: e for s in page["sections"] for e in s["entries"]}
-    assert rows["usage"]["value"] is False and rows["finished"]["value"] is True
+    assert rows["usage_alerts"]["value"] == "off" and rows["finished"]["value"] is True
     assert rows["start_with_windows"]["value"] is True and rows["start_with_windows"]["disabled_reason"] == VARIANT_REASON
     assert page["about"] == {"version": "x"}
     done = subprocess.run([sys.executable, str(Path(cs.__file__)), "--page"], capture_output=True, text=True, encoding="utf-8", timeout=30)
@@ -165,14 +166,15 @@ def test_ask_chat_name_is_one_registry_entry_and_comes_back_from_alert_settings(
 
 def test_the_save_path_itself_enforces_variants_and_real_bools(tmp_path, monkeypatch):
     api = make_api(tmp_path)
-    assert api.set_alert_settings({"usage": "false"})["settings"]["usage"] is True  # a string is not a bool: unchanged
-    assert api.set_alert_settings({"usage": 0})["settings"]["usage"] is True
+    assert api.set_alert_settings({"finished": "false"})["settings"]["finished"] is True  # a string is not a bool: unchanged
+    assert api.set_alert_settings({"finished": 0})["settings"]["finished"] is True
+    assert api.set_alert_settings({"usage_alerts": True})["settings"]["usage_alerts"] == "80-95"  # a bool is not a choice
     api._variant = "newlook"
-    assert api.set_alert_settings({"usage": False})["ok"] is True
-    monkeypatch.setitem(cs._BY_KEY, "usage", dict(cs.entry("usage"), variants=False))
-    r = api.set_alert_settings({"usage": True})
+    assert api.set_alert_settings({"usage_alerts": "off"})["ok"] is True
+    monkeypatch.setitem(cs._BY_KEY, "usage_alerts", dict(cs.entry("usage_alerts"), variants=False))
+    r = api.set_alert_settings({"usage_alerts": "90"})
     assert r["ok"] is False and r["message"] == VARIANT_REASON
-    assert api.alert_settings()["settings"]["usage"] is False
+    assert api.alert_settings()["settings"]["usage_alerts"] == "off"
 
 
 def test_start_with_windows_is_refused_in_a_variant_window(tmp_path):
@@ -186,11 +188,11 @@ def test_start_with_windows_is_refused_in_a_variant_window(tmp_path):
 
 def test_saving_keeps_keys_this_build_does_not_know(tmp_path):
     path = tmp_path / "s.json"
-    path.write_text('{"usage": false, "from_a_newer_build": {"a": 1}, "reopen_offer": false}', encoding="utf-8")
-    save_settings(path, {"finished": False})
+    path.write_text('{"usage": false, "git_fetch": false, "from_a_newer_build": {"a": 1}, "reopen_offer": false}', encoding="utf-8")
+    save_settings(path, {**load_settings(path), "finished": False})
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert saved["from_a_newer_build"] == {"a": 1} and saved["finished"] is False
-    assert saved["usage"] is True or saved["usage"] is False  # known keys still come from the registry
+    assert saved["usage_alerts"] == "off" and saved["git_fetch_every"] == "off"  # old keys are migrated into the new ones
 
 
 def test_the_version_is_read_once_and_warm_version_fills_it(tmp_path, monkeypatch):
@@ -312,7 +314,7 @@ def test_claude_labels_read_only_mode_model_and_effort_from_claude_code_settings
 
 def test_model_and_effort_are_registry_entries_in_chats_after_ask_chat_name():
     keys = [e["key"] for e in cs.SETTINGS if e["section"] == "Chats"]
-    assert keys[:2] == ["reopen_mode", "ask_chat_name"] and keys[2:] == ["chat_mode", "chat_model", "chat_effort"]
+    assert keys[:3] == ["reopen_mode", "reopen_limit", "ask_chat_name"] and keys[3:] == ["chat_mode", "chat_model", "chat_effort"]
     assert cs.choice_values(cs.entry("chat_model")) == ("claude", "fable", "opus", "sonnet", "haiku")
     effort = cs.entry("chat_effort")
     assert cs.choice_values(effort) == ("claude", "low", "medium", "high", "xhigh", "max", "ultracode")

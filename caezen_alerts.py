@@ -1,4 +1,4 @@
-"""Needs-you and usage alerts for Caezen Home: which background chats need the user, and when a usage bar crosses 80 or 95%.
+"""Needs-you and usage alerts for Caezen Home: which background chats need the user, and when a usage bar crosses the chosen lines (the usage_alerts setting).
 
 Watcher, NeedsBoard, UsageWatch and the settings functions are pure. Alerts, at the bottom, wires them to the
 live loader (`claude agents --json --all`), the usage reading and the toast, and runs the 30 s poll.
@@ -18,7 +18,8 @@ from caezen_settings import DEFAULT_SETTINGS, REOPEN_MODES, STORED, entry, valid
 log = logging.getLogger("caezen_alerts")
 NEEDS_STATES = ("blocked", "needs-input")
 DAY_SECONDS = 24 * 60 * 60
-USAGE_THRESHOLDS = (80, 95)
+USAGE_LEVELS = {"off": (), "90": (90,), "80-95": (80, 95), "70-90": (70, 90)}  # usage_alerts value -> percentages
+USAGE_THRESHOLDS = USAGE_LEVELS["80-95"]  # what the bars are tracked against while alerts are off (the pulse still shows)
 
 
 @dataclass(frozen=True)
@@ -116,7 +117,7 @@ class UsageWatch:
         self._sent = set()  # (window key, resets_at, threshold)
         self._baselined = False
 
-    def observe(self, windows: list) -> list:
+    def observe(self, windows: list, thresholds=USAGE_THRESHOLDS) -> list:
         events = []
         keys = set()
         for w in windows:
@@ -125,7 +126,7 @@ class UsageWatch:
                 continue
             key = (w.get("key"), w.get("resets_at") or "")
             keys.add(key)
-            crossed = [t for t in USAGE_THRESHOLDS if util >= t and (*key, t) not in self._sent]
+            crossed = [t for t in thresholds if util >= t and (*key, t) not in self._sent]
             for t in crossed:
                 self._sent.add((*key, t))
             if crossed and self._baselined:
@@ -147,6 +148,9 @@ def load_settings(path: Path) -> dict:
                 settings[e["key"]] = data[e["key"]]
         if not valid(entry("reopen_mode"), data.get("reopen_mode")) and data.get("reopen_offer") is False:
             settings["reopen_mode"] = "off"  # the checkbox this setting replaced: its "off" still means off
+        for key, old, on in (("usage_alerts", "usage", "80-95"), ("git_fetch_every", "git_fetch", "15")):
+            if not valid(entry(key), data.get(key)) and isinstance(data.get(old), bool):
+                settings[key] = on if data[old] else "off"  # the switch this choice replaced: off stays off, on is the old level
     return settings
 
 
@@ -165,6 +169,10 @@ def save_settings(path: Path, settings: dict) -> dict:
         existing = {}
     unknown = {k: v for k, v in existing.items() if k not in DEFAULT_SETTINGS} if isinstance(existing, dict) else {}
     merged = {**unknown, **DEFAULT_SETTINGS, **clean}  # keys another build wrote are kept, not dropped
+    # An older build (or a --variant window still running one) knows only the two switches these choices replaced:
+    # keep them in step so it sees "off" as off. The choices are read first, so the switches never override them.
+    merged["usage"] = merged["usage_alerts"] != "off"
+    merged["git_fetch"] = merged["git_fetch_every"] != "off"
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(merged, indent=2), encoding="utf-8")
@@ -191,7 +199,9 @@ class Alerts:
         self._now = now_ms
         self._interval = interval
         self._watch = Watcher()
-        self._usage = UsageWatch()
+        self._usage = UsageWatch()        # always against USAGE_THRESHOLDS: it drives the pill pulse
+        self._usage_toasts = UsageWatch()  # against the chosen levels: it drives the toasts
+        self._toast_levels = None
         self._board = NeedsBoard()
         self._usage_at = 0
         self._lock = threading.RLock()
@@ -236,10 +246,13 @@ class Alerts:
     def _tick_usage(self) -> None:
         windows = self._usage_windows()
         with self._lock:
-            events = self._usage.observe(windows)
-            if events:
+            if self._usage.observe(windows):
                 self._usage_at = self._now()
-        if not events or not self.settings()["usage"]:
+            levels = USAGE_LEVELS[self.settings()["usage_alerts"]]  # read live: a change applies at the next poll
+            if levels != self._toast_levels:  # a new choice: mark the lines the bars are already over, toast none of them
+                self._usage_toasts, self._toast_levels = UsageWatch(), levels
+            events = self._usage_toasts.observe(windows, levels)  # a fresh watcher's first look is a baseline: no events
+        if not events or not levels:
             return
         for event in events:
             self._notify(f"Caezen Home · Usage {event.threshold}%",

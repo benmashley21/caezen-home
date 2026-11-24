@@ -10,7 +10,7 @@ from caezen_git import GitCache
 from caezen_health import HealthCache
 from test_caezen_health import PORCELAIN, Fake
 
-ALERTS_OFF = {"git_fetch": False, "needs_input": True, "finished": True, "usage": True}
+ALERTS_OFF = {"git_fetch_every": "off", "needs_input": True, "finished": True}
 
 
 class RepoOnly(Fake):

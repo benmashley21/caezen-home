@@ -127,9 +127,9 @@ def test_gh_failing_or_giving_bad_json_means_unknown():
 # ----- HealthCache -----
 
 
-def _cache(fake, clock, auto=True):
+def _cache(fake, clock, auto=True, every=FETCH_EVERY):
     cache = HealthCache(which=fake.which, run=fake.run, clock=clock)
-    cache.auto_fetch = lambda: auto
+    cache.fetch_every = lambda: every if auto else 0
     return cache
 
 
@@ -178,6 +178,36 @@ def test_fetch_is_not_repeated_within_fifteen_minutes_but_is_after(short_tmp):
     cache.peek(FOLDER, GITHUB)
     cache.wait()
     assert len(fake.fetches()) == 2
+
+
+def test_the_fetch_interval_is_read_live_from_the_setting(short_tmp):
+    fake = Fake(answers={PORCELAIN: ""})
+    now, clock = _clock()
+    cache = _cache(fake, clock, every=5 * 60)
+    cache.peek(FOLDER, GITHUB)
+    cache.wait()
+    now[0] += 5 * 60 - 1
+    cache.forget()
+    cache.peek(FOLDER, GITHUB)
+    cache.wait()
+    assert len(fake.fetches()) == 1
+    now[0] += 2
+    cache.forget()
+    cache.peek(FOLDER, GITHUB)
+    cache.wait()
+    assert len(fake.fetches()) == 2  # five minutes on, not fifteen
+    cache.fetch_every = lambda: 60 * 60
+    now[0] += 59 * 60
+    cache.forget()
+    cache.peek(FOLDER, GITHUB)
+    cache.wait()
+    assert len(fake.fetches()) == 2  # a longer interval applies without a restart
+    cache.fetch_every = lambda: 0
+    now[0] += 10 * 60 * 60
+    cache.forget()
+    cache.peek(FOLDER, GITHUB)
+    cache.wait()
+    assert len(fake.fetches()) == 2  # off: never, however long it has been
 
 
 def test_auto_fetch_off_never_fetches_but_still_checks(short_tmp):

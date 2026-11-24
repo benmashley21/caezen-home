@@ -9,7 +9,7 @@
      "ask" shows a quiet banner and nothing opens until the person clicks Reopen, "off" does nothing. Chats already
      open (terminals that survived a page reload) are never opened twice. Preview mode reads
      window.CAEZEN_SNAPSHOT.open_tabs = {chats: [{id, title, project}], active} and .reopen_mode (default "ask", so a
-     preview never reopens anything by itself) instead, so tests can drive it. */
+     preview never reopens anything by itself) and .reopen_limit (default 8) instead, so tests can drive it. */
 const CZReopen = (() => {
   const CZ = window.CZ;
   const $ = (id) => document.getElementById(id);
@@ -18,11 +18,12 @@ const CZReopen = (() => {
   const GAP_MS = 250;       // between tabs when reopening, so the app isn't flooded with terminals
   const PROGRESS_FROM = 4;  // show "Reopening 2 of 6" when more than 3 chats
   const MAX_TITLES = 5;
-  const AUTO_REOPEN_MAX = 8;  // more than this and "auto" asks instead: not a pile of sessions at every sign-in
+  const DEFAULT_AUTO_MAX = 8;  // the reopen_limit setting's default: more chats than the limit and "auto" asks instead, not a pile of sessions at every sign-in
 
   let interacted = false;   // pointer or key use since the page loaded: auto-reopen then never jumps to a chat under their hands
   let movesAtOffer = 0;     // tab moves so far when the offer was made: a later move is the person's own order
   let silent = false;       // auto mode: the chats open with no banner
+  let autoMax = DEFAULT_AUTO_MAX;  // chats "auto" opens unasked, from the reopen_limit setting
   let savedOrder = [];      // the saved list's chat ids in order, so reopened tabs line up with adopted ones
   let offer = null;         // {chats: [{id, title, project}], active} while the banner is up
   let deciding = true;      // from page load until the offer fetch settles: the old list is left alone meanwhile
@@ -126,11 +127,21 @@ const CZReopen = (() => {
     const open = (c) => !!(CZ.term && CZ.term.tabFor && CZ.term.tabFor("chat", c.id));  // already open (adopted): nothing to reopen
     const todo = chats.filter((c) => !open(c));
     offer = todo.length ? { chats: todo, active: next.active || null } : null;
-    if (silent && todo.length > AUTO_REOPEN_MAX) silent = false;  // too many to open unasked: show the banner
+    if (silent && todo.length > autoMax) silent = false;  // too many to open unasked: show the banner
     movesAtOffer = CZ.term && CZ.term.moves ? CZ.term.moves() : 0;
     lastSaved = JSON.stringify([chats.map((c) => c.id), next.active || null]);  // what is on disk, so an unchanged list is not rewritten
     paint();
     return !!offer;
+  }
+
+  // The reopen_limit setting ("Reopen automatically up to"); anything unreadable means the default.
+  async function readLimit() {
+    try {
+      const raw = isApp() ? ((await window.pywebview.api.alert_settings()) || {}).settings?.reopen_limit
+        : (window.CAEZEN_SNAPSHOT || {}).reopen_limit;
+      const n = Number(raw);
+      return Number.isInteger(n) && n > 0 ? n : DEFAULT_AUTO_MAX;
+    } catch (e) { return DEFAULT_AUTO_MAX; }
   }
 
   async function fetchOffer() {
@@ -222,6 +233,7 @@ const CZReopen = (() => {
     try {
       await dataReady();
       const r = await fetchOffer();
+      autoMax = await readLimit();
       const ok = !!r && r.ok !== false && r.mode !== "off";
       // sessions that outlived a page reload become tabs again, in their old order
       if (CZ.term && CZ.term.adopt) await CZ.term.adopt(ok ? { order: (r.chats || []).map((c) => c.id), active: r.active } : null);

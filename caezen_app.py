@@ -160,7 +160,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._alerts = None  # caezen_alerts.Alerts, once _start_alerts runs (main does; tests may not)
         self._focused_session = None  # the terminal tab in front, as reported by the page
         self._health = health or HealthCache(which=lambda name: None)  # default: no git or gh runs
-        self._health.auto_fetch = self._git_fetch_on
+        self._health.fetch_every = self._git_fetch_every
         self._startup = startup or Startup()  # the Startup shortcut; a session with none cannot change it
         self._variant = variant  # "" for the main window; the page hides what a variant leaves out
 

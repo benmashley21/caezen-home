@@ -133,7 +133,7 @@ const cases = [
   { name: "new chat: the quick-task box starts its job without asking for a name", load: true, async run({ page }) {
     ok((await page.evaluate(() => CZNewChat && true)), "CZNewChat is defined");
     const src = fs.readFileSync(path.join(__dirname, "..", "ui", "tasks.js"), "utf8");
-    ok(!/CZNewChat/.test(src), "tasks.js must not route through the name dialog");
+    ok(!/CZNewChat\b/.test(src), "tasks.js must not route through the name dialog (it may read the options for its reminder)");
   } },
 ];
 

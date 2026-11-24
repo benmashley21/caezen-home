@@ -304,6 +304,8 @@ def test_claude_labels_read_only_mode_model_and_effort_from_claude_code_settings
         f.write_text(body, encoding="utf-8")
         assert cs.claude_labels(f) == plain, body
     assert cs.claude_labels(tmp_path / "missing.json") == plain
+    f.write_text('{"permissions": {"defaultMode": "manual"}}', encoding="utf-8")  # the CLI's alias of default
+    assert cs.claude_labels(f)["chat_mode"]["claude"] == "Use my Claude Code setting (Ask before acting)"
     f.write_text('{"model": "claude-opus-4-5"}', encoding="utf-8")
     assert cs.claude_labels(f)["chat_model"]["claude"] == "Use my Claude Code setting (claude-opus-4-5)"
 

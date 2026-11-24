@@ -102,7 +102,7 @@ def check(key, value) -> str:
 
 
 CLAUDE_SETTINGS = Path.home() / ".claude" / "settings.json"
-_MODE_NAMES = {"default": "Ask before acting", "acceptEdits": "Accept edits", "plan": "Plan first", "auto": "Auto",
+_MODE_NAMES = {"default": "Ask before acting", "manual": "Ask before acting", "acceptEdits": "Accept edits", "plan": "Plan first", "auto": "Auto",
                "dontAsk": "Don't ask", "bypassPermissions": "Bypass permissions"}
 _EFFORT_NAMES = {"low": "Low", "medium": "Medium", "high": "High", "xhigh": "Extra high", "max": "Max"}
 _MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]{0,39}")

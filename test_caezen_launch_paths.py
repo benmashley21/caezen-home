@@ -67,13 +67,28 @@ def test_per_chat_options_override_the_settings_for_that_chat_only(tmp_path):
     assert r["options"] == {"mode": "auto", "model": "claude", "effort": "low"}
     h.api.term_open("new", "alphaapp", "B")  # the next chat is back to the settings
     assert spawner.procs[1].argv == [CLAUDE, "--name=B", *ALL_ARGS]
-    assert [row["options"] for row in h.api.term_list()["data"]][1] == {}
+    assert h.api.term_list()["data"][1]["options"] == {"mode": "plan", "model": "opus", "effort": "xhigh"}
+
+
+def test_a_chat_started_without_the_dialog_records_the_effective_options(tmp_path):
+    h, spawner, _ = make_api(tmp_path)
+    _with(h.api, chat_mode="auto", chat_model="junk", chat_effort="max")
+    r = h.api.term_open("new", "alphaapp")  # ask_chat_name off: nothing picked, the settings apply
+    assert r["options"] == {"mode": "auto", "model": "claude", "effort": "max"}
+    assert h.api.term_list()["data"][0]["options"] == r["options"]
+    assert spawner.procs[0].argv == [CLAUDE, "--permission-mode=auto", "--effort=max"]
+    # a pop-out or restart of that tab replays what it started with, even if the settings have changed since
+    (tmp_path / "second").mkdir()
+    h2 = Harness(tmp_path / "second")
+    _with(h2.api, chat_mode="plan")
+    h2.api.new_chat("alphaapp", "", r["options"])
+    assert h2.spawned[0][0][-2:] == ["-Command", "claude --permission-mode=auto --effort=max"]
 
 
 def test_the_session_remembers_its_options_for_a_later_pop_out(tmp_path):
     h, _, _ = make_api(tmp_path)
     h.api.term_open("new", "alphaapp", "A", {"model": "haiku"})
-    assert h.api.term_list()["data"][0]["options"] == {"model": "haiku"}
+    assert h.api.term_list()["data"][0]["options"] == {"mode": "claude", "model": "haiku", "effort": "claude"}
 
 
 def test_unknown_override_values_are_ignored(tmp_path):
@@ -82,7 +97,7 @@ def test_unknown_override_values_are_ignored(tmp_path):
     h.api.term_open("new", "alphaapp", "", {"mode": "dontAsk", "model": "gpt", "effort": ["max"]})
     h.api.term_open("new", "alphaapp", "", "not a dict")
     assert spawner.procs[0].argv == [CLAUDE, "--model=sonnet"] and spawner.procs[1].argv == [CLAUDE, "--model=sonnet"]
-    assert h.api.term_list()["data"][0]["options"] == {}
+    assert h.api.term_list()["data"][0]["options"] == {"mode": "claude", "model": "sonnet", "effort": "claude"}
 
 
 def test_ultracode_is_passed_on_the_in_app_path_and_as_a_per_chat_choice(tmp_path):

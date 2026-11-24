@@ -40,6 +40,13 @@ def test_clean_options_keeps_only_known_names_with_valid_values():
         assert clean_options(junk) == {}
 
 
+def test_effective_options_are_the_settings_with_the_chats_own_on_top_cleaned():
+    from caezen_launch import effective_options
+    assert effective_options({"chat_mode": "plan", "chat_model": "junk"}, {"effort": "max", "mode": "dontAsk"}) == {
+        "mode": "plan", "model": "claude", "effort": "max"}
+    assert effective_options(None) == {"mode": "claude", "model": "claude", "effort": "claude"}
+
+
 def test_args_for_layers_the_chats_options_over_the_settings():
     settings = {"chat_mode": "plan", "chat_model": "opus", "chat_effort": "low"}
     assert args_for(settings) == ["--permission-mode=plan", "--model=opus", "--effort=low"]

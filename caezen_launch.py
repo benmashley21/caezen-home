@@ -31,9 +31,15 @@ def clean_options(options) -> dict:
     return {n: options[n] for n in _FLAG if _ok(n, options.get(n))}
 
 
-def args_for(settings: dict, options=None) -> list:
-    """launch_args from the stored settings, with the chat's own clean options on top."""
+def effective_options(settings: dict, options=None) -> dict:
+    """{mode, model, effort}: the stored settings with the chat's own clean options on top, an invalid value as
+    "claude". What the chat actually starts with, so a later pop-out or restart can repeat it."""
     settings = settings if isinstance(settings, dict) else {}
     chosen = {n: settings.get(key) for n, key, _ in OPTIONS}
     chosen.update(clean_options(options))
-    return launch_args(**chosen)
+    return {n: v if _ok(n, v) else "claude" for n, v in chosen.items()}
+
+
+def args_for(settings: dict, options=None) -> list:
+    """launch_args for effective_options."""
+    return launch_args(**effective_options(settings, options))

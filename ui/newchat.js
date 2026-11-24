@@ -1,5 +1,5 @@
-/* Caezen Home: asks for a name (and the model, effort and mode, newchat-options.js) before a new chat starts. The name goes to Claude as `claude --name=<name>`, so it is the
-   chat's own name (Claude's prompt box, /resume and the terminal title), not just a label here. Skip or an empty name
+/* Caezen Home: asks for a name (and model, effort, mode: newchat-options.js) before a new chat starts. The name goes
+   to Claude as `claude --name=<name>`, so it is the chat's own name (Claude's prompt box, /resume and the terminal title), not just a label here. Skip or an empty name
    starts the chat unnamed. The quick-task box does not ask: its text already names the job it starts. */
 const CZNewChat = (() => {
   const $ = (id) => document.getElementById(id);
@@ -23,8 +23,8 @@ const CZNewChat = (() => {
     $("nc-title").textContent = `New chat in ${project.name}`;
     input.value = "";
     d.returnValue = "";
-    const filled = CZNewChatOptions.fill();
-    return new Promise((resolve) => {
+    // The dialog opens only after the settings are read, so it never shows a previous open's picks or a half-filled form.
+    return CZNewChatOptions.fill().then(() => new Promise((resolve) => {
       d.addEventListener("close", () => {
         const got = d.returnValue === "ok" ? { name: input.value, options: CZNewChatOptions.read() }
           : d.returnValue === "skip" ? { name: "", options: CZNewChatOptions.read() } : null;
@@ -34,7 +34,8 @@ const CZNewChat = (() => {
       input.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); d.close("ok"); } };
       d.showModal();
       input.focus();
-    });
+      CZNewChatOptions.note();  // after it is visible, so a note that applies at once (a Bypass setting) is announced
+    }));
   }
 
   // Back to what had focus before the dialog, or the main area when that is gone (Cancel and Skip; Start moves on).

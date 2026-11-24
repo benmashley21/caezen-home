@@ -48,11 +48,11 @@ from caezen_data import (
 )
 from caezen_git import GitCache
 from caezen_health import HealthCache
+from caezen_launch import args_for, effective_options, launch_args
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_model_mix import ModelMix
 from caezen_projects import APPS_ROOT, ProjectError, ProjectStore
 from caezen_projects import suggestions as find_suggestions
-from caezen_launch import args_for, clean_options
 from caezen_startup import Startup
 from caezen_tasks import GROUP_MESSAGE
 from caezen_term import TermManager
@@ -349,13 +349,14 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         claude = self._claude_path or shutil.which("claude")
         if not claude:
             raise ActionError("claude was not found on PATH.")
+        picked = {}
         if kind == "new":
             if claude.lower().endswith((".cmd", ".bat")):  # an npm shim runs through cmd.exe
                 name = cmd_safe(clean_chat_name(name))
-            args = [*name_args(name), *args_for(self._alert_settings(), options)]
+            picked = effective_options(self._alert_settings(), options)
+            args = [*name_args(name), *launch_args(**picked)]
             title = clean_chat_name(name) or project.name
         used = clean_chat_name(name) if kind == "new" else ""
-        picked = clean_options(options) if kind == "new" else {}
         try:
             session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident,
                                         name=used, options=picked)

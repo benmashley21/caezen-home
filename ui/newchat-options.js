@@ -27,7 +27,8 @@ const CZNewChatOptions = (() => {
     } catch (e) { return null; }
   }
 
-  // Fills the selects and shows them; hides the block if the registry data is unavailable (the name still works).
+  // Fills the selects with the current settings and shows them; hides the block if the registry data is unavailable
+  // (the name still works). The dialog waits for this before it opens, so it never shows an earlier open's picks.
   async function fill() {
     const got = await entries();
     $("nc-opts").hidden = !got;
@@ -38,7 +39,7 @@ const CZNewChatOptions = (() => {
       for (const c of got[i].choices) sel.add(new Option(c.label, c.value));
       sel.value = got[i].choices.some((c) => c.value === got[i].value) ? got[i].value : "claude";
     });
-    note();
+    $("nc-note").textContent = "";  // the dialog calls note() once it is open, so a note that applies at once is announced
   }
 
   // The chosen values, or undefined when the block is hidden (then the settings apply).
@@ -47,14 +48,22 @@ const CZNewChatOptions = (() => {
     return Object.fromEntries(FIELDS.map(([name, , id]) => [name, $(id).value]));
   }
 
-  // The inline warning for the picked choices: one line each, none when nothing needs one.
+  // The inline warning for the picked choices: one line each, none when nothing needs one. #nc-note is always in the
+  // page (empty it takes no room), so changing its text is announced.
   function note() {
-    const lines = FIELDS.map(([, , id]) => NOTES[$(id).value]).filter(Boolean);
-    $("nc-note").hidden = lines.length === 0;
-    $("nc-note").textContent = lines.join(" ");
+    $("nc-note").textContent = FIELDS.map(([, , id]) => NOTES[$(id).value]).filter(Boolean).join(" ");
+  }
+
+  // The quick-task box's reminder of what tasks (and new chats) start with, from the settings alone: "" when ordinary.
+  async function taskNote() {
+    const got = await entries();
+    if (!got) return "";
+    const value = (key) => got.find((e) => e.key === key).value;
+    return [value("chat_mode") === "bypassPermissions" ? "Runs with Bypass permissions (no checks)" : "",
+      value("chat_effort") === "ultracode" ? "Uses Ultracode" : ""].filter(Boolean).join(" · ");
   }
 
   document.addEventListener("change", (e) => { if (e.target && FIELDS.some(([, , id]) => id === e.target.id)) note(); });
 
-  return { fill, read, note };
+  return { fill, read, note, taskNote };
 })();

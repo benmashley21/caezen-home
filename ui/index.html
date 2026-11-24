@@ -143,11 +143,11 @@
     <label class="rn-label" for="nc-name">Name</label>
     <input class="search rn-input" id="nc-name" type="text" maxlength="80" autocomplete="off" placeholder="What's this chat about?">
     <div class="nc-opts" id="nc-opts" hidden>
-      <label class="nc-opt"><span class="rn-label">Model</span><select class="search rn-input" id="nc-model"></select></label>
-      <label class="nc-opt"><span class="rn-label">Effort</span><select class="search rn-input" id="nc-effort"></select></label>
-      <label class="nc-opt"><span class="rn-label">Mode</span><select class="search rn-input" id="nc-mode"></select></label>
+      <label class="nc-opt"><span class="rn-label">Model</span><select class="search rn-input" id="nc-model" aria-describedby="nc-note"></select></label>
+      <label class="nc-opt"><span class="rn-label">Effort</span><select class="search rn-input" id="nc-effort" aria-describedby="nc-note"></select></label>
+      <label class="nc-opt"><span class="rn-label">Mode</span><select class="search rn-input" id="nc-mode" aria-describedby="nc-note"></select></label>
     </div>
-    <p class="note nc-note" id="nc-note" role="status" hidden></p>
+    <p class="note nc-note" id="nc-note" role="status"></p>
     <div class="dlg-actions">
       <button class="btn ghost" id="nc-skip" type="submit" value="skip" formnovalidate>Skip</button>
       <button class="btn ghost" id="nc-cancel" type="submit" value="cancel" formnovalidate>Cancel</button>

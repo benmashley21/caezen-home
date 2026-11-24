@@ -1,0 +1,46 @@
+/* Caezen Home: the Settings page (settings.js). Rows are a label and help on the left and a switch or radios on the right. */
+.settings-page { display: flex; flex-direction: column; gap: 12px; min-width: 0; max-width: 960px }
+.shead { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+.shead h2 { font-size: 20px; font-weight: 600; margin: 0 }
+.shead h2:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px }
+.sfind { display: flex; align-items: center; gap: 6px; margin-left: auto; width: 260px; max-width: 100%; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink-3) }
+.sfind:focus-within { border-color: var(--accent) }
+.sfind input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); font: inherit; font-size: 13px; outline: none }
+.sstatus { min-width: 44px; color: var(--green); font-size: 12px }
+.sstatus:empty { visibility: hidden }
+.sbody { display: grid; grid-template-columns: 170px minmax(0, 1fr); gap: 20px; align-items: start }
+.snav { position: sticky; top: 0; display: flex; flex-direction: column; gap: 2px }
+.snavb { all: unset; box-sizing: border-box; cursor: pointer; padding: 5px 10px; border-radius: 6px; color: var(--ink-2); font-size: 13px }
+.snavb:hover { background: var(--hover); color: var(--ink) }
+.snavb:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.snavb[hidden], .ssec[hidden], .srow[hidden], .snone[hidden] { display: none }
+.ssections { display: flex; flex-direction: column; gap: 18px; min-width: 0 }
+.ssec h3 { margin: 0 0 6px; font-size: 12px; font-weight: 600; letter-spacing: .02em; color: var(--ink-3); text-transform: uppercase }
+.ssec h3:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px }
+.srows { border: 1px solid var(--line); border-radius: 8px; background: var(--surface) }
+.srow { display: flex; align-items: center; justify-content: space-between; gap: 16px; margin: 0; min-width: 0; padding: 10px 14px; border: 0; border-top: 1px solid var(--line-2) }
+.srow:first-child { border-top: 0 }
+.stext { flex: 1; min-width: 0 }
+.stext label, .slabel, .schoice legend { font-size: 14px; color: var(--ink); font-weight: 500 }
+.stext label { cursor: pointer }
+.schoice legend { padding: 0; float: left; width: 100%; margin-bottom: 2px }
+.schoice { display: block }
+.schoice > * { clear: both }
+.shelp { margin: 2px 0 0; color: var(--ink-3); font-size: 12.5px; overflow-wrap: anywhere }
+.sval { font-family: var(--f-mono); font-size: 12px }
+.swhy { color: var(--amber) }
+.serr { color: var(--red) }
+.sradios { display: flex; flex-wrap: wrap; gap: 4px 18px; margin-top: 8px }
+.sopt { display: flex; align-items: center; gap: 7px; cursor: pointer }
+.sabout .btn { flex: none }
+.sw { appearance: none; -webkit-appearance: none; flex: none; position: relative; width: 36px; height: 20px; margin: 0; border-radius: 10px; border: 1px solid var(--ink-3); background: var(--line); cursor: pointer; transition: background .15s, border-color .15s }
+.sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink-3); transition: transform .15s, background .15s }
+.sw:checked { background: var(--accent); border-color: var(--accent) }
+.sw:checked::after { transform: translateX(16px); background: var(--accent-ink) }
+.sw:disabled { opacity: .5; cursor: default }
+@media (prefers-reduced-motion: reduce) { .sw, .sw::after { transition: none } }
+@media (max-width: 900px) {
+  .sbody { grid-template-columns: minmax(0, 1fr); gap: 10px }
+  .snav { position: static; flex-direction: row; flex-wrap: wrap }
+  .sfind { margin-left: 0; width: 100% }
+}

@@ -359,7 +359,7 @@ const CZ = (() => {
   }
 
   // The project the user is looking at: a project key, "home", or the project of the open terminal tab.
-  const currentProjectKey = () => (view.startsWith("term:") ? (CZ.term.projectOf(view.slice(5)) || "home") : CZ.chats.onArchived(view) || view === "agents" ? "home" : view);
+  const currentProjectKey = () => (view.startsWith("term:") ? (CZ.term.projectOf(view.slice(5)) || "home") : CZ.chats.onArchived(view) || view === "agents" || view === "settings" ? "home" : view);
   const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project });
   const openNew = (p) => CZ.term.open("new", p.key, { title: p.name, color: p.color, projectKey: p.key });
   // Move a chat to another project. The picker opens from the chat's ⋯ menu.
@@ -383,9 +383,11 @@ const CZ = (() => {
       if (view === "home") renderHome();
       else if (CZ.chats.onArchived(view)) $("main").innerHTML = CZ.chats.archivedPage();
       else if (view === "agents") $("main").innerHTML = CZ.agents.page();
+      else if (view === "settings") $("main").innerHTML = CZ.settings.page();
       else renderProject(proj(view));
     }
     CZ.term.renderTabs();
+    $("gear").setAttribute("aria-pressed", String(view === "settings"));
     const working = Object.values(data.live || {}).filter((l) => l.status === "busy").length;
     $("foot").innerHTML = `<span>${data.chats.filter((c) => !c.archived).length} chats · ${data.projects.length} projects</span>` +
       (working ? `<span class="live">● ${working} working</span>` : "") +

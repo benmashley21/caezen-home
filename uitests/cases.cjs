@@ -309,13 +309,15 @@ const cases = [
   } },
   { name: "settings: When Caezen Home starts is a labelled three-way choice, Reopen my chats by default, keyboard selectable", async run({ page }) {
     await page.click("#gear");
-    const group = page.locator('fieldset[data-reopen-set]');
+    await page.waitForSelector(".settings-page fieldset.schoice");
+    const group = page.locator("fieldset.schoice", { hasText: "When Caezen Home starts" });
     ok((await group.locator("legend").textContent()).trim() === "When Caezen Home starts", "legend");
     same(await group.locator("label").allTextContents().then((a) => a.map((t) => t.trim())), ["Reopen my chats", "Ask me first", "Don't reopen"], "options");
     same(await group.locator("input:checked").evaluateAll((e) => e.map((x) => x.value)), ["auto"], "default");
-    await page.locator('input[name="reopen_mode"][value="auto"]').focus();
+    await page.locator('input[name="set-reopen_mode"][value="auto"]').focus();
     await page.keyboard.press("ArrowDown");
     same(await group.locator("input:checked").evaluateAll((e) => e.map((x) => x.value)), ["ask"], "arrow key moves the choice");
+    await page.waitForFunction(() => document.getElementById("set-status").textContent === "Saved");
     ok(await page.locator('[data-alert-set="reopen_offer"]').count() === 0, "the old checkbox should be gone");
   } },
   { name: "tab strip: the active tab is scrolled fully into view, clear of the pinned Home and panel toggle", async run({ page }) {
@@ -341,7 +343,85 @@ const cases = [
     await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.reopen_mode = "ask"; });
     await page.reload();
     await page.click("#gear");
-    same(await page.locator('fieldset[data-reopen-set] input:checked').evaluateAll((e) => e.map((x) => x.value)), ["ask"], "selected mode");
+    await page.waitForSelector(".settings-page fieldset.schoice");
+    same(await page.locator("fieldset.schoice input:checked").evaluateAll((e) => e.map((x) => x.value)), ["ask"], "selected mode");
+  } },
+  { name: "settings: the gear opens the Settings page with its sections listed, focus on the heading, and the gear toggles back", async run({ page }) {
+    await page.click("#rail .ritem >> nth=1");
+    const before = await page.evaluate(() => CZ.getView());
+    await page.click("#gear");
+    await page.waitForSelector(".settings-page .ssec");
+    same(await page.evaluate(() => CZ.getView()), "settings", "view");
+    ok(await page.evaluate(() => document.getElementById("gpop") === null), "the old popover is gone");
+    same(await page.$$eval(".snavb", (e) => e.map((x) => x.textContent.trim())), ["General", "Chats", "Notifications", "Projects & Git", "About"], "sections");
+    same(await page.evaluate(() => document.activeElement.id), "set-h", "focus is on the heading");
+    same(await page.$eval("#gear", (e) => e.getAttribute("aria-pressed")), "true", "gear pressed");
+    await page.click("#gear");
+    same(await page.evaluate(() => CZ.getView()), before, "back to where you were");
+    ok(await page.locator(".settings-page").count() === 0, "page gone");
+  } },
+  { name: "settings: a switch flips and shows Saved; every entry has a visible label and help; the startup row works", async run({ page }) {
+    await page.click("#gear");
+    const box = page.locator('input[data-setting="usage"]');
+    await box.waitFor();
+    ok(await box.isChecked(), "on by default");
+    same(await box.getAttribute("role"), "switch", "role");
+    await page.click('label[for="set-usage"]');
+    ok(!(await box.isChecked()), "off after click");
+    await page.waitForFunction(() => document.getElementById("set-status").textContent === "Saved");
+    const rows = await page.$$eval(".srow[data-setting-row]", (e) => e.map((r) => !!(r.querySelector("label, legend, .slabel") || {}).textContent && !!r.querySelector(".shelp")));
+    ok(rows.length >= 8 && rows.every(Boolean), "rows without label or help: " + JSON.stringify(rows));
+    ok(await page.locator("input[data-setting-startup]").count() === 1, "start with Windows row");
+    await page.locator("input[data-setting-startup]").check();
+    await page.waitForFunction(() => document.getElementById("set-status").textContent === "Saved");
+  } },
+  { name: "settings: the About section shows the version, data folder and log with Open buttons", async run({ page }) {
+    await page.click("#gear");
+    await page.click('[data-sset-nav="about"]');
+    const text = await page.$eval("#set-sec-about", (e) => e.textContent);
+    ok(/Version/.test(text) && /Data folder/.test(text) && /Log file/.test(text), text);
+    same(await page.$$eval("[data-sset-open]", (e) => e.map((x) => x.textContent.trim())), ["Open folder", "Open log"], "buttons");
+    await page.click('[data-sset-open="log"]');
+    await page.waitForFunction(() => document.getElementById("toast").textContent.includes("log"));
+  } },
+  { name: "settings: search filters by label and help, hides empty sections, and says when nothing matches", async run({ page }) {
+    await page.click("#gear");
+    await page.fill("#set-q", "github");
+    same(await page.$$eval(".srow:not([hidden])", (e) => e.map((x) => x.dataset.settingRow)), ["git_fetch"], "rows");
+    same(await page.$$eval(".snavb:not([hidden])", (e) => e.map((x) => x.textContent.trim())), ["Projects & Git"], "nav");
+    await page.fill("#set-q", "zzzz");
+    ok(await page.$eval("#set-none", (e) => !e.hidden && e.textContent.includes("zzzz")), "no-match note");
+    await page.keyboard.press("Escape");  // clears the search first
+    same(await page.evaluate(() => CZ.getView()), "settings", "still on the page");
+    same(await page.$eval("#set-q", (e) => e.value), "", "search cleared");
+    ok(await page.$$eval(".srow:not([hidden])", (e) => e.length >= 8), "all rows back");
+  } },
+  { name: "settings: Escape returns to the previous view and Ctrl+, opens Settings from anywhere", async run({ page }) {
+    await page.keyboard.press("Control+,");
+    await page.waitForSelector(".settings-page .ssec");
+    same(await page.evaluate(() => CZ.getView()), "settings", "ctrl+, opens");
+    await page.keyboard.press("Escape");
+    same(await page.evaluate(() => CZ.getView()), "home", "escape goes back");
+    await page.click("#rail .ritem >> nth=2");
+    const view = await page.evaluate(() => CZ.getView());
+    await page.keyboard.press("Control+,");
+    await page.keyboard.press("Control+,");  // opening twice is harmless
+    await page.keyboard.press("Escape");
+    same(await page.evaluate(() => CZ.getView()), view, "back to the project");
+  } },
+  { name: "settings: usable at 760 and 1600 wide in dark mode, no sideways scroll", async run({ page }) {
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.click("#gear");
+    await page.waitForSelector(".settings-page .ssec");
+    for (const width of [760, 1600]) {
+      await page.setViewportSize({ width, height: 800 });
+      const o = await page.evaluate(() => {
+        const m = document.getElementById("main");
+        const sw = document.querySelector(".sw").getBoundingClientRect();
+        return { over: m.scrollWidth - m.clientWidth, doc: document.documentElement.scrollWidth - innerWidth, sw: sw.width };
+      });
+      ok(o.over <= 1 && o.doc <= 1 && o.sw > 0, `overflow at ${width}: ${JSON.stringify(o)}`);
+    }
   } },
   { name: "runner helpers: stripNonCode keeps ${} code, blanks comments, strings, regexes and template text", load: false, async run() {
     const src = ["// CZLine", "/* CZBlock */", 'const a = "CZStr"; const b = \'CZStr2\';', "const t = `CZText ${CZKept} CZText2 ${f({ x: CZNested })} CZEnd`;",

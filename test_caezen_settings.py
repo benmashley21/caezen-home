@@ -169,3 +169,45 @@ def test_open_log_says_so_when_there_is_no_log_yet_and_survives_a_shell_error(tm
         raise OSError("no handler")
     api._shell_open = boom
     assert api.open_data_folder()["ok"] is False
+
+
+# ---- the page renders what the registry holds (Node, no browser) ----
+
+NODE_RENDER = r"""
+const fs = require("fs"), vm = require("vm");
+const data = JSON.parse(fs.readFileSync(0, "utf8"));
+const el = () => ({ addEventListener() {}, setAttribute() {}, focus() {}, hidden: false });
+const CZ = { $: () => el(), esc: (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])),
+  isApp: () => false, getView: () => "settings", setView() {}, render() {}, toast() {} };
+const window = { CZ, CAEZEN_SNAPSHOT: {} };
+vm.runInNewContext(fs.readFileSync("ui/settings.js", "utf8"), { window, document: { activeElement: null, querySelector: () => null, querySelectorAll: () => [] }, setTimeout, clearTimeout, Promise });
+const s = window.CZ.settings;
+s.page();
+setTimeout(() => {  // page() starts the preview load; once it lands the next call has the sample data
+  const sample = s.sample();
+  const keys = (d) => d.sections.flatMap((x) => x.entries.map((e) => e.key));
+  const html = s.page();
+  console.log(JSON.stringify({ sampleKeys: keys(sample), sampleSections: sample.sections.map((x) => x.name), html }));
+}, 50);
+"""
+
+
+def test_the_page_renders_every_registry_entry():
+    import json
+    import shutil
+    import pytest
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node is not installed")
+    root = Path(__file__).parent
+    done = subprocess.run([node, "-e", NODE_RENDER], input="{}", capture_output=True, text=True, encoding="utf-8", cwd=root, timeout=30)
+    assert done.returncode == 0, done.stderr
+    out = json.loads(done.stdout)
+    assert out["sampleKeys"] and set(out["sampleKeys"]) == {e["key"] for e in cs.SETTINGS}, "the preview stub must list every registry entry"
+    assert out["sampleSections"] == list(cs.SECTIONS)
+    for e in cs.SETTINGS:
+        assert f'data-setting-row="{e["key"]}"' in out["html"], e["key"]
+        assert e["label"].replace("&", "&amp;") in out["html"], e["label"]
+        assert e["help"] in out["html"], e["key"]
+        for value, label in e.get("choices", ()):
+            assert f'value="{value}"' in out["html"] and label.replace("'", "'") in out["html"].replace("&#39;", "'"), (e["key"], value)

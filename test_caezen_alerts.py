@@ -217,14 +217,14 @@ def test_a_bar_without_a_number_is_skipped():
 
 def test_missing_settings_file_gives_the_defaults(tmp_path):
     assert load_settings(tmp_path / "settings.json") == DEFAULT_SETTINGS
-    assert DEFAULT_SETTINGS == {"needs_input": True, "finished": True, "usage": True, "git_fetch": True, "reopen_offer": True}
+    assert DEFAULT_SETTINGS == {"needs_input": True, "finished": True, "usage": True, "git_fetch": True, "reopen_mode": "auto"}
 
 
 def test_settings_round_trip_through_the_file(tmp_path):
     path = tmp_path / "settings.json"
     save_settings(path, {"needs_input": False, "finished": True, "usage": False})
 
-    assert load_settings(path) == {"needs_input": False, "finished": True, "usage": False, "git_fetch": True, "reopen_offer": True}
+    assert load_settings(path) == {"needs_input": False, "finished": True, "usage": False, "git_fetch": True, "reopen_mode": "auto"}
     assert json.loads(path.read_text(encoding="utf-8"))["usage"] is False
 
 
@@ -352,7 +352,7 @@ def test_settings_saved_through_the_poller_are_read_back(tmp_path):
     alerts, _ = make_alerts(tmp_path, FakeLive(None))
 
     assert alerts.save({"finished": False})["finished"] is False
-    assert alerts.settings() == {"needs_input": True, "finished": False, "usage": True, "git_fetch": True, "reopen_offer": True}
+    assert alerts.settings() == {"needs_input": True, "finished": False, "usage": True, "git_fetch": True, "reopen_mode": "auto"}
 
 
 def test_dismissing_a_finished_chat_removes_it_from_the_board(tmp_path):
@@ -364,3 +364,25 @@ def test_dismissing_a_finished_chat_removes_it_from_the_board(tmp_path):
     alerts.dismiss("a")
 
     assert alerts.needs() == []
+
+
+def test_reopen_mode_defaults_to_auto_and_old_toggle_migrates(tmp_path):
+    path = tmp_path / "settings.json"
+    assert load_settings(path)["reopen_mode"] == "auto"
+    path.write_text('{"reopen_offer": false}', encoding="utf-8")
+    assert load_settings(path)["reopen_mode"] == "off"      # the old checkbox said no
+    path.write_text('{"reopen_offer": true}', encoding="utf-8")
+    assert load_settings(path)["reopen_mode"] == "auto"
+    path.write_text('{"reopen_offer": false, "reopen_mode": "ask"}', encoding="utf-8")
+    assert load_settings(path)["reopen_mode"] == "ask"      # a real choice beats the old toggle
+    path.write_text('{"reopen_mode": "sometimes"}', encoding="utf-8")
+    assert load_settings(path)["reopen_mode"] == "auto"     # an unknown value falls back
+
+
+def test_reopen_mode_saves_only_known_values(tmp_path):
+    path = tmp_path / "settings.json"
+    assert save_settings(path, {"reopen_mode": "ask"})["reopen_mode"] == "ask"
+    assert load_settings(path)["reopen_mode"] == "ask"
+    assert save_settings(path, {"reopen_mode": "bogus"})["reopen_mode"] == "auto"
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert "reopen_offer" not in saved and saved["needs_input"] is True

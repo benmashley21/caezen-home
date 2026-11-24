@@ -24,11 +24,12 @@ function page({ app = true, snapshot = null, offer = null, termOk = true, live =
     focus() { this.focused = true; }, appendChild() {}, append() {}, remove() {}, contains() { return false; }, querySelector() { return null; },
     classList: { add() {}, remove() {}, toggle() {} } });
   const saved = [];
+  const opens = [];
   let n = 0;
   const api = { save_open_tabs: (ids, active) => { saved.push([ids, active]); return Promise.resolve(saveResults.length ? saveResults.shift() : { ok: true }); },
     term_list: async () => ({ ok: true, data: live }),
     open_tabs_offer: () => (offerLate ? new Promise((r) => { page.resolveOffer = () => r(offer); }) : Promise.resolve(offer)),
-    term_open: async (kind, ident) => { n += 1; return { ok: true, session_id: `s${n}`, title: ident, attached: false }; },
+    term_open: async (kind, ident) => { n += 1; opens.push(ident); return { ok: true, session_id: `s${n}`, title: ident, attached: false }; },
     term_close: async () => ({ ok: true }),
     term_info: async () => (termOk ? { ok: true, port: 1, token: "t" } : { ok: false, message: "down" }), term_focus() {} };
   const view = { v: "home" };
@@ -37,17 +38,18 @@ function page({ app = true, snapshot = null, offer = null, termOk = true, live =
   const opened = [];
   const toasts = [];
   const CZ = { $: (id) => (els[id] = els[id] || mk(id)), esc: (s) => s, isApp: () => app, toast: (m) => toasts.push(m),
-    getView: () => view.v, setView: (v) => { view.v = v; }, render() {}, getData: () => box.data, api: {} };
+    getView: () => view.v, setView: (v) => { view.v = v; }, render() { if (view.v.startsWith("term:") && CZ.term && CZ.term.show) CZ.term.show(view.v.slice(5)); }, getData: () => box.data, api: {} };
   const Term = function (opts) { termOpts.push(opts); this.loadAddon = () => {}; this.onData = () => {}; this.dispose = () => {}; this.open = () => {}; this.focus = () => {}; };
-  const handlers = {};
-  const ctx = { window: { CZ, addEventListener: (t, f) => { handlers[t] = f; }, CAEZEN_SNAPSHOT: snapshot, pywebview: app ? { api } : undefined },
-    document: { createElement: () => mk("x"), addEventListener: (t, f) => { handlers[t] = f; }, visibilityState: "visible", getElementById: (id) => CZ.$(id), activeElement: null },
+  const all = {}, handlers = {};
+  const reg = (t, f) => { (all[t] = all[t] || []).push(f); handlers[t] = (e) => all[t].forEach((g) => g(e)); };  // several scripts listen for one event
+  const ctx = { window: { CZ, addEventListener: reg, CAEZEN_SNAPSHOT: snapshot, pywebview: app ? { api } : undefined },
+    document: { createElement: () => mk("x"), addEventListener: reg, visibilityState: "visible", getElementById: (id) => CZ.$(id), activeElement: null },
     setTimeout, clearTimeout, setInterval() {}, clearInterval() {}, Promise, JSON, Terminal: Term,
     FitAddon: { FitAddon: function () { this.fit = () => {}; } }, WebSocket: function () {}, requestAnimationFrame() {}, console };
   ctx.window.window = ctx.window;
   vm.createContext(ctx);
   vm.runInContext(fs.readFileSync(process.argv[1] + "/term.js", "utf8"), ctx);
-  return { ctx, CZ, els, saved, api, view, opened, toasts, handlers, box, termOpts, term: CZ.term };
+  return { ctx, CZ, els, saved, api, view, opened, toasts, handlers, box, termOpts, opens, term: CZ.term };
 }
 const load = (p) => vm.runInContext(fs.readFileSync(process.argv[1] + "/reopen.js", "utf8"), p.ctx);
 // Stand-in for term.open: records the call and "adds" a tab, the way term.js would report it.
@@ -124,7 +126,7 @@ function fakeOpen(p, failIds = []) {
   }
 
   // ---- the offer ----
-  const offer = { ok: true, enabled: true, active: "c3", chats: ["c1", "c2", "c3", "c4"].map((id, i) => ({ id, title: "Chat " + (i + 1), project: "p1" })) };
+  const offer = { ok: true, mode: "ask", active: "c3", chats: ["c1", "c2", "c3", "c4"].map((id, i) => ({ id, title: "Chat " + (i + 1), project: "p1" })) };
   {
     const p = page({ offer }); load(p); await wait(20);
     const b = p.els.reopenbanner;
@@ -145,9 +147,9 @@ function fakeOpen(p, failIds = []) {
     assert.ok(p.els.reopenbanner.innerHTML.includes("Reopen 1 chat from last time?"), "singular");
   }
   {
-    const p = page({ offer: { ok: true, enabled: false, chats: offer.chats } }); load(p); await wait(20);
+    const p = page({ offer: { ok: true, mode: "off", chats: offer.chats } }); load(p); await wait(20);
     assert.ok(p.els.reopenbanner.hidden, "setting off: no offer");
-    const q = page({ offer: { ok: true, enabled: true, chats: [] } }); load(q); await wait(20);
+    const q = page({ offer: { ok: true, mode: "ask", chats: [] } }); load(q); await wait(20);
     assert.ok(q.els.reopenbanner.hidden, "nothing to offer");
   }
   {
@@ -244,7 +246,7 @@ function fakeOpen(p, failIds = []) {
     p.CZ.reopen.hideOffer();
     await p.term.open("chat", "z1", { title: "Z" });
     p.ctx.document.visibilityState = "hidden"; p.handlers.visibilitychange();
-    same(p.saved, [[["z1"], null]], "visibilitychange to hidden flushes a deliberate change");
+    same(p.saved, [[["z1"], "z1"]], "visibilitychange to hidden flushes a deliberate change");
   }
   // ---- a failed save is retried ----
   {
@@ -318,7 +320,7 @@ function fakeOpen(p, failIds = []) {
   }
   {
     const live = ["c1", "c2", "c3"].reverse().map((id, i) => ({ session_id: "s" + (i + 5), title: id, kind: "chat", status: "running", attached: false, ident: id }));
-    const p = page({ live, offer: { ok: true, enabled: true, active: "c2", chats: ["c1", "c2", "c3", "c4"].map((id) => ({ id, title: id, project: "p1" })) } });
+    const p = page({ live, offer: { ok: true, mode: "ask", active: "c2", chats: ["c1", "c2", "c3", "c4"].map((id) => ({ id, title: id, project: "p1" })) } });
     load(p); await wait(60);
     same(p.term.snapshot(), { ids: ["c1", "c2", "c3"], active: "c2" }, "saved order and active chat are restored");
   }
@@ -339,10 +341,10 @@ function fakeOpen(p, failIds = []) {
     assert.strictEqual(p.saved.length, 0, "and nothing was overwritten");
   }
   {
-    const p = page({ offer: { ok: true, enabled: true, chats: [] }, offerLate: true }); load(p); await wait(20);
+    const p = page({ offer: { ok: true, mode: "ask", chats: [] }, offerLate: true }); load(p); await wait(20);
     await p.term.open("chat", "z1", { title: "Z" });
     page.resolveOffer(); await wait(700);
-    same(p.saved, [[["z1"], null]], "no offer after all: the change made meanwhile is saved");
+    same(p.saved, [[["z1"], "z1"]], "no offer after all: the change made meanwhile is saved");
   }
   // ---- an unanswered offer does not block saving forever ----
   {
@@ -350,7 +352,7 @@ function fakeOpen(p, failIds = []) {
     const t = await p.term.open("chat", "z1", { title: "Z" });  // working instead of answering = "Not now"
     assert.ok(p.els.reopenbanner.hidden, "opening a chat answers the offer");
     await wait(700);
-    same(p.saved, [[["z1"], null]]);
+    same(p.saved, [[["z1"], "z1"]]);
     await p.term.close(t.sid); await wait(700);
     same(p.saved.at(-1), [[], null]);
   }
@@ -358,6 +360,114 @@ function fakeOpen(p, failIds = []) {
     const p = page({ offer }); load(p); await wait(20);
     p.CZ.reopen.changed(); await wait(20);  // only a switch or move: not an answer
     assert.ok(!p.els.reopenbanner.hidden, "switching tabs does not dismiss the offer");
+  }
+
+  // ---- reopen_mode: auto (the default) opens with no banner, ask shows it, off does nothing ----
+  const autoOffer = { ...offer, mode: "auto" };
+  {
+    const p = page({ offer: autoOffer }); load(p);
+    await wait(300);
+    assert.ok(p.els.reopenbanner.hidden && p.els.reopenbanner.innerHTML === "", "auto: no banner");
+    await wait(1200);
+    same(p.opens, ["c1", "c2", "c3", "c4"], "auto: opened in saved order");
+    same(p.term.snapshot(), { ids: ["c1", "c2", "c3", "c4"], active: "c3" }, "auto: all four are tabs, c3 active");
+    assert.strictEqual(p.view.v, "term:" + p.term.tabFor("chat", "c3").sid, "auto: the previously active chat is in front");
+    assert.ok(p.toasts.includes("Reopened 4 chats."), p.toasts.join("|"));
+    assert.ok(p.els.reopenbanner.hidden, "auto: never a banner");
+    await wait(700);
+    assert.strictEqual(p.saved.length, 0, "auto: the list on disk is left alone");
+  }
+  {
+    const p = page({ offer: autoOffer }); load(p); await wait(50);
+    await p.term.open("chat", "z1", { title: "Z" });  // while the auto-reopen runs
+    await wait(300);
+    assert.strictEqual(p.saved.length, 0, "auto: nothing saved while it runs");
+    await wait(2200);
+    assert.ok(p.saved.length >= 1 && p.saved.at(-1)[0].includes("z1"), "and the person's own tab is saved once it is done: " + JSON.stringify(p.saved));
+  }
+  {
+    const p = page({ offer: autoOffer }); load(p); await wait(1500);
+    await p.term.close(p.term.tabFor("chat", "c4").sid); await wait(700);
+    same(p.saved.at(-1), [["c1", "c2", "c3"], "c3"], "auto: after it finishes, the person's own changes save again");
+  }
+  {
+    const live = [{ session_id: "s9", title: "Live", kind: "chat", status: "running", attached: true, ident: "c2" }];
+    const p = page({ live, offer: autoOffer }); load(p); await wait(1500);
+    same(p.opens, ["c1", "c3", "c4"], "auto after a reload: the chat that is already open is not opened again");
+    same(p.term.snapshot().ids, ["c2", "c1", "c3", "c4"].sort(), "no duplicates");
+  }
+  {
+    const p = page({ live: [1, 2, 3, 4].map((i) => ({ session_id: "s" + (i + 20), title: "c" + i, kind: "chat", status: "running", attached: true, ident: "c" + i })), offer: autoOffer });
+    load(p); await wait(800);
+    same(p.opens, [], "auto: everything is already open: nothing to do");
+    assert.strictEqual(p.toasts.length, 0, "and nothing to say");
+  }
+  {
+    const p = page({ offer: autoOffer }); load(p); p.CZ.term.open = async () => null; await wait(1800);
+    assert.ok(p.toasts.some((t) => t.includes("4 chats couldn't be reopened") && !t.includes("Reopened")), p.toasts.join("|"));
+  }
+  {
+    const p = page({ offer: { ...offer, mode: "off" } }); load(p); await wait(500);
+    same(p.opens, [], "off: nothing opens");
+    assert.ok(p.els.reopenbanner.hidden, "off: no banner");
+    const q = page({ offer }); load(q); await wait(500);   // no mode at all behaves as ask
+    same(q.opens, [], "ask: nothing opens by itself");
+    assert.ok(!q.els.reopenbanner.hidden, "ask: banner");
+  }
+  {
+    const p = page({ app: false, snapshot: { open_tabs: { chats: offer.chats, active: "c3" } } }); load(p); await wait(500);
+    same(p.opens, [], "preview: never auto-opens unless the snapshot asks");
+    assert.ok(!p.els.reopenbanner.hidden);
+  }
+
+  // ---- auto mode only jumps to the active chat if the person has not touched the page since it loaded ----
+  {
+    const p = page({ offer: autoOffer }); load(p);
+    await wait(50);
+    p.handlers.keydown({ key: "a" });  // typing in search, say
+    await wait(1500);
+    same(p.opens, ["c1", "c2", "c3", "c4"], "the chats still open");
+    assert.ok(!p.view.v.startsWith("term:"), "but the view is left alone: " + p.view.v);
+    assert.ok(p.toasts.includes("Reopened 4 chats."), p.toasts.join("|"));
+  }
+  {
+    const p = page({ offer: autoOffer }); load(p);
+    await wait(50);
+    p.els.gpop = p.els.gpop || p.CZ.$("gpop"); p.els.gpop.hidden = false;  // the settings popover is open
+    await wait(1500);
+    assert.ok(!p.view.v.startsWith("term:"), "an open popover also stops the jump");
+  }
+  {
+    const p = page({ offer: autoOffer }); load(p);
+    await wait(50);
+    p.handlers.pointerdown({});
+    await wait(1500);
+    assert.ok(!p.view.v.startsWith("term:"), "a click stops the jump too");
+    const q = page({ offer: { ...offer, mode: "ask" } }); load(q); await wait(30);
+    q.handlers.keydown({ key: "x" });
+    q.fakeClick = true;
+    await q.CZ.reopen.reopenAll();
+    assert.ok(q.view.v.startsWith("term:"), "ask mode: they clicked Reopen, so the jump stays");
+  }
+  // ---- more than AUTO_REOPEN_MAX chats: ask instead of opening a pile ----
+  {
+    const many = Array.from({ length: 9 }, (_, i) => ({ id: "m" + i, title: "M" + i, project: "p1" }));
+    const p = page({ offer: { ok: true, mode: "auto", active: null, chats: many } }); load(p); await wait(300);
+    same(p.opens, [], "over the cap: nothing opens by itself");
+    assert.ok(!p.els.reopenbanner.hidden && p.els.reopenbanner.innerHTML.includes("Reopen 9 chats from last time?"), "the banner asks instead");
+    const e = page({ offer: { ok: true, mode: "auto", active: null, chats: many.slice(0, 8) } }); load(e); await wait(2500);
+    same(e.opens.length, 8, "exactly the cap still opens by itself");
+  }
+  // ---- reopening never undoes the person's own drag ----
+  {
+    const live = ["c1", "c2"].reverse().map((id, i) => ({ session_id: "s" + (i + 30), title: id, kind: "chat", status: "running", attached: false, ident: id }));
+    const p = page({ live, offer }); load(p); await wait(100);
+    same(p.term.snapshot().ids, ["c1", "c2"], "adopted in saved order");
+    const t = p.term.tabFor("chat", "c1");
+    p.els.tabs.handlers.keydown({ target: { closest: () => ({ dataset: { tabGo: t.sid } }) }, ctrlKey: true, shiftKey: true, altKey: false, key: "ArrowRight", preventDefault() {} });
+    same(p.term.snapshot().ids, ["c2", "c1"], "the person moved c1");
+    await p.CZ.reopen.reopenAll();
+    same(p.term.snapshot().ids, ["c2", "c1", "c3", "c4"], "their order is kept; the new chats go after");
   }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });

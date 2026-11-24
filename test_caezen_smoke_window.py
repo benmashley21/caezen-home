@@ -19,7 +19,9 @@ import pytest
 from caezen_smoke import FLAG, TIMEOUT_FLAG, SmokeError, parse_smoke
 
 APP = Path(__file__).parent / "caezen_app.py"
-TIMEOUT_S = 90  # the app's own watchdog is 45 s; this only covers a child that never ends
+# The app's own watchdog (--smoke-timeout, 45 s by default); CI sets CAEZEN_SMOKE_TIMEOUT higher for slow cold starts.
+APP_TIMEOUT_S = int(os.environ.get("CAEZEN_SMOKE_TIMEOUT", "45"))
+TIMEOUT_S = APP_TIMEOUT_S + 45  # this only covers a child that never ends
 
 
 def test_parse_smoke_needs_the_flag_the_smoke_variant_and_a_throwaway_data_folder():
@@ -100,7 +102,7 @@ def run_smoke(tmp_path: Path, extra_env: dict = None, app: Path = APP, extra_arg
     env.update(extra_env or {})
     report, out_file = tmp_path / "report.json", tmp_path / "child-output.txt"
     with open(out_file, "w", encoding="utf-8") as out:  # a file, not a pipe: a stray WebView2 process could hold a pipe open
-        proc = subprocess.Popen([sys.executable, str(app), "--variant", "smoke", FLAG, str(report), *extra_args],
+        proc = subprocess.Popen([sys.executable, str(app), "--variant", "smoke", FLAG, str(report), "--smoke-timeout", str(APP_TIMEOUT_S), *extra_args],
                                 env=env, cwd=str(app.parent), stdout=out, stderr=subprocess.STDOUT)
         try:
             proc.wait(timeout=TIMEOUT_S)

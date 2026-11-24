@@ -457,6 +457,9 @@ const CZ = (() => {
   }
   $("q").addEventListener("input", (e) => { query = e.target.value.trim().toLowerCase(); if (window.CZSearch) CZSearch.query(e.target.value); render(); });
 
+  // Settles when the first load has finished (data arrived or it failed), so other scripts can wait on it
+  // instead of polling the data for something to appear.
+  let loadedOnce; const dataLoaded = new Promise((r) => { loadedOnce = r; });
   async function load(isRefresh) {
     if (isRefresh) { CZ.memory.reset(); CZ.agents.reset(); gitPage.key = null; }
     try {
@@ -467,6 +470,7 @@ const CZ = (() => {
       if (d && d.ok === false) toast("Couldn't load chats: " + (d.message || "unknown error"));
       else if (isRefresh) toast("Chats refreshed");
     } catch (e) { toast("Couldn't load chats: " + (e && e.message ? e.message : e)); render(); }
+    loadedOnce();
   }
   // Start once the other page scripts have run, so CZ.term exists before the first render.
   const start = () => {
@@ -481,6 +485,7 @@ const CZ = (() => {
     $, esc, ago, api, isApp, toast, run, render, load, pill, pinGlyph, moreBtn, moveChat, showMenu, setSortMode, chatRow, ic,
     newChatFromHere, openChat, setFolds, getSortMode: () => sortMode,
     getData: () => data,
+    dataLoaded: () => dataLoaded,
     setData: (d) => { data = d; },
     getView: () => view,
     setView: (v) => { view = v; },

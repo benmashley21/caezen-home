@@ -224,7 +224,7 @@ const own = [
     await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.preview_tabs = Array.from({ length: 8 }, (_, i) => ({ title: "Chat number " + (i + 1) })); });
     await page.reload();
     await page.waitForSelector(".tab[data-sid]");
-    ok(await page.locator("[data-rail-show]").count() === 0, "toggle shown on Home");
+    ok(await page.locator("[data-rail-show][disabled]").count() === 1, "toggle not kept (disabled) on Home");
     await page.locator("[data-tab-go]").first().click();
     const toggle = page.locator("[data-rail-show]");
     same(await page.$$eval("#tabs > *", (e) => e.slice(0, 3).map((x) => x.classList.contains("home") ? "home" : x.classList.contains("rail-toggle") ? "toggle" : "tab")), ["home", "toggle", "tab"], "strip order");

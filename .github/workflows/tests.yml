@@ -74,4 +74,4 @@ jobs:
           for f in ui/*.js uitests/*.cjs; do node --check "$f" || exit 1; done
 
       - name: Run tests
-        run: python -m pytest -q -p no:cacheprovider -ra
+        run: python -m pytest -q -p no:cacheprovider -ra -n 4

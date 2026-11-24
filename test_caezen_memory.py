@@ -28,6 +28,13 @@ def write(path: Path, text: str) -> None:
 
 
 @pytest.fixture
+def tmp_path(short_tmp):
+    """A short folder: Claude's encoded folder names repeat the whole path, and under pytest-xdist pytest's own
+    tmp_path gains a popen-gwN level that pushes them past the 260-character Windows limit."""
+    return short_tmp
+
+
+@pytest.fixture
 def root(tmp_path):
     projects = tmp_path / "projects"
     projects.mkdir()

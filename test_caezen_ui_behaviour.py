@@ -77,6 +77,7 @@ def _run(node: str, env: dict, timeout: int = 180):
     return proc.returncode, _text(out)
 
 
+@pytest.mark.xdist_group("real-processes")  # launches Chromium; run.cjs already runs its cases in parallel
 def test_ui_behaviour_in_a_headless_browser():
     node = _node()
     if not node:

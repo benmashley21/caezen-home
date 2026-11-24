@@ -121,6 +121,7 @@ def run_smoke(tmp_path: Path, extra_env: dict = None, app: Path = APP, extra_arg
     return data, proc.returncode, output
 
 
+@pytest.mark.xdist_group("real-processes")  # one worker at a time: it opens a real window
 @pytest.mark.skipif(os.environ.get("CAEZEN_SMOKE") != "1" or sys.platform != "win32",
                     reason="opens a real window; set CAEZEN_SMOKE=1 on Windows to run")
 def test_real_window_loads_and_the_bridge_answers(tmp_path):

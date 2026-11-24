@@ -4,7 +4,8 @@ the focused terminal tab that is not toasted. The poll itself lives in caezen_al
 import logging
 from pathlib import Path
 
-from caezen_alerts import DEFAULT_SETTINGS, REOPEN_MODES, Alerts
+from caezen_alerts import DEFAULT_SETTINGS, Alerts
+from caezen_settings import STORED, valid
 from caezen_data import DATA_DIR, load_live
 
 log = logging.getLogger("caezen_app")
@@ -33,9 +34,10 @@ class AlertActions:
     def _save_alert_settings(self, changes: dict) -> dict:
         if self._alerts is None:
             return {"ok": False, "message": "Alerts are not running.", "settings": None}
-        clean = {k: bool(v) for k, v in changes.items() if k in DEFAULT_SETTINGS and isinstance(DEFAULT_SETTINGS[k], bool)}
-        if changes.get("reopen_mode") in REOPEN_MODES:  # a choice, not a toggle; an unknown value changes nothing
-            clean["reopen_mode"] = changes["reopen_mode"]
+        clean = {}
+        for e in STORED:  # a toggle takes any truthy value; a choice takes only its own values, else changes nothing
+            if e["key"] in changes and (e["type"] == "bool" or valid(e, changes[e["key"]])):
+                clean[e["key"]] = bool(changes[e["key"]]) if e["type"] == "bool" else changes[e["key"]]
         saved = self._alerts.save(clean)
         return {"ok": True, "message": "Saved", "settings": saved}
 

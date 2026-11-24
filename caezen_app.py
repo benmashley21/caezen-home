@@ -355,14 +355,15 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             args = [*name_args(name), *args_for(self._alert_settings(), options)]
             title = clean_chat_name(name) or project.name
         used = clean_chat_name(name) if kind == "new" else ""
+        picked = clean_options(options) if kind == "new" else {}
         try:
             session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident,
-                                        name=used, options=clean_options(options) if kind == "new" else {})
+                                        name=used, options=picked)
         except Exception as exc:
             log.exception("could not start claude in a terminal")
             raise ActionError(f"Couldn't start Claude Code: {exc}") from exc
         return {"ok": True, "message": f"Opened “{title}”", "session_id": session.id,
-                "title": title, "attached": attached, "name": used, "options": session.options}
+                "title": title, "attached": attached, "name": used, "options": picked}
 
     def _term_close(self, session_id: str) -> dict:
         if self._terms is None:

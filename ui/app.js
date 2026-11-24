@@ -32,7 +32,6 @@ const CZ = (() => {
     saveCollapsed();
     renderRail();
   }
-
   const isApp = () => !!(window.pywebview && window.pywebview.api);
   const preview = (msg) => ({ ok: true, message: msg + " (preview: the app will do this)" });
   const api = {
@@ -389,12 +388,14 @@ const CZ = (() => {
     }
     CZ.term.renderTabs();
     $("gear").setAttribute("aria-pressed", String(view === "settings"));
+    renderFoot();
+  }
+  function renderFoot() {
     const working = Object.values(data.live || {}).filter((l) => l.status === "busy").length;
     $("foot").innerHTML = `<span>${data.chats.filter((c) => !c.archived).length} chats · ${data.projects.length} projects</span>` +
       (working ? `<span class="live">● ${working} working</span>` : "") +
       `<span class="src" id="usrc">${esc(CZ.usageSource || "")}</span>`;
   }
-
   function showMenu(anchor, label, items, onPick) {
     const m = $("menu");
     m.dataset.owner = "app";
@@ -485,7 +486,7 @@ const CZ = (() => {
   else start();
 
   return {
-    $, esc, ago, api, isApp, toast, run, render, load, pill, pinGlyph, moreBtn, moveChat, showMenu, setSortMode, chatRow, ic,
+    $, esc, ago, api, isApp, toast, run, render, renderRail, renderFoot, load, pill, pinGlyph, moreBtn, moveChat, showMenu, setSortMode, chatRow, ic,
     newChatFromHere, openChat, setFolds, getSortMode: () => sortMode,
     getData: () => data,
     dataLoaded: () => dataLoaded,

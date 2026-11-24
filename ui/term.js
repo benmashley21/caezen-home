@@ -545,5 +545,8 @@
   const fake = window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.preview_tabs;
   if (Array.isArray(fake) && !CZ.isApp()) fake.forEach((f, i) => addTab({ sid: `preview-fake-${i + 1}`, kind: "chat", ident: `p${i}`, title: f.title, color: f.color || "#5b96ad", preview: true }));
 
-  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };
+  // True while a chat started from New chat is running in a tab: its transcript, and so its row, shows up later.
+  const hasLiveNew = () => [...tabs.values()].some((t) => t.kind === "new" && !t.ended);
+
+  CZ.term = { hasLiveNew, open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };
 })();

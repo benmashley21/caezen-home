@@ -168,6 +168,12 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def get_data(self) -> dict:
         return self._data_or_failure(self._current)
 
+    def poll_data(self) -> dict:
+        """The page's background poll: rescans the chats and live sessions so a chat started since the last load shows
+        up. get_data keeps answering from the last load; refresh also forgets the Git and health caches, which a poll
+        should not."""
+        return self._data_or_failure(self._reload)
+
     def refresh(self) -> dict:
         self._health.forget()
         return self._git.refresh(lambda: self._data_or_failure(self._reload), lambda: self._data_or_failure(self._current))

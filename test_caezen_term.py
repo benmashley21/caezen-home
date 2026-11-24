@@ -212,7 +212,7 @@ def test_list_describes_open_sessions_as_json_ready_rows(tmp_path):
 
     rows = manager.list()
 
-    assert rows == [{"session_id": session.id, "title": "Fix", "kind": "chat", "status": "running", "attached": True, "ident": "",
+    assert rows == [{"session_id": session.id, "title": "Fix", "kind": "chat", "status": "running", "attached": True, "ident": "", "name": "",
                      "cols": 80, "rows": 24}]
 
 

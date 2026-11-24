@@ -6,7 +6,7 @@ import re
 import pytest
 
 from caezen_app import Api
-from caezen_chat_name import MAX_NAME, clean_chat_name, name_args, ps_quote
+from caezen_chat_name import MAX_NAME, clean_chat_name, cmd_safe, name_args, ps_quote
 from test_caezen_term import CLAUDE, make_api
 
 
@@ -84,7 +84,7 @@ def test_pop_out_wt_command_line_has_no_raw_name_characters(tmp_path, name):
     tail = argv[argv.index("-d") + 2:]
     assert tail[:3] == ["pwsh", "-NoLogo", "-NoExit"] and tail[3] == "-EncodedCommand"
     assert re.fullmatch(r"[A-Za-z0-9+/=]+", tail[4]), "the only thing after pwsh is base64"
-    assert decode(tail[4]) == f"$n = {ps_quote(clean_chat_name(name))}; claude \"--name=$n\""
+    assert decode(tail[4]) == f"$n = {ps_quote(cmd_safe(clean_chat_name(name)))}; claude \"--name=$n\""
     assert not any(c in " ".join(tail) for c in ';"$')
 
 

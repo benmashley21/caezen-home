@@ -11,21 +11,16 @@
   const SHORT = { five_hour: "Session", seven_day: "Week", seven_day_opus: "Week · Opus", seven_day_sonnet: "Week · Sonnet" };
   const WINDOWS = [["today", "Today"], ["session", "Session window"], ["week", "This week"], ["30d", "30 days"]];
   const METRICS = [["share", "Share of allowance (est.)"], ["raw", "Raw tokens"]];
-  const METRIC_KEY = "caezen.usageMetric";
   const FOOTNOTE = "Estimated: each model's tokens weighted by its API price. Anthropic doesn't publish the exact subscription weighting.";
-  const state = { snap: null, win: "session", metric: loadMetric(), mix: null, today: null, mixSeq: 0, lastRequest: 0 };
+  const state = { snap: null, win: "session", metric: CZPrefs.get("usage_metric"), mix: null, today: null, mixSeq: 0, lastRequest: 0 };
   const FOCUS_REFRESH_MS = 2 * MIN;  // coming back to the window asks the endpoint only if the last request is this old
 
   // The app calls Python; the preview answers with sample numbers.
   const call = (name, args, sample) => (CZ.isApp() ? window.pywebview.api[name](...args) : Promise.resolve(sample()));
 
-  // The choice is remembered per viewer; a browser that refuses storage just gets the default.
-  function loadMetric() {
-    try { return localStorage.getItem(METRIC_KEY) === "raw" ? "raw" : "share"; } catch (e) { return "share"; }
-  }
-  function saveMetric(metric) {
-    try { localStorage.setItem(METRIC_KEY, metric); } catch (e) { /* not remembered */ }
-  }
+  // The choice is remembered by the app across restarts (prefs.js); start() loads it before the popover is built.
+  const loadMetric = () => CZPrefs.get("usage_metric");
+  const saveMetric = (metric) => { CZPrefs.set("usage_metric", metric); };
 
   function sampleUsage() {
     const now = Date.now();
@@ -242,6 +237,12 @@
     } catch (e) { /* keep the last reading on screen */ }
   }
 
+  function showMetric() {
+    $("upop").querySelectorAll("[data-umetric]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.umetric === state.metric)));
+    renderMix();
+    renderBanner();
+  }
+
   function setOpen(open) {
     $("upop").hidden = !open;
     if ($("ubtn")) $("ubtn").setAttribute("aria-expanded", String(open));
@@ -270,9 +271,7 @@
     if (measure) {
       state.metric = measure.dataset.umetric;
       saveMetric(state.metric);
-      $("upop").querySelectorAll("[data-umetric]").forEach((b) => b.setAttribute("aria-checked", String(b === measure)));
-      renderMix();
-      renderBanner();
+      showMetric();
       return;
     }
     if (e.target.closest("#urefresh")) poll(true).then(loadMix);
@@ -291,8 +290,8 @@
     setInterval(renderBanner, MIN);  // countdowns and the "updated" age move on every minute
     setInterval(loadToday, MIN);
   };
-  if (CZ.isApp() || window.CAEZEN_SNAPSHOT) start();
-  else window.addEventListener("pywebviewready", start);
+  CZPrefs.ready().then(() => { state.metric = loadMetric(); start(); });
+  CZPrefs.onLate(() => { state.metric = loadMetric(); if ($("upop").firstChild) showMetric(); });
 
   CZ.usage = { worst, refresh: () => poll(true).then(() => { if (!$("upop").hidden) loadMix(); }) };
 })();

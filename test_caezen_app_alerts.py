@@ -72,10 +72,10 @@ def test_dismissing_a_finished_chat_clears_it_from_the_row(tmp_path):
 def test_the_alert_settings_default_to_on_and_a_save_is_read_back(tmp_path):
     api, _ = make_api(tmp_path)
 
-    assert api.alert_settings()["settings"] == {"needs_input": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude"}
+    assert api.alert_settings()["settings"] == {"needs_input": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "theme": "system"}
     saved = api.set_alert_settings({"needs_input": False})
     assert saved["ok"] is True
-    assert api.alert_settings()["settings"] == {"needs_input": False, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude"}
+    assert api.alert_settings()["settings"] == {"needs_input": False, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "theme": "system"}
 
 
 def test_a_settings_change_that_is_not_a_set_of_toggles_is_refused(tmp_path):

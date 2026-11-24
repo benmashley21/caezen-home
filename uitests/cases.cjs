@@ -315,4 +315,4 @@ const own = [
   } },
 ];
 
-module.exports = [...own, ...require("./cases-settings.cjs"), ...require("./cases-newchat.cjs"), ...require("./cases-launch.cjs"), ...require("./cases-levels.cjs")];
+module.exports = [...own, ...require("./cases-settings.cjs"), ...require("./cases-newchat.cjs"), ...require("./cases-launch.cjs"), ...require("./cases-levels.cjs"), ...require("./cases-prefs.cjs")];

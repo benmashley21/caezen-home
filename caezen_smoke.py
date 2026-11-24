@@ -7,6 +7,9 @@ never loads. Nothing here runs unless the flag  is given.
 import json
 import logging
 import os
+import subprocess
+import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -46,6 +49,16 @@ DOM_JS = """JSON.stringify({
 })"""
 
 
+def _close_std_handles() -> None:
+    """Leaves stdin/stdout/stderr as closed handles that are still registered: what an ended ConPTY session left behind."""
+    import ctypes
+    import msvcrt
+    for std in (-10, -11, -12):
+        fd = os.open(os.devnull, os.O_RDWR)
+        ctypes.windll.kernel32.SetStdHandle(std, ctypes.c_void_p(msvcrt.get_osfhandle(fd)))
+        os.close(fd)
+
+
 class SmokeError(ValueError):
     """The smoke flags are not usable; the message is for the log."""
 
@@ -83,8 +96,9 @@ def parse_smoke(argv, env, variant_name: str):
 
 
 class Smoke:
-    def __init__(self, window, path: Path, timeout: float = TIMEOUT_S):
+    def __init__(self, window, path: Path, timeout: float = TIMEOUT_S, api=None):
         self.window, self.path, self.timeout = window, Path(path), timeout
+        self.api = api  # the real Api (and through it the real TermManager); None skips the terminal check
         self.checks, self.errors = [], []
         self._started = time.monotonic()
         self._finished = threading.Event()
@@ -134,6 +148,7 @@ class Smoke:
             self._check_calls((state or {}).get("calls", {}), bool(state and state.get("done")))
             time.sleep(0.5)  # let the page draw from the data it just fetched
             self._check_dom(json.loads(self.window.evaluate_js(DOM_JS)))
+            self._check_chat_list_after_terminal()  # last: it leaves this process's standard handles closed
         except Exception as exc:
             self.errors.append(f"smoke run failed: {exc!r}")
         self._finish()
@@ -172,6 +187,35 @@ class Smoke:
         self._check("error hook was installed", errors is not None)
         for err in errors or []:
             self.errors.append("page error: " + err)
+
+    def _check_chat_list_after_terminal(self) -> None:
+        """Runs a throwaway command in a real ConPTY session (never claude), waits for it to end, then rescans. Under
+        pythonw an ended session left the std handles dead and every capturing subprocess failed with WinError 6, so
+        the chat list went empty. This process has working handles, so they are closed the way that left them."""
+        name = "chat list survives a terminal session ending"
+        if self.api is None or getattr(self.api, "_terms", None) is None:
+            self._check(name, False, "no terminal manager to test with")
+            return
+        session = self.api._terms.start("smoke", "smoke", ["cmd.exe", "/c", "exit", "0"], tempfile.gettempdir())
+        deadline = time.monotonic() + 20
+        while session.status != "ended" and time.monotonic() < deadline:
+            time.sleep(0.1)
+        if session.status != "ended":
+            self._check(name, False, "the throwaway terminal session did not end")
+            return
+        _close_std_handles()
+        try:
+            subprocess.run([sys.executable, "-c", "pass"], capture_output=True, timeout=30)
+            reproduced = False  # a plain capture still worked: the state this check needs was not reached
+        except OSError as exc:
+            reproduced = getattr(exc, "winerror", None) == 6
+        data = self.api.poll_data()
+        capture = subprocess.run([sys.executable, "-c", "print(1)"], capture_output=True, text=True, timeout=30,
+                                 stdin=subprocess.DEVNULL)
+        ok = (reproduced and data.get("ok", True) and not data.get("scan_failed") and bool(data.get("chats"))
+              and capture.stdout.strip() == "1")
+        self._check(name, ok, f"dead handles reproduced={reproduced}, scan_failed={data.get('scan_failed')}, "
+                              f"chats={len(data.get('chats') or [])}, message={str(data.get('message', ''))[:120]}")
 
     def _watchdog(self):
         if self._finished.wait(self.timeout):

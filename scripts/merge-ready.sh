@@ -38,4 +38,5 @@ if [ "$before" = "main" ] || [ "$on_merged" -eq 1 ]; then
 else
   echo "Warning: this checkout is on '$before', not main; left it alone. Run: git checkout main && git pull --ff-only"
 fi
+echo "Caezen Home will offer to restart with the new version."
 echo "ALL-DONE (merged: ${merged[*]})"

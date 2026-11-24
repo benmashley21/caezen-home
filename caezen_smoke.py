@@ -205,13 +205,14 @@ class Smoke:
             return
         _close_std_handles()
         try:
-            subprocess.run([sys.executable, "-c", "pass"], capture_output=True, timeout=30)
+            bare_run = subprocess.run  # the call the app must never make: no stdin=, so the guard test must not see it
+            bare_run([sys.executable, "-c", "pass"], capture_output=True, timeout=30)
             reproduced = False  # a plain capture still worked: the state this check needs was not reached
         except OSError as exc:
             reproduced = getattr(exc, "winerror", None) == 6
         data = self.api.poll_data()
         capture = subprocess.run([sys.executable, "-c", "print(1)"], capture_output=True, text=True, timeout=30,
-                                 stdin=subprocess.DEVNULL)
+                                 stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         ok = (reproduced and data.get("ok", True) and not data.get("scan_failed") and bool(data.get("chats"))
               and capture.stdout.strip() == "1")
         self._check(name, ok, f"dead handles reproduced={reproduced}, scan_failed={data.get('scan_failed')}, "

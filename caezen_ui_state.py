@@ -9,19 +9,17 @@ import re
 import threading
 from pathlib import Path
 
-MAX_COLLAPSED = 500   # folded projects remembered
+MAX_COLLAPSED = 500   # folded projects remembered; a longer list keeps its latest 500
 MAX_KEY_LEN = 200
-_KEY = re.compile(r"^[^\x00-\x1f\x7f]{1,%d}$" % MAX_KEY_LEN)  # a project key: any printable text, no control characters
+_KEY = re.compile(r"[^\x00-\x1f\x7f]{1,%d}" % MAX_KEY_LEN)  # a project key: any printable text, no control characters
 METRICS = ("share", "raw")
 
 
 def _collapsed(value):
     """The cleaned list of folded project keys (deduplicated, order kept), or None when the value is not acceptable."""
-    if not isinstance(value, list) or len(value) > MAX_COLLAPSED:
+    if not isinstance(value, list) or not all(isinstance(k, str) and _KEY.fullmatch(k) for k in value):
         return None
-    if not all(isinstance(k, str) and _KEY.match(k) for k in value):
-        return None
-    return list(dict.fromkeys(value))
+    return list(dict.fromkeys(value))[-MAX_COLLAPSED:]  # too many: the most recent folds win, nothing is refused
 
 
 def _metric(value):

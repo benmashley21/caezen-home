@@ -31,8 +31,8 @@ def test_unknown_keys_and_bad_values_are_refused_and_change_nothing(tmp_path):
     api = make_api(tmp_path)
     api.set_ui_state("usage_metric", "raw")
     bad = [("nope", 1), ("usage_metric", "huge"), ("usage_metric", 3), ("collapsed", "zeta"), ("collapsed", [1]),
-           ("collapsed", [""]), ("collapsed", ["a\nb"]), ("collapsed", ["x" * 300]), ("collapsed", [["a"]]),
-           ("collapsed", ["k%d" % i for i in range(501)]), ([], 1), (None, None)]
+           ("collapsed", [""]), ("collapsed", ["a\nb"]), ("collapsed", ["a\n"]), ("collapsed", ["x" * 300]), ("collapsed", [["a"]]),
+           ([], 1), (None, None)]
     for key, value in bad:
         r = api.set_ui_state(key, value)
         assert r["ok"] is False and r["message"], (key, value)
@@ -43,6 +43,40 @@ def test_collapsed_is_deduplicated_and_keeps_order(tmp_path):
     api = make_api(tmp_path)
     api.set_ui_state("collapsed", ["b", "a", "b"])
     assert api.ui_state()["state"]["collapsed"] == ["b", "a"]
+
+
+def test_a_long_collapsed_list_keeps_the_latest_500_instead_of_being_refused(tmp_path):
+    api = make_api(tmp_path)
+    assert api.set_ui_state("collapsed", ["k%d" % i for i in range(700)])["ok"] is True
+    got = api.ui_state()["state"]["collapsed"]
+    assert len(got) == 500 and got[0] == "k200" and got[-1] == "k699"
+
+
+def test_a_failed_write_answers_not_ok_instead_of_raising(tmp_path, monkeypatch):
+    api = make_api(tmp_path)
+
+    def blocked(self, target):
+        raise PermissionError("OneDrive has it open")
+    monkeypatch.setattr(type(tmp_path), "replace", blocked)
+    r = api.set_ui_state("usage_metric", "raw")
+    assert r["ok"] is False and r["message"]
+
+
+def test_writes_one_after_another_end_with_the_last_value(tmp_path):
+    store = UiState(tmp_path / "ui-state.json")
+    for i in range(30):
+        store.set("collapsed", ["k%d" % i])
+    assert store.read()["collapsed"] == ["k29"]
+
+
+def test_the_window_colours_match_the_page_background_so_the_first_paint_does_not_jump():
+    import re
+    from pathlib import Path
+    import caezen_win
+    css = (Path(__file__).parent / "ui" / "styles.css").read_text(encoding="utf-8")
+    light = re.search(r":root \{\s*--bg: (#[0-9a-f]{6})", css).group(1)
+    dark = re.search(r':root\[data-theme="dark"\] \{\s*--bg: (#[0-9a-f]{6})', css).group(1)
+    assert caezen_win.LIGHT_BG.lower() == light and caezen_win.DARK_BG.lower() == dark
 
 
 def test_a_damaged_or_hand_edited_file_falls_back_per_key(tmp_path):
@@ -65,7 +99,7 @@ def test_concurrent_writes_leave_a_valid_file(tmp_path):
     threads = [threading.Thread(target=store.set, args=("collapsed", ["k%d" % i])) for i in range(20)]
     [t.start() for t in threads]
     [t.join() for t in threads]
-    assert len(store.read()["collapsed"]) == 1
+    assert store.read()["collapsed"] in [["k%d" % i] for i in range(20)]  # whichever ran last, never a mix
     assert not list(tmp_path.glob("*.tmp"))
 
 

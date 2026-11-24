@@ -315,7 +315,10 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .mlink:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .mdim { color: var(--ink-3) }
 
-/* Cards: Sub-projects on a project page, Suggested projects */
+/* Sub-projects on a project page: a tree of .trow rows like the rail's */
+.subtree { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 4px 6px; margin-bottom: 8px }
+
+/* Cards: Suggested projects; was Sub-projects on a project page, Suggested projects */
 .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 10px }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 8px; min-width: 0 }
 .card .top { display: flex; align-items: center; gap: 8px; color: var(--ink-3); font-size: 12px }

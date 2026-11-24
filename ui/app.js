@@ -190,7 +190,6 @@ const CZ = (() => {
   }
 
   // A small repo chip for a sub-project tile.
-  const repoBadge = (git) => (git && git.owner ? `<span class="chip-s" title="${esc(git.remote_display || "")}">${repoName(git)}</span>` : "");
 
   function repoRow(git) {
     const head = `<span class="repo-k">Repository</span>`;
@@ -268,17 +267,7 @@ const CZ = (() => {
     const banner = !p.hidden ? "" : p.archived
       ? `<div class="banner" style="--c:${p.color}"><span>This project is archived. Its chats are hidden from Home.</span><span class="grow"></span><button class="btn primary sm" type="button" data-unarchive="${p.key}">Unarchive</button></div>`
       : `<div class="banner" style="--c:${p.color}"><span>Hidden because a project above it is archived. Unarchive that project to show this one.</span></div>`;
-    const kids = childrenOf(p).filter((c) => !c.hidden);
-    const subs = !kids.length ? "" : `<div class="sect"><h4>Sub-projects</h4><span class="note">${kids.length} inside ${esc(p.name)}</span></div>
-      <div class="cards">${kids.map((k) => `
-        <article class="card" style="--c:${k.color}">
-          <div class="top"><span class="dot"></span>${k.is_group ? "Group" : "Project"}</div>
-          <div class="ttl" title="${esc(k.name)}">${esc(k.name)}</div>
-          ${repoBadge(k.git)}
-          <div class="act"><span class="note">${k.total_chats} ${k.total_chats === 1 ? "chat" : "chats"}</span><span style="flex:1"></span>
-            ${k.is_group ? "" : `<button class="btn sm primary" type="button" data-new="${k.key}">${ic("plus")}New chat</button>`}
-            <button class="btn sm ghost" type="button" data-view="${k.key}">Open</button></div>
-        </article>`).join("")}</div>`;
+    const subs = CZ.subTree.html(p);
     const tabs = group ? "" : `<nav class="ptabs" role="tablist" aria-label="Project sections">
         <button class="ptab" role="tab" type="button" data-ptab="chats" aria-selected="${projTab === "chats"}">Chats (${p.total_chats})</button>
         <button class="ptab" role="tab" type="button" data-ptab="memory" aria-selected="${projTab === "memory"}">Memory (${p.memory_count || 0})${p.has_claude_md ? `<span class="tdot" title="Has project instructions (CLAUDE.md)"></span>` : ""}</button>
@@ -291,12 +280,13 @@ const CZ = (() => {
     const folderBtn = group ? "" : `<button class="btn ghost" type="button" data-folder="${p.key}" aria-label="Open folder" title="Open folder">${ic("folder")}</button>`;
     const ghBtn = url ? `<button class="btn ghost" type="button" data-openurl="${esc(url)}" aria-label="Open on GitHub" title="Open on GitHub">${ic("gh")}</button>` : "";
     const newBtn = group ? "" : `<button class="btn primary" type="button" data-new="${p.key}">${ic("plus")}New chat</button>`;
+    const subBtn = p.misc || p.hidden ? "" : `<button class="btn ghost" type="button" data-subadd="${p.key}" title="Add a sub-project inside ${esc(p.name)}">${ic("plus")}Sub-project</button>`;
     const menuBtn = `<button class="ibtn" type="button" data-projactions="${p.key}" aria-haspopup="menu" aria-label="Project actions" title="More">${ic("more")}</button>`;
     const where = group ? `<div class="path">Group · add a folder in Edit to start chats here</div>`
       : `<div class="path"><span>${esc(p.path)}</span><button type="button" data-copypath="${esc(p.path)}" aria-label="Copy path" title="Copy path">${ic("copy")}</button></div>${repoRow(gitFor(p))}${healthSection(p.health)}`;
     $("main").innerHTML = `${crumbs(p)}${banner}
       <div class="phead" style="--c:${p.color}"><div class="ptitle"><span class="dot"></span><h2>${esc(p.name)}</h2></div>
-        <div class="acts">${folderBtn}${ghBtn}${menuBtn}${newBtn}</div>${where}</div>
+        <div class="acts">${folderBtn}${ghBtn}${menuBtn}${subBtn}${newBtn}</div>${where}</div>
       ${CZTasks.formHtml(p)}
       ${subs}
       ${tabs}
@@ -332,6 +322,7 @@ const CZ = (() => {
       else if (view === "settings") $("main").innerHTML = CZ.settings.page();
       else renderProject(proj(view));
     }
+    CZ.lastPage.note(view);
     CZ.term.renderTabs();
     $("gear").setAttribute("aria-pressed", String(view === "settings"));
     renderFoot();
@@ -377,8 +368,9 @@ const CZ = (() => {
     const b = e.target.closest("button"); if (!b) return;
     if (b.dataset.ptab) { projTab = b.dataset.ptab; render(); return; }
     if (b.dataset.view) {
-      if (b.dataset.view !== view) projTab = "chats";
-      view = b.dataset.view; render(); $("main").scrollTop = 0; return;
+      const dest = b.dataset.view === "home" ? CZ.lastPage.target(b, view) : b.dataset.view;
+      if (dest !== view) projTab = "chats";
+      view = dest; render(); $("main").scrollTop = 0; return;
     }
     if (b.dataset.open) { const c = data.chats.find((x) => x.id === b.dataset.open); if (c) openChat(c); return; }
     if (b.dataset.new) { openNew(proj(b.dataset.new)); return; }

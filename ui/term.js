@@ -381,6 +381,11 @@
 
   // ----- events -----
 
+  // Middle-click closes a chat tab, as in a browser. mousedown is cancelled too, so Windows' autoscroll never starts.
+  const tabOf = (e) => e.button === 1 ? e.target.closest(".tab[data-sid]") : null;
+  $("tabs").addEventListener("mousedown", (e) => { if (tabOf(e)) e.preventDefault(); });
+  $("tabs").addEventListener("auxclick", (e) => { const t = tabOf(e); if (t) { e.preventDefault(); close(t.dataset.sid); } });
+
   $("tabs").addEventListener("click", (e) => {
     const go = e.target.closest("[data-tab-go]");
     if (go) {

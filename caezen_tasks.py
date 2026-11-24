@@ -16,5 +16,6 @@ def task_title(project_name: str, task: str) -> str:
     return f"{project_name}: {' '.join(task.split()[:TITLE_WORDS])}"
 
 
-def bg_argv(claude: str, title: str, task: str) -> list:
-    return [claude, "--bg", "-n", title, task]
+def bg_argv(claude: str, title: str, task: str, extra=()) -> list:
+    """extra (the permission-mode argument) goes before the task, which stays the last element."""
+    return [claude, "--bg", "-n", title, *extra, task]

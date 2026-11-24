@@ -212,8 +212,8 @@ def test_list_describes_open_sessions_as_json_ready_rows(tmp_path):
 
     rows = manager.list()
 
-    assert rows == [{"session_id": session.id, "title": "Fix", "kind": "chat", "status": "running", "attached": True, "ident": "", "name": "",
-                     "cols": 80, "rows": 24}]
+    assert rows == [{"session_id": session.id, "title": "Fix", "kind": "chat", "status": "running", "attached": True, "ident": "", "name": "", "options": {},
+                     "chat_id": "", "cols": 80, "rows": 24}]
 
 
 # ----- Api terminal methods -----
@@ -259,7 +259,7 @@ def test_term_open_new_starts_claude_in_the_project_folder(tmp_path):
     result = h.api.term_open("new", "alphaapp")
 
     assert result["ok"] is True and result["title"] == "AlphaApp"
-    assert spawner.procs[0].argv == [CLAUDE]
+    assert spawner.procs[0].argv == [CLAUDE, f"--session-id={result['chat_id']}"]
     assert spawner.procs[0].cwd == str(tmp_path / "Apps" / "AlphaApp")
 
 
@@ -380,3 +380,27 @@ def test_list_reports_the_size_the_terminal_was_last_resized_to(tmp_path):
     assert manager.resize(session.id, 40, 132)
     row = manager.list()[0]
     assert (row["rows"], row["cols"]) == (40, 132)
+
+
+# ----- a New chat tab knows its chat id -----
+
+
+def test_term_open_new_starts_claude_under_a_session_id_and_reports_it(tmp_path):
+    import uuid
+
+    h, spawner, _ = make_api(tmp_path)
+    first = h.api.term_open("new", "alphaapp", "Tidy")
+    second = h.api.term_open("new", "alphaapp")
+    for result, proc in zip((first, second), spawner.procs):
+        assert str(uuid.UUID(result["chat_id"])) == result["chat_id"]  # a valid UUID, which claude requires
+        assert [a for a in proc.argv if a.startswith("--session-id")] == [f"--session-id={result['chat_id']}"]  # one item
+    assert first["chat_id"] != second["chat_id"]
+    assert {r["session_id"]: r["chat_id"] for r in h.api.term_list()["data"]} == {
+        first["session_id"]: first["chat_id"], second["session_id"]: second["chat_id"]}
+
+
+def test_term_open_chat_keeps_its_argv_and_has_no_chat_id(tmp_path):
+    h, spawner, _ = make_api(tmp_path)
+    result = h.api.term_open("chat", "c2")
+    assert spawner.procs[0].argv == [CLAUDE, "--resume", "c2"]
+    assert result["session_id"] and h.api.term_list()["data"][0]["chat_id"] == ""

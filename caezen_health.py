@@ -3,7 +3,7 @@
 caezen_git says whether a folder is a repo and where its remote points; this module adds the live state. git and gh
 run through injectable which/run, with list argv and short timeouts, so tests can fake them. HealthCache answers at
 once from what it has, or {"pending": True}, and checks in the background on a small thread pool. A folder is checked
-again after STALE seconds, and `git fetch --quiet` runs at most every FETCH_EVERY seconds, only while auto fetch is on.
+again after STALE seconds, and `git fetch --quiet` runs at most every fetch_every() seconds (the Settings choice, FETCH_EVERY by default; 0 = never).
 """
 import concurrent.futures
 import json
@@ -89,7 +89,7 @@ class HealthCache:
 
     def __init__(self, which=shutil.which, run=subprocess.run, clock=time.monotonic):
         self._which, self._run, self._clock = which, run, clock
-        self.auto_fetch = lambda: True  # the app points this at the Settings page switch
+        self.fetch_every = lambda: FETCH_EVERY  # seconds, 0 = never; the app points this at the Settings page choice
         self._lock = threading.Lock()
         self._facts = {}    # folder -> (checked at, facts)
         self._fetched = {}  # folder -> when a fetch was last tried, kept across forget()
@@ -123,7 +123,7 @@ class HealthCache:
 
     def _job(self, folder: str, git: dict) -> None:
         try:
-            if self.auto_fetch() and self._fetch_due(folder):
+            if self._fetch_due(folder):
                 with self._lock:
                     self._fetched[folder] = self._clock()  # counted even when the fetch fails
                 fetch(folder, self._which, self._run)
@@ -139,4 +139,5 @@ class HealthCache:
     def _fetch_due(self, folder: str) -> bool:
         with self._lock:
             last = self._fetched.get(folder)
-        return last is None or self._clock() - last >= FETCH_EVERY
+        every = self.fetch_every()
+        return every > 0 and (last is None or self._clock() - last >= every)

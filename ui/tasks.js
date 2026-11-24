@@ -10,9 +10,20 @@ const CZTasks = (() => {
     if (p.is_group || !p.path) return "";
     const name = CZ.esc(p.name);
     return `<form class="taskbox" data-task-form="${CZ.esc(p.key)}" autocomplete="off"${hidden ? " hidden" : ""}>
-      <input class="inp" name="task" type="text" maxlength="4000" placeholder="Describe a task to start in ${name}…" aria-label="Describe a task to start in ${name}">
+      <input class="inp" name="task" type="text" maxlength="4000" placeholder="Describe a task to start in ${name}…" aria-label="Describe a task to start in ${name}" aria-describedby="tw-${CZ.esc(p.key)}">
+      <span class="note taskwarn" id="tw-${CZ.esc(p.key)}" data-task-warn></span>
       <button class="btn sm primary" type="submit">Start</button></form>`;
   }
+
+  // A reminder beside the box when new chats and tasks run with Bypass permissions or Ultracode (from the settings).
+  async function fillWarnings() {
+    const spans = [...document.querySelectorAll("[data-task-warn]:not([data-ready])")];
+    if (!spans.length) return;
+    spans.forEach((s) => { s.dataset.ready = "1"; });
+    const text = await CZNewChatOptions.taskNote();
+    spans.forEach((s) => { s.textContent = text; });
+  }
+  new MutationObserver(fillWarnings).observe(document.body, { childList: true, subtree: true });
 
   document.addEventListener("click", (e) => {
     const toggle = e.target.closest("[data-task-toggle]");

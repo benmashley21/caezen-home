@@ -5,19 +5,16 @@ const CZ = (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
-  const COLLAPSED_KEY = "caezen.railCollapsed";
 
   let data = { projects: [], chats: [], live: {}, suggestions: [], now: Date.now() };
   let view = "home", query = "", toastT = 0, archivedOpen = false, projTab = "chats";
-  // Rail projects the user has folded up. Kept in memory, and in localStorage when the browser allows it.
-  const collapsed = new Set(readCollapsed());
-  function readCollapsed() {
-    try { const v = JSON.parse(localStorage.getItem(COLLAPSED_KEY) || "[]"); return Array.isArray(v) ? v : []; }
-    catch (e) { return []; }
-  }
-  function saveCollapsed() {
-    try { localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...collapsed])); } catch (e) { /* in-memory only */ }
-  }
+  // Rail projects the user has folded up. The app remembers them across restarts (prefs.js); start() loads them.
+  const collapsed = new Set(CZPrefs.get("collapsed"));
+  const saveCollapsed = () => {
+    const known = new Set(data.projects.map((p) => p.key));  // forget folds of projects that are gone, so the list can't grow without end
+    if (known.size) [...collapsed].forEach((k) => { if (!known.has(k)) collapsed.delete(k); });
+    CZPrefs.set("collapsed", [...collapsed]);
+  };
   // Project order: custom (projects.json), recent activity, or A–Z. The app always opens on Custom, the user's own
   // arrangement; another order picked from the Projects ⋯ menu lasts until the window closes.
   const DEFAULT_SORT = "custom";
@@ -32,13 +29,12 @@ const CZ = (() => {
     saveCollapsed();
     renderRail();
   }
-
   const isApp = () => !!(window.pywebview && window.pywebview.api);
   const preview = (msg) => ({ ok: true, message: msg + " (preview: the app will do this)" });
   const api = {
     get: async () => isApp() ? window.pywebview.api.get_data() : sampleGit(window.CAEZEN_SNAPSHOT),
     open: async (c) => isApp() ? window.pywebview.api.open_chat(c.id) : preview(`Opening “${c.title}” in a Windows Terminal tab`),
-    newChat: async (p, name) => isApp() ? window.pywebview.api.new_chat(p.key, name || "") : preview(`Starting a new ${p.name} chat in ${p.path}`),
+    newChat: async (p, name, options) => isApp() ? window.pywebview.api.new_chat(p.key, name || "", options || null) : preview(`Starting a new ${p.name} chat in ${p.path}`),
     folder: async (p) => isApp() ? window.pywebview.api.open_folder(p.key) : preview(`Opening ${p.path} in Explorer`),
     move: async (c, p) => {
       if (isApp()) return window.pywebview.api.move_chat(c.id, p.key);
@@ -198,8 +194,8 @@ const CZ = (() => {
       `<button class="ritem" type="button" data-openurl="${CLOUD_URL}" title="Opens ${CLOUD_URL.replace("https://", "")} in your browser" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Cloud chats</span><span class="ct" aria-hidden="true">${ic("external")}</span><span class="sr">(opens in your browser)</span></button>` +
       `</div>`;
     rail.querySelector(".rail-scroll").scrollTop = tops[0];
-    const list = rail.querySelector(".rail-foot-list");
-    if (list) list.scrollTop = tops[1];
+    const list = rail.querySelector(".rail-foot-list"); if (list) list.scrollTop = tops[1];
+    CZAlerts.markDots();  // the need-dots live in the rail, so every redraw of it paints them again
   }
 
   // One chat row: the whole row opens the chat (click or Enter). Columns: title, project, status, time, more.
@@ -360,9 +356,9 @@ const CZ = (() => {
 
   // The project the user is looking at: a project key, "home", or the project of the open terminal tab.
   const currentProjectKey = () => (view.startsWith("term:") ? (CZ.term.projectOf(view.slice(5)) || "home") : CZ.chats.onArchived(view) || view === "agents" || view === "settings" ? "home" : view);
-  const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project });
+  const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project, focusExisting: true });  // an open chat shows its tab: never a second claude on one session
   // Starts a new chat in an in-app tab; CZNewChat asks for its name first (or skips the question when that is off).
-  const openNew = (p) => CZNewChat.start(p, (name) => CZ.term.open("new", p.key, { title: name || p.name, name, color: p.color, projectKey: p.key }));
+  const openNew = (p) => CZNewChat.start(p, (name, options) => CZ.term.open("new", p.key, { title: name || p.name, name, options, color: p.color, projectKey: p.key }));
   // Move a chat to another project. The picker opens from the chat's ⋯ menu.
   const moveChat = (anchorEl, c) => {
     const { act, idle, misc } = ordered();
@@ -389,16 +385,18 @@ const CZ = (() => {
     }
     CZ.term.renderTabs();
     $("gear").setAttribute("aria-pressed", String(view === "settings"));
+    renderFoot();
+  }
+  function renderFoot() {
     const working = Object.values(data.live || {}).filter((l) => l.status === "busy").length;
-    $("foot").innerHTML = `<span>${data.chats.filter((c) => !c.archived).length} chats · ${data.projects.length} projects</span>` +
+    const html = `<span>${data.chats.filter((c) => !c.archived).length} chats · ${data.projects.length} projects</span>` +
       (working ? `<span class="live">● ${working} working</span>` : "") +
       `<span class="src" id="usrc">${esc(CZ.usageSource || "")}</span>`;
+    if ($("foot").dataset.h !== html) { $("foot").dataset.h = html; $("foot").innerHTML = html; }  // #foot is a live region: write only a change
   }
-
   function showMenu(anchor, label, items, onPick) {
     const m = $("menu");
-    m.dataset.owner = "app";
-    m.setAttribute("role", "menu");
+    m.dataset.owner = "app"; m.setAttribute("role", "menu");
     m.innerHTML = `<div class="lbl">${esc(label)}</div>` + items.map((p, i) => `<button class="ritem" type="button" role="menuitem" data-i="${i}" style="--c:${p.color};padding-left:${10 + (p.level || 0) * 14}px"><span class="dot"></span><span class="nm">${esc(p.name)}</span></button>`).join("");
     m.hidden = false;
     const r = anchor.getBoundingClientRect();
@@ -469,23 +467,26 @@ const CZ = (() => {
       const d = await (isRefresh ? api.refresh() : api.get());
       if (d) { data = d; if (!data.now) data.now = Date.now(); }
       render();
-      CZAlerts.sync();
+      CZAlerts.sync(); CZ.term.linkNew();
       if (d && d.ok === false) toast("Couldn't load chats: " + (d.message || "unknown error"));
       else if (isRefresh) toast("Chats refreshed");
     } catch (e) { toast("Couldn't load chats: " + (e && e.message ? e.message : e)); render(); }
     loadedOnce();
   }
   // Start once the other page scripts have run, so CZ.term exists before the first render.
+  const loadFolds = () => { collapsed.clear(); CZPrefs.get("collapsed").forEach((k) => collapsed.add(k)); };
+  CZPrefs.onLate(() => { loadFolds(); renderRail(); });  // the app answered after the page had started: apply the saved folds once
   const start = () => {
-    if (isApp()) load(false);
-    else if (window.CAEZEN_SNAPSHOT) load(false);
-    else window.addEventListener("pywebviewready", () => load(false));
+    CZPrefs.ready().then(() => {  // the saved folds first, so the first render already has them (waits for the app)
+      loadFolds();
+      load(false);
+    });
   };
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", start);
   else start();
 
   return {
-    $, esc, ago, api, isApp, toast, run, render, load, pill, pinGlyph, moreBtn, moveChat, showMenu, setSortMode, chatRow, ic,
+    $, esc, ago, api, isApp, toast, run, render, renderRail, renderFoot, load, pill, pinGlyph, moreBtn, moveChat, showMenu, setSortMode, chatRow, ic,
     newChatFromHere, openChat, setFolds, getSortMode: () => sortMode,
     getData: () => data,
     dataLoaded: () => dataLoaded,

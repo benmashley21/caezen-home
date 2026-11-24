@@ -4,7 +4,6 @@
 data and never raises into JS. Data comes from caezen_data; actions start Windows Terminal
 tabs or Explorer with subprocess.Popen and do not wait for them.
 """
-import base64
 import logging
 import re
 import shutil
@@ -12,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections import Counter
 from pathlib import Path
 
@@ -30,6 +30,7 @@ from caezen_app_search import SearchActions
 from caezen_app_settings import SettingsActions
 from caezen_app_startup import StartupActions
 from caezen_app_tasks import TaskActions
+from caezen_app_ui_state import UiStateActions
 from caezen_app_usage import UsageActions
 from caezen_chat_name import clean_chat_name, cmd_safe, name_args, ps_command
 from caezen_chats import ChatError, chat_rows, load_state
@@ -37,6 +38,7 @@ from caezen_data import (
     ASSIGN_FILE,
     CHAT_STATE_FILE,
     CLAUDE_PROJECTS,
+    DATA_DIR,
     APP_DIR,
     ConfigError,
     Project,
@@ -48,21 +50,23 @@ from caezen_data import (
 )
 from caezen_git import GitCache
 from caezen_health import HealthCache
+from caezen_launch import args_for, effective_options, launch_args
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_model_mix import ModelMix
 from caezen_projects import APPS_ROOT, ProjectError, ProjectStore
 from caezen_projects import suggestions as find_suggestions
 from caezen_startup import Startup
+from caezen_ui_state import UiState, path_for
 from caezen_tasks import GROUP_MESSAGE
 from caezen_term import TermManager
 from caezen_tree import tree_fields
 from caezen_usage import UsageMonitor
 from caezen_usage_feed import default_feed
 from caezen_win import tell_move_in_progress
+from caezen_wt import command_args as _command_args, tab_title as _tab_title
 
 UI_PATH = APP_DIR / "ui" / "index.html"
 log = logging.getLogger("caezen_app")
-TAB_TITLE_MAX = 40
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
@@ -80,20 +84,6 @@ def _now_ms() -> int:
 
 def _isdir(path: str) -> bool:
     return bool(path) and Path(path).is_dir()
-
-
-def _command_args(command: str) -> list:
-    """pwsh arguments for a script. Only the plain `claude` goes as text: any script (it may carry a chat name) is sent as
-    -EncodedCommand, base64 of UTF-16, so wt.exe never sees a `;` or `"` of it."""
-    if command == "claude" or command.startswith("claude "):
-        return ["-Command", command]
-    return ["-EncodedCommand", base64.b64encode(command.encode("utf-16-le")).decode("ascii")]
-
-
-def _tab_title(title: str) -> str:
-    # wt.exe reads ';' as a command separator, so it never reaches the command line.
-    clean = " ".join(title.replace(";", "").split())
-    return clean if len(clean) <= TAB_TITLE_MAX else clean[: TAB_TITLE_MAX - 1] + "…"
 
 
 def _close_allowed(api: "Api") -> bool:
@@ -125,7 +115,7 @@ def _project_json(p: Project) -> dict:
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
           ChatActions, AgentActions, AgentWriteActions, AlertActions, TaskActions, RelocateActions, FormatActions,
-          OpenTabActions, SettingsActions):
+          OpenTabActions, SettingsActions, UiStateActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
@@ -133,7 +123,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
                  memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None,
                  move_roots=None, usage_monitor: UsageMonitor = None, mix: ModelMix = None,
                  chat_state_path: Path = CHAT_STATE_FILE, claude_run=subprocess.run, sync=None,
-                 health: HealthCache = None, startup: Startup = None, variant: str = ""):
+                 health: HealthCache = None, startup: Startup = None, variant: str = "", ui_state_path: Path = None):
         self._snapshot_loader = snapshot_loader
         self._sync = sync  # caezen_sync.CaezenSync: shares the data with the claude-memory copy; None in tests
         self._projects_loader = projects_loader
@@ -150,6 +140,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._claude_path = claude_path  # None means look claude up on PATH each time
         self._lock = threading.RLock()
         self._loaded = None  # (projects, snapshot) from the last successful load
+        self._loaded_epoch = 0  # bumped whenever _loaded is replaced; a background rescan that began earlier is dropped
+        self._polling = threading.Lock()  # held while a poll_data rescan runs: a second poll does not queue behind it
         self._memory_root = memory_root  # ~/.claude/projects; tests point it at a temp folder
         self._home = home_dir  # None means the real home folder
         self._git, self._browser = git or GitCache(which=lambda name: None), browser  # default: no git runs
@@ -159,14 +151,26 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._alerts = None  # caezen_alerts.Alerts, once _start_alerts runs (main does; tests may not)
         self._focused_session = None  # the terminal tab in front, as reported by the page
         self._health = health or HealthCache(which=lambda name: None)  # default: no git or gh runs
-        self._health.auto_fetch = self._git_fetch_on
+        self._health.fetch_every = self._git_fetch_every
         self._startup = startup or Startup()  # the Startup shortcut; a session with none cannot change it
         self._variant = variant  # "" for the main window; the page hides what a variant leaves out
+        self._ui_state = UiState(ui_state_path or path_for(DATA_DIR, variant))  # folded projects, usage meter style
 
     # ----- data -----
 
     def get_data(self) -> dict:
         return self._data_or_failure(self._current)
+
+    def poll_data(self) -> dict:
+        """The page's background poll: rescans the chats and live sessions so a chat started since the last load shows
+        up. get_data keeps answering from the last load; refresh also forgets the Git and health caches, which a poll
+        should not. The scan runs outside the lock, so other bridge calls never wait on it; only the swap takes it."""
+        if not self._polling.acquire(blocking=False):
+            return self._data_or_failure(self._current)  # one is already scanning: answer from the cache
+        try:
+            return self._data_or_failure(self._rescan)
+        finally:
+            self._polling.release()
 
     def refresh(self) -> dict:
         self._health.forget()
@@ -181,11 +185,24 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def _reload(self):
         with self._lock:
             self._loaded = self._load_raw()
+            self._loaded_epoch += 1
+            return self._loaded
+
+    def _rescan(self):
+        with self._lock:
+            epoch = self._loaded_epoch
+        fresh = self._load_raw()
+        with self._lock:
+            if self._loaded is None or epoch == self._loaded_epoch:
+                self._loaded = fresh
+                self._loaded_epoch += 1
+            # else: a refresh, project edit or chat action reloaded while this scan ran: that is newer, so this scan is dropped.
             return self._loaded
 
     def _load_raw(self):
         projects = self._projects_loader()
         snap = self._snapshot_loader()
+        snap = snap.keeping(self._loaded[1]) if self._loaded else snap  # a half that failed keeps what it had
         for err in snap.errors:
             log.warning("%s", err)
         return projects, snap
@@ -250,8 +267,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def open_chat(self, chat_id: str) -> dict:
         return self._guarded(self._open_chat, chat_id)
 
-    def new_chat(self, project_key: str, name: str = "") -> dict:
-        return self._guarded(self._new_chat, project_key, name)
+    def new_chat(self, project_key: str, name: str = "", options=None) -> dict:
+        return self._guarded(self._new_chat, project_key, name, options)
 
     def open_folder(self, project_key: str) -> dict:
         return self._guarded(self._open_folder, project_key)
@@ -259,8 +276,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def move_chat(self, chat_id: str, project_key: str) -> dict:
         return self._guarded(self._move_chat, chat_id, project_key)
 
-    def term_open(self, kind: str, ident: str, name: str = "") -> dict:
-        return self._guarded(self._term_open, kind, ident, name)
+    def term_open(self, kind: str, ident: str, name: str = "", options=None) -> dict:
+        return self._guarded(self._term_open, kind, ident, name, options)
 
     def term_close(self, session_id: str) -> dict:
         return self._guarded(self._term_close, session_id)
@@ -329,7 +346,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._start_tab(title, cwd, "claude " + " ".join(args))
         return _ok(f"Opened “{title}” in a new tab")
 
-    def _term_open(self, kind: str, ident: str, name: str = "") -> dict:
+    def _term_open(self, kind: str, ident: str, name: str = "", options=None) -> dict:
         if self._terms is None:
             raise ActionError("The terminal is not available in this session.")
         if kind == "chat":
@@ -348,20 +365,24 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         claude = self._claude_path or shutil.which("claude")
         if not claude:
             raise ActionError("claude was not found on PATH.")
+        picked = {}
+        chat_id = ""
         if kind == "new":
             if claude.lower().endswith((".cmd", ".bat")):  # an npm shim runs through cmd.exe
                 name = cmd_safe(clean_chat_name(name))
-            args = name_args(name)
+            picked = effective_options(self._alert_settings(), options)
+            chat_id = str(uuid.uuid4())  # Claude starts the chat under this id, so its transcript can be matched to the tab
+            args = [*name_args(name), *launch_args(**picked), f"--session-id={chat_id}"]
             title = clean_chat_name(name) or project.name
         used = clean_chat_name(name) if kind == "new" else ""
         try:
             session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident,
-                                        name=used)
+                                        name=used, options=picked, chat_id=chat_id)
         except Exception as exc:
             log.exception("could not start claude in a terminal")
             raise ActionError(f"Couldn't start Claude Code: {exc}") from exc
         return {"ok": True, "message": f"Opened “{title}”", "session_id": session.id,
-                "title": title, "attached": attached, "name": used}
+                "title": title, "attached": attached, "name": used, "options": picked, "chat_id": chat_id}
 
     def _term_close(self, session_id: str) -> dict:
         if self._terms is None:
@@ -382,7 +403,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             return _fail("The terminal server is not running.")
         return {"ok": True, "message": "", "port": self._term_server.port, "token": self._term_server.token}
 
-    def _new_chat(self, project_key: str, name: str = "") -> dict:
+    def _new_chat(self, project_key: str, name: str = "", options=None) -> dict:
         project = self._project(project_key)
         if project is None:
             return _fail("Couldn't find that project. Try Refresh.")
@@ -391,7 +412,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         if not _isdir(project.path):
             return _fail(f"Folder not found: {project.path}")
         clean = cmd_safe(clean_chat_name(name))  # wt starts pwsh, which hands a claude.cmd shim to cmd.exe
-        self._start_tab(clean or project.name, project.path, ps_command(clean))
+        self._start_tab(clean or project.name, project.path, ps_command(clean, args_for(self._alert_settings(), options)))
         return _ok(f"Started a new {project.name} chat")
 
     def _open_folder(self, project_key: str) -> dict:

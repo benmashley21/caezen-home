@@ -9,7 +9,7 @@ import pytest
 UI = Path(__file__).resolve().parent / "ui"
 NODE = shutil.which("node")
 
-CASES = r"""
+PRELUDE = r"""
 const assert = require("assert");
 const fs = require("fs");
 const vm = require("vm");
@@ -17,7 +17,7 @@ const same = (got, want, what) => assert.strictEqual(JSON.stringify(got), JSON.s
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // A page just big enough for term.js and reopen.js: elements remember innerHTML, hidden and listeners.
-function page({ app = true, snapshot = null, offer = null, termOk = true, live = [], saveResults = [], data = null, offerLate = false } = {}) {
+function page({ app = true, snapshot = null, offer = null, termOk = true, live = [], saveResults = [], data = null, offerLate = false, alertSettings = undefined } = {}) {
   const els = {};
   const mk = (id) => ({ id, hidden: true, innerHTML: "", handlers: {}, attrs: {}, style: {}, parentNode: { appendChild() {} },
     addEventListener(t, f) { this.handlers[t] = f; }, setAttribute(k, v) { this.attrs[k] = v; }, hasAttribute(k) { return k in this.attrs; },
@@ -28,6 +28,7 @@ function page({ app = true, snapshot = null, offer = null, termOk = true, live =
   let n = 0;
   const api = { save_open_tabs: (ids, active) => { saved.push([ids, active]); return Promise.resolve(saveResults.length ? saveResults.shift() : { ok: true }); },
     term_list: async () => ({ ok: true, data: live }),
+    ...(alertSettings === undefined ? {} : { alert_settings: async () => alertSettings }),
     open_tabs_offer: () => (offerLate ? new Promise((r) => { page.resolveOffer = () => r(offer); }) : Promise.resolve(offer)),
     term_open: async (kind, ident) => { n += 1; opens.push(ident); return { ok: true, session_id: `s${n}`, title: ident, attached: false }; },
     term_close: async () => ({ ok: true }),
@@ -48,6 +49,7 @@ function page({ app = true, snapshot = null, offer = null, termOk = true, live =
     FitAddon: { FitAddon: function () { this.fit = () => {}; } }, WebSocket: function () {}, requestAnimationFrame() {}, console };
   ctx.window.window = ctx.window;
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(process.argv[1] + "/termorder.js", "utf8"), ctx);
   vm.runInContext(fs.readFileSync(process.argv[1] + "/term.js", "utf8"), ctx);
   return { ctx, CZ, els, saved, api, view, opened, toasts, handlers, box, termOpts, opens, term: CZ.term };
 }
@@ -61,7 +63,8 @@ function fakeOpen(p, failIds = []) {
   } };
 }
 
-(async () => {
+"""
+CASES = PRELUDE + r"""(async () => {
   // ---- real tabs: persisted list, order and active ----
   {
     const p = page(); load(p);
@@ -297,6 +300,17 @@ function fakeOpen(p, failIds = []) {
     assert.ok(p.els.reopenbanner.innerHTML.includes("Reopen 3 chats"), p.els.reopenbanner.innerHTML);
   }
 
+  // ---- linking an adopted New chat tab to its chat is not a deliberate change: Not now must not overwrite the saved list ----
+  {
+    const live = [{ session_id: "s5", title: "Newbie", kind: "new", status: "running", attached: false, ident: "p1", chat_id: "c9", cols: 80, rows: 24 }];
+    const data = { projects: [{ key: "p1", color: "#123" }], chats: [{ id: "c9", project: "p1" }] };
+    const p = page({ live, offer, data }); load(p); await wait(60);
+    same(p.term.snapshot().ids, ["c9"], "the adopted new-chat tab linked to its chat");
+    p.els.reopenbanner.handlers.click({ target: { closest: () => ({ dataset: { reopen: "skip" } }) } });
+    await wait(700);
+    assert.strictEqual(p.saved.length, 0, "linking after a reload is not a change: Not now leaves the saved list alone");
+  }
+
   // ---- adopting: data that arrives late, kind "new", order and active from the saved list, pty size, races ----
   {
     const live = [{ session_id: "s9", title: "Live one", kind: "chat", status: "running", attached: true, ident: "c2", cols: 100, rows: 30 }];
@@ -448,15 +462,6 @@ function fakeOpen(p, failIds = []) {
     q.fakeClick = true;
     await q.CZ.reopen.reopenAll();
     assert.ok(q.view.v.startsWith("term:"), "ask mode: they clicked Reopen, so the jump stays");
-  }
-  // ---- more than AUTO_REOPEN_MAX chats: ask instead of opening a pile ----
-  {
-    const many = Array.from({ length: 9 }, (_, i) => ({ id: "m" + i, title: "M" + i, project: "p1" }));
-    const p = page({ offer: { ok: true, mode: "auto", active: null, chats: many } }); load(p); await wait(300);
-    same(p.opens, [], "over the cap: nothing opens by itself");
-    assert.ok(!p.els.reopenbanner.hidden && p.els.reopenbanner.innerHTML.includes("Reopen 9 chats from last time?"), "the banner asks instead");
-    const e = page({ offer: { ok: true, mode: "auto", active: null, chats: many.slice(0, 8) } }); load(e); await wait(2500);
-    same(e.opens.length, 8, "exactly the cap still opens by itself");
   }
   // ---- reopening never undoes the person's own drag ----
   {

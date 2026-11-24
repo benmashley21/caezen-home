@@ -82,14 +82,6 @@ const CZAlerts = (() => {
     } catch (e) { /* the banner keeps its last reading */ }
   }
 
-  async function poll() {
-    if (!isApp()) return;
-    try {
-      const d = await call("get_data");
-      if (d && d.ok !== false) { CZ.setData(d); sync(); }
-    } catch (e) { /* the next poll tries again */ }
-  }
-
   function init() {
     const gear = document.createElement("button");
     gear.className = "btn ghost gear";
@@ -105,9 +97,8 @@ const CZAlerts = (() => {
       const open = e.target.closest("[data-need-open]");
       if (open) { openNeed(open.dataset.needOpen); return; }
       const dismiss = e.target.closest("[data-need-dismiss]");
-      if (dismiss) call("dismiss_need", dismiss.dataset.needDismiss).then(() => poll());
+      if (dismiss) call("dismiss_need", dismiss.dataset.needDismiss).then(() => CZ.live.pollNow({ queue: true }));
     });
-    setInterval(poll, POLL_MS);
     setInterval(pollUsage, POLL_MS);
   }
   init();

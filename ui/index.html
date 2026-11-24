@@ -10,6 +10,7 @@
 <link rel="stylesheet" href="reopen.css">
 <link rel="stylesheet" href="settings.css">
 <link rel="stylesheet" href="vendor/xterm.css">
+<script src="theme.js"></script>
 </head>
 <body>
 <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
@@ -142,6 +143,12 @@
     <h3 id="nc-title">New chat</h3>
     <label class="rn-label" for="nc-name">Name</label>
     <input class="search rn-input" id="nc-name" type="text" maxlength="80" autocomplete="off" placeholder="What's this chat about?">
+    <div class="nc-opts" id="nc-opts" hidden>
+      <label class="nc-opt"><span class="rn-label">Model</span><select class="search rn-input" id="nc-model" aria-describedby="nc-note"></select></label>
+      <label class="nc-opt"><span class="rn-label">Effort</span><select class="search rn-input" id="nc-effort" aria-describedby="nc-note"></select></label>
+      <label class="nc-opt"><span class="rn-label">Mode</span><select class="search rn-input" id="nc-mode" aria-describedby="nc-note"></select></label>
+    </div>
+    <p class="note nc-note" id="nc-note" role="status"></p>
     <div class="dlg-actions">
       <button class="btn ghost" id="nc-skip" type="submit" value="skip" formnovalidate>Skip</button>
       <button class="btn ghost" id="nc-cancel" type="submit" value="cancel" formnovalidate>Cancel</button>
@@ -241,9 +248,11 @@ window.CAEZEN_SNAPSHOT = window.CAEZEN_SNAPSHOT || null;
 </script>
 <script src="vendor/xterm.js"></script>
 <script src="vendor/addon-fit.js"></script>
+<script src="prefs.js"></script>
 <script src="sort.js"></script>
 <script src="alerts.js"></script>
 <script src="tasks.js"></script>
+<script src="newchat-options.js"></script>
 <script src="newchat.js"></script>
 <script src="app.js"></script>
 <script src="menus.js"></script>
@@ -256,7 +265,9 @@ window.CAEZEN_SNAPSHOT = window.CAEZEN_SNAPSHOT || null;
 <script src="agent-form.js"></script>
 <script src="agents.js"></script>
 <script src="settings.js"></script>
+<script src="termorder.js"></script>
 <script src="term.js"></script>
+<script src="livedata.js"></script>
 <script src="usage.js"></script>
 <script src="search.js"></script>
 <script src="formatcheck.js"></script>

@@ -156,7 +156,7 @@ def test_an_unknown_reopen_mode_changes_nothing(tmp_path):
     api = make_api(tmp_path, [chat("a")])
     api._start_alerts(lambda *a: None, settings_path=tmp_path / "settings.json", start=False)
     api.set_alert_settings({"reopen_mode": "ask"})
-    assert api.set_alert_settings({"reopen_mode": "bogus", "usage": False})["settings"]["reopen_mode"] == "ask"
+    assert api.set_alert_settings({"reopen_mode": "bogus", "usage_alerts": "off"})["settings"]["reopen_mode"] == "ask"
 
 
 def test_the_settings_getter_returns_the_reopen_mode_migrated(tmp_path):

@@ -192,6 +192,7 @@ class ProjectActions:
         """Re-read projects.json but keep the chat snapshot: a project edit needs no chat scan."""
         _, snap = self._current()
         self._loaded = (self._projects_loader(), snap)
+        self._loaded_epoch += 1
 
     def _changed(self, message: str) -> dict:
         return {"ok": True, "message": message, "data": self._data_or_failure(self._current)}

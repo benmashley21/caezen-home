@@ -39,7 +39,7 @@ def test_term_open_new_passes_the_name_to_claude(tmp_path):
     h, spawner, _ = make_api(tmp_path)
     result = h.api.term_open("new", "alphaapp", '  Tidy   "the" docs 🚀 ')
     assert result["ok"] is True and result["title"] == 'Tidy "the" docs 🚀'
-    assert spawner.procs[0].argv == [CLAUDE, '--name=Tidy "the" docs 🚀']
+    assert spawner.procs[0].argv == [CLAUDE, '--name=Tidy "the" docs 🚀', f"--session-id={result['chat_id']}"]
 
 
 def test_term_open_new_without_a_name_is_unchanged(tmp_path):
@@ -47,7 +47,9 @@ def test_term_open_new_without_a_name_is_unchanged(tmp_path):
     for args in (("new", "alphaapp"), ("new", "alphaapp", ""), ("new", "alphaapp", "   ")):
         result = h.api.term_open(*args)
         assert result["title"] == "AlphaApp"
-    assert all(p.argv == [CLAUDE] for p in spawner.procs)
+    ids = [x["chat_id"] for x in h.api.term_list()["data"]]
+    assert len(spawner.procs) == len(ids) == 3  # zip would pass on two empty lists
+    assert [p.argv for p in spawner.procs] == [[CLAUDE, f"--session-id={r}"] for r in ids]
 
 
 def test_name_is_ignored_for_existing_chats(tmp_path):
@@ -99,7 +101,7 @@ def test_in_app_name_for_a_cmd_shim_loses_cmd_significant_characters(tmp_path):
     h, spawner, _ = make_api(tmp_path)
     h.api._claude_path = shim
     result = h.api.term_open("new", "alphaapp", 'a%PATH% ^ & | < > "b" c')
-    assert spawner.procs[0].argv == [shim, "--name=aPATH b c"]
+    assert spawner.procs[0].argv == [shim, "--name=aPATH b c", f"--session-id={result['chat_id']}"]
     assert result["title"] == "aPATH b c"
 
 

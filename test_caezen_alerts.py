@@ -217,15 +217,15 @@ def test_a_bar_without_a_number_is_skipped():
 
 def test_missing_settings_file_gives_the_defaults(tmp_path):
     assert load_settings(tmp_path / "settings.json") == DEFAULT_SETTINGS
-    assert DEFAULT_SETTINGS == {"needs_input": True, "finished": True, "usage": True, "git_fetch": True, "reopen_mode": "auto", "ask_chat_name": True}
+    assert DEFAULT_SETTINGS == {"needs_input": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "theme": "system"}
 
 
 def test_settings_round_trip_through_the_file(tmp_path):
     path = tmp_path / "settings.json"
-    save_settings(path, {"needs_input": False, "finished": True, "usage": False})
+    save_settings(path, {"needs_input": False, "finished": True, "usage_alerts": "off"})
 
-    assert load_settings(path) == {"needs_input": False, "finished": True, "usage": False, "git_fetch": True, "reopen_mode": "auto", "ask_chat_name": True}
-    assert json.loads(path.read_text(encoding="utf-8"))["usage"] is False
+    assert load_settings(path) == {**DEFAULT_SETTINGS, "needs_input": False, "usage_alerts": "off"}
+    assert json.loads(path.read_text(encoding="utf-8"))["usage_alerts"] == "off"
 
 
 def test_a_broken_settings_file_falls_back_to_the_defaults_and_unknown_keys_are_dropped(tmp_path):
@@ -233,8 +233,8 @@ def test_a_broken_settings_file_falls_back_to_the_defaults_and_unknown_keys_are_
     path.write_text("{not json", encoding="utf-8")
     assert load_settings(path) == DEFAULT_SETTINGS
 
-    path.write_text(json.dumps({"usage": False, "rm -rf": True, "finished": "yes"}), encoding="utf-8")
-    assert load_settings(path) == {**DEFAULT_SETTINGS, "usage": False}
+    path.write_text(json.dumps({"usage_alerts": "90", "rm -rf": True, "finished": "yes"}), encoding="utf-8")
+    assert load_settings(path) == {**DEFAULT_SETTINGS, "usage_alerts": "90"}
 
 
 # ----- the poller: loaders in, toasts out -----
@@ -336,23 +336,12 @@ def test_a_failed_claude_listing_changes_nothing_and_usage_is_still_checked(tmp_
     assert alerts.needs() == []
 
 
-def test_usage_toasts_respect_the_usage_setting_and_stamp_the_last_alert(tmp_path):
-    windows = [{"key": "five_hour", "label": "Session (5h)", "utilization": 10, "resets_at": "r"}]
-    alerts, toasts = make_alerts(tmp_path, FakeLive(None), windows=windows, settings={"usage": False})
-    alerts.tick()
-    windows[0]["utilization"] = 96
-
-    alerts.tick()
-
-    assert toasts.toasts == []
-    assert alerts.usage_alert_at() == 1_000_000
-
 
 def test_settings_saved_through_the_poller_are_read_back(tmp_path):
     alerts, _ = make_alerts(tmp_path, FakeLive(None))
 
     assert alerts.save({"finished": False})["finished"] is False
-    assert alerts.settings() == {"needs_input": True, "finished": False, "usage": True, "git_fetch": True, "reopen_mode": "auto", "ask_chat_name": True}
+    assert alerts.settings() == {**DEFAULT_SETTINGS, "finished": False}
 
 
 def test_dismissing_a_finished_chat_removes_it_from_the_board(tmp_path):

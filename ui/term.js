@@ -38,11 +38,18 @@
 
   // What is worth reopening next start: chat tabs in order (not new chats without an id, or previews). An ended tab stays
   // in the list until the person closes it: a lost connection or a crashed Claude is not a decision to forget the chat.
+  // The chat a tab is: its own for a chat tab; for a New chat tab (started with --session-id, so its id is known) once that
+  // chat has a transcript and so a row in the data. Until then, or with no id, a new tab is no chat yet.
+  const chatRow = (id) => ((CZ.getData() || {}).chats || []).find((c) => c.id === id);
+  const chatExists = (id) => !!chatRow(id);
+  const chatIdOf = (t) => (t.kind === "chat" ? t.ident : t.kind === "new" && t.chatId && chatExists(t.chatId) ? t.chatId : null);
+
   function snapshot() {
     const ids = [];
     for (const sid of order) {
       const t = tabs.get(sid);
-      if (t && t.kind === "chat" && !t.preview && !ids.includes(t.ident)) ids.push(t.ident);
+      const id = t && !t.preview ? chatIdOf(t) : null;
+      if (id && !ids.includes(id)) ids.push(id);
     }
     return { ids, active: ids.includes(lastChat) ? lastChat : null };
   }
@@ -64,7 +71,7 @@
     const pane = document.createElement("div");
     pane.className = "term-pane";
     pane.hidden = true;
-    const tab = { ...meta, pane, term: null, fit: null, ws: null, opened: false, ended: false, closing: false,
+    const tab = { ...meta, at: Date.now(), pane, term: null, fit: null, ws: null, opened: false, ended: false, closing: false,
       lastSize: meta.size ? `${meta.size.cols}x${meta.size.rows}` : "" };
     if (meta.preview) {
       pane.innerHTML = `<div class="term-note"><p>The terminal opens here in the app.</p></div>`;
@@ -103,7 +110,7 @@
     tabs.delete(sid);
     order = order.filter((id) => id !== sid);
     if (active === sid) active = null;
-    if (lastChat === tab.ident) lastChat = null;
+    if (lastChat && lastChat === chatIdOf(tab)) lastChat = null;
     notifyChange("close");
   }
 
@@ -166,7 +173,7 @@
 
   // The live tab for a chat or project, if one is open: focusExisting callers show it rather than attach again.
   function tabFor(kind, ident) {
-    for (const tab of tabs.values()) if (tab.kind === kind && tab.ident === ident && !tab.ended) return tab;
+    for (const tab of tabs.values()) if (!tab.ended && (tab.kind === kind && tab.ident === ident || kind === "chat" && chatIdOf(tab) === ident)) return tab;
     return null;
   }
 
@@ -179,14 +186,14 @@
     }
     let r;
     if (CZ.isApp()) {
-      r = await window.pywebview.api.term_open(kind, ident, meta.name || "");
+      r = await window.pywebview.api.term_open(kind, ident, meta.name || "", meta.options || null);
     } else {
       previewN += 1;
       r = { ok: true, session_id: `preview-${previewN}`, title: meta.title, attached: false };
     }
     if (!r || !r.ok) { CZ.toast((r && r.message) || "Couldn't open the terminal."); return null; }
     const tab = addTab({
-      sid: r.session_id, kind, ident, title: r.title || meta.title, name: CZ.isApp() ? r.name || "" : meta.name || "", color: meta.color,
+      sid: r.session_id, kind, ident, title: r.title || meta.title, name: CZ.isApp() ? r.name || "" : meta.name || "", chatId: r.chat_id || "", options: (CZ.isApp() ? r.options : meta.options) || {}, color: meta.color,
       projectKey: meta.projectKey, attached: !!r.attached, preview: !CZ.isApp(),
     });
     if (meta.background) renderTabs();
@@ -196,7 +203,7 @@
 
   // Puts the chat tabs in the order of `ids` (chat ids); tabs not in it keep their relative order after them.
   function applyOrder(ids) {
-    const rank = (sid) => { const t = tabs.get(sid); const i = t && t.kind === "chat" ? ids.indexOf(t.ident) : -1; return i < 0 ? ids.length : i; };
+    const rank = (sid) => { const t = tabs.get(sid); const i = t ? ids.indexOf(chatIdOf(t)) : -1; return i < 0 ? ids.length : i; };
     order = order.map((sid, i) => [sid, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
     renderTabs();
   }
@@ -217,7 +224,7 @@
       const chat = row.kind === "chat" ? chats.find((c) => c.id === row.ident) : null;
       const key = chat ? chat.project : row.kind === "new" ? row.ident : null;
       const proj = projects.find((p) => p.key === key);
-      addTab({ sid: row.session_id, kind: row.kind, ident: row.ident, title: row.title, name: row.name || "", color: proj ? proj.color : "#5b96ad",
+      addTab({ sid: row.session_id, kind: row.kind, ident: row.ident, title: row.title, name: row.name || "", chatId: row.chat_id || "", options: row.options || {}, color: proj ? proj.color : "#5b96ad",
         projectKey: key, attached: !!row.attached, preview: false, adopted: true,
         size: row.cols > 0 && row.rows > 0 ? { cols: row.cols, rows: row.rows } : null });
       n += 1;
@@ -226,7 +233,7 @@
       applyOrder(saved.order);
       if (saved.active && tabFor("chat", saved.active)) lastChat = saved.active;
     }
-    if (n) renderTabs();
+    if (n) { linkNew(); renderTabs(); }
     return n;
   }
 
@@ -245,8 +252,9 @@
   async function reopen(sid) {
     const tab = tabs.get(sid);
     if (!tab) return;
-    const meta = { title: tab.title, name: tab.name, color: tab.color, projectKey: tab.projectKey };
-    const { kind, ident } = tab;
+    const meta = { title: tab.title, name: tab.name, options: tab.options, color: tab.color, projectKey: tab.projectKey };
+    const chat = chatIdOf(tab);  // a New chat tab whose chat has begun comes back as that chat, not as another blank one
+    const kind = chat ? "chat" : tab.kind, ident = chat || tab.ident;
     const at = order.indexOf(sid);
     discard(sid);
     const before = new Set(order);
@@ -259,13 +267,15 @@
     const tab = tabs.get(sid);
     if (!tab) return;
     let r;
-    if (tab.kind === "chat") {
-      r = await CZ.api.open({ id: tab.ident, title: tab.title });
+    const chat = chatIdOf(tab);  // a chat tab, or a New chat tab whose chat has begun
+    if (chat) {
+      r = await CZ.api.open({ id: chat, title: tab.title });
     } else {
       const project = CZ.getData().projects.find((p) => p.key === tab.projectKey) || { key: tab.projectKey, name: tab.title, path: "" };
-      r = await CZ.api.newChat(project, tab.name);  // a new tab has no chat id yet, so Windows Terminal starts a new chat too
+      r = await CZ.api.newChat(project, tab.name, tab.options);  // no chat yet, so Windows Terminal starts a new chat too
     }
     if (r && r.message) CZ.toast(r.message);
+    if (chat && r && r.ok && tabs.has(sid)) await close(sid);  // it moved: two claudes on one session would write over each other
   }
 
   // ----- showing -----
@@ -283,7 +293,7 @@
     const changed = active !== sid;
     active = sid;
     reportFocus(sid);
-    if (changed) { lastChat = tab.kind === "chat" ? tab.ident : null; notifyChange(); }
+    if (changed) { lastChat = chatIdOf(tab); notifyChange(); }
     $("termwrap").hidden = false;
     $("shell").classList.add("term-mode");
     $("shell").classList.toggle("rail-show", !!railOpen[sid]);
@@ -322,26 +332,7 @@
 
   const REORDER_HINT = "Drag to reorder (Ctrl+Shift+← →)";
 
-  // ----- reordering -----
-  // Pure helpers. Home is not in `order`, so it can never be moved or be moved past.
-
-  // A copy of `list` with `sid` moved so it ends at index `toIndex` of the result (clamped). Unknown id: unchanged.
-  function moveInOrder(list, sid, toIndex) {
-    const from = list.indexOf(sid);
-    if (from < 0) return list.slice();
-    const rest = list.filter((id) => id !== sid);
-    rest.splice(Math.max(0, Math.min(rest.length, toIndex)), 0, sid);
-    return rest;
-  }
-
-  // Where a dragged tab lands among the others: how many of their centres are left of the pointer.
-  function dropIndex(centres, x) {
-    let n = 0;
-    while (n < centres.length && centres[n] < x) n += 1;
-    return n;
-  }
-
-  const cssEsc = (v) => (typeof CSS !== "undefined" && CSS.escape ? CSS.escape(v) : v);
+  const { moveInOrder, dropIndex, cssEsc } = CZ.termOrder;
 
   // The button inside #tabs that has focus, as [attribute, value], so focus can follow it across a rebuild.
   function focusedInBar() {
@@ -385,11 +376,7 @@
       `<button class="tab home" type="button" data-view="home" role="tab" aria-selected="${!onTerminal}">Home</button>` + rail + items;
     if (focused) { const f = $("tabs").querySelector(`[${focused[0]}="${cssEsc(focused[1])}"]`); if (f) f.focus({ preventScroll: true }); }
     if (active !== revealed) { revealed = active; revealActive(); }  // a newly active tab comes into view; a manual scroll is left alone
-    if (drag) {  // the bar was rebuilt under a drag: carry the drag onto the new element
-      const el = $("tabs").querySelector(`.tab[data-sid="${cssEsc(drag.sid)}"]`);
-      if (!el) endDrag(false);
-      else { drag.el = el; if (drag.moving) { el.classList.add("dragging"); markDrop(); } }
-    }
+    afterRender();  // a drag in progress carries over to the rebuilt bar
   }
 
   // ----- events -----
@@ -415,116 +402,10 @@
     }
   });
 
-  // Keyboard: Ctrl+Shift+Left / Right on a chat tab's main button moves it one place.
-  const live = document.createElement("div");
-  live.setAttribute("aria-live", "polite");
-  live.setAttribute("role", "status");
-  live.style.cssText = "position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap";
-  $("tabs").parentNode.appendChild(live);
-
-  function moveTab(sid, toIndex) {
-    const next = moveInOrder(order, sid, toIndex);
-    if (next.join() === order.join()) return false;
-    order = next;
-    moves += 1;
-    renderTabs();
-    notifyChange();
-    return true;
-  }
-
-  $("tabs").addEventListener("keydown", (e) => {
-    const go = e.target.closest && e.target.closest("[data-tab-go]");
-    if (!go || !e.ctrlKey || !e.shiftKey || e.altKey || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
-    e.preventDefault();
-    const sid = go.dataset.tabGo;
-    const i = order.indexOf(sid);
-    if (i < 0) return;
-    const moved = moveTab(sid, i + (e.key === "ArrowLeft" ? -1 : 1));
-    const again = $("tabs").querySelector(`[data-tab-go="${sid}"]`);
-    if (again) again.focus();
-    live.textContent = "";  // a repeat of the same text is not announced otherwise
-    if (!moved) return;     // already first or last: nothing moved, nothing to announce
-    setTimeout(() => { if (tabs.has(sid)) live.textContent = `${tabs.get(sid).title} moved to position ${order.indexOf(sid) + 1} of ${order.length}`; }, 30);
-  });
-
-  // Mouse: pointer events rather than HTML5 drag and drop. The tab holds buttons, which drag poorly, and pointer
-  // events give a click threshold, edge auto-scroll and a cancel on Escape or leaving the bar, all in plain code.
-  const DRAG_PX = 5;
-  const STICKY_PX = 100;  // Home and the panel toggle stay pinned over the strip's left end: auto-scroll starts beyond them
-  let drag = null;
-
-  function dragCentres() {
-    return [...$("tabs").querySelectorAll(".tab[data-sid]")]
-      .filter((t) => t.dataset.sid !== drag.sid)
-      .map((t) => { const r = t.getBoundingClientRect(); return { sid: t.dataset.sid, el: t, mid: r.left + r.width / 2 }; });
-  }
-
-  function markDrop() {
-    for (const t of $("tabs").querySelectorAll(".drop-before, .drop-after")) t.classList.remove("drop-before", "drop-after");
-    if (drag.index === null) return;
-    const others = dragCentres();
-    if (drag.index < others.length) others[drag.index].el.classList.add("drop-before");
-    else if (others.length) others[others.length - 1].el.classList.add("drop-after");
-  }
-
-  // The click that follows a drag must not switch tabs. It is swallowed only when a pointerup (or its click) can still
-  // follow: a release, or Escape with the button still held. It is cleared one task after the next pointerup, and by
-  // any pointerdown or keydown, so a cancelled drag, a keyboard activation or a script's click() is never eaten.
-  let swallow = false;
-  document.addEventListener("click", (e) => { if (swallow) { swallow = false; e.stopPropagation(); e.preventDefault(); } }, true);
-  document.addEventListener("pointerdown", () => { swallow = false; }, true);
-  document.addEventListener("keydown", () => { swallow = false; }, true);
-  document.addEventListener("pointerup", () => { if (swallow) setTimeout(() => { swallow = false; }, 0); });
-
-  function endDrag(commit, arm, fromUp) {
-    const d = drag;
-    drag = null;
-    clearInterval(d.scroller);
-    document.removeEventListener("pointermove", onDragMove);
-    document.removeEventListener("pointerup", onDragUp);
-    document.removeEventListener("pointercancel", onDragCancel);
-    document.removeEventListener("keydown", onDragKey, true);
-    window.removeEventListener("blur", onBlur);
-    for (const t of $("tabs").querySelectorAll(".dragging, .drop-before, .drop-after")) t.classList.remove("dragging", "drop-before", "drop-after");
-    if (!d.moving) return;
-    if (commit && d.index !== null) moveTab(d.sid, d.index);
-    if (!arm) return;
-    swallow = true;
-    if (fromUp) setTimeout(() => { swallow = false; }, 0);
-  }
-
-  function onDragMove(e) {
-    if (!drag || e.pointerId !== drag.pid) return;
-    if (e.buttons === 0) { endDrag(false); return; }  // the release was missed (focus lost, pointer taken away)
-    if (!drag.moving) {
-      if (Math.abs(e.clientX - drag.x0) < DRAG_PX) return;
-      drag.moving = true;
-      drag.el.classList.add("dragging");
-    }
-    const bar = $("tabs").getBoundingClientRect();
-    const outside = e.clientY < bar.top - 30 || e.clientY > bar.bottom + 30;
-    drag.index = outside ? null : dropIndex(dragCentres().map((c) => c.mid), e.clientX);
-    drag.edge = e.clientX < bar.left + STICKY_PX + 36 ? -12 : e.clientX > bar.right - 36 ? 12 : 0;
-    markDrop();
-  }
-
-  function onDragUp(e) { if (drag && e.pointerId === drag.pid) endDrag(true, true, true); }
-  function onDragCancel(e) { if (drag && e.pointerId === drag.pid) endDrag(false); }
-  function onBlur() { if (drag) endDrag(false); }
-  function onDragKey(e) { if (e.key === "Escape") { e.stopPropagation(); endDrag(false, true); } }
-
-  $("tabs").addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || !e.target.closest) return;
-    const main = e.target.closest("[data-tab-go]");
-    if (!main || drag) return;
-    const el = main.closest(".tab");
-    drag = { sid: main.dataset.tabGo, el, pid: e.pointerId, x0: e.clientX, moving: false, index: null, edge: 0 };
-    drag.scroller = setInterval(() => { if (drag && drag.moving && drag.edge) { $("tabs").scrollLeft += drag.edge; markDrop(); } }, 16);
-    document.addEventListener("pointermove", onDragMove);
-    document.addEventListener("pointerup", onDragUp);
-    document.addEventListener("pointercancel", onDragCancel);
-    document.addEventListener("keydown", onDragKey, true);
-    window.addEventListener("blur", onBlur);
+  // Keyboard (Ctrl+Shift+arrows) and mouse reordering live in termorder.js; it gets the tab state through this.
+  const { moveTab, afterRender } = CZ.termOrder.install({
+    tabs, order: () => order, renderTabs, notify: notifyChange,
+    reorder: (next) => { order = next; moves += 1; },
   });
 
   $("termwrap").addEventListener("click", (e) => {
@@ -545,5 +426,27 @@
   const fake = window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.preview_tabs;
   if (Array.isArray(fake) && !CZ.isApp()) fake.forEach((f, i) => addTab({ sid: `preview-fake-${i + 1}`, kind: "chat", ident: `p${i}`, title: f.title, color: f.color || "#5b96ad", preview: true }));
 
-  CZ.term = { open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };
+  // True while a chat started from New chat is running in a tab and has no row in the data yet (its first message comes
+  // later). After AWAIT_MS with no first message the tab is not worth the faster polling: the slow poll still finds it.
+  const AWAIT_MS = 5 * 60000;
+  const awaitingChat = () => [...tabs.values()].some((t) => t.kind === "new" && !t.ended && !chatIdOf(t) && Date.now() - t.at < AWAIT_MS);
+
+  // Fresh data may hold the chat of a New chat tab for the first time: from then on the tab counts as that chat (the list to
+  // reopen, the open-chat lookups). A linked tab also follows its chat to another project (Move to...): its colour and
+  // projectKey change with it. True when a tab was linked or moved.
+  function linkNew() {
+    let linked = false, moved = false;
+    for (const t of tabs.values()) {
+      const chat = t.kind === "new" && !t.preview && t.chatId ? chatRow(t.chatId) : null;
+      if (!chat) continue;
+      if (!t.linked) { t.linked = linked = true; if (active === t.sid) lastChat = t.chatId; }
+      const project = ((CZ.getData() || {}).projects || []).find((p) => p.key === chat.project);
+      if (project && chat.project !== t.projectKey) { t.projectKey = chat.project; t.color = project.color; moved = true; }
+    }
+    if (linked) notifyChange("link");  // not the person's own change: see reopen.js changed()
+    if (moved) renderTabs();
+    return linked || moved;
+  }
+
+  CZ.term = { awaitingChat, linkNew, open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };
 })();

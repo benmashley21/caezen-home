@@ -305,12 +305,6 @@ const CZ = (() => {
       `<span class="sep" aria-hidden="true">›</span><span class="crumb cur" aria-current="page">${esc(p.name)}</span></nav>`;
   }
 
-  // "n archived" under a project's chats, opening the Archived page filtered to it.
-  const archivedLink = (p) => {
-    const n = data.chats.filter((c) => c.archived && c.project === p.key).length;
-    return n ? `<p class="note"><button class="dimlink" type="button" data-archived-view="${p.key}">${n} archived</button></p>` : "";
-  };
-
   function renderProject(p) {
     const group = !!p.is_group;
     if (group && projTab === "memory") projTab = "chats";
@@ -335,7 +329,7 @@ const CZ = (() => {
         <button class="ptab" role="tab" type="button" data-ptab="memory" aria-selected="${projTab === "memory"}">Memory (${p.memory_count || 0})${p.has_claude_md ? `<span class="tdot" title="Has project instructions (CLAUDE.md)"></span>` : ""}</button>
         ${p.path ? `<button class="ptab" role="tab" type="button" data-ptab="agents" aria-selected="${projTab === "agents"}">Agents (${p.agent_count || 0})</button>` : ""}
       </nav>`;
-    const chatList = cs.length ? `<div class="rows">${cs.map((c) => chatRow(c, c.project !== p.key)).join("")}</div>`
+    const chatList = cs.length ? CZ.projectChats.html(p, cs)
       : `<p class="note">${query ? `No chats match “${esc(query)}”.` : group ? "No chats yet. Start one in a sub-project, or add a folder in Edit." : "No chats yet. Use New chat to start one in this project's folder."}</p>`;
     const repo = group ? null : gitFor(p);
     const url = repo && repo.web_url ? repo.web_url : "";
@@ -351,7 +345,7 @@ const CZ = (() => {
       ${CZTasks.formHtml(p)}
       ${subs}
       ${tabs}
-      ${!group && projTab === "memory" ? CZ.memory.html(p) : projTab === "agents" ? CZ.agents.projectHtml(p) : chatList + archivedLink(p)}`;
+      ${!group && projTab === "memory" ? CZ.memory.html(p) : projTab === "agents" ? CZ.agents.projectHtml(p) : chatList + CZ.projectChats.archivedLink(p)}`;
   }
 
   // The project the user is looking at: a project key, "home", or the project of the open terminal tab.
@@ -359,9 +353,7 @@ const CZ = (() => {
   const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project, focusExisting: true });  // an open chat shows its tab: never a second claude on one session
   // Starts a new chat in an in-app tab; CZNewChat asks for its name first (or skips the question when that is off).
   const openNew = (p) => CZNewChat.start(p, (name, options) => CZ.term.open("new", p.key, { title: name || p.name, name, options, color: p.color, projectKey: p.key }));
-  // Move a chat to another project. The picker opens from the chat's ⋯ menu. The chat's own project stays in the list,
-  // marked current and not pickable, so its sub-projects keep their place under it (a chat in a parent project is
-  // moved into one of them): dropping the row left them indented under whichever project came before.
+  // Move a chat to another project (from its ⋯ menu). Its own project stays listed, marked current, so its sub-projects stay under it.
   const moveChat = (anchorEl, c) => {
     const { act, idle, misc } = ordered();
     showMenu(anchorEl, "Move to project", flatten([...act, ...idle, ...misc]).map((p) => ({ ...p, current: p.key === c.project })),
@@ -400,11 +392,8 @@ const CZ = (() => {
     const m = $("menu");
     m.dataset.owner = "app"; m.setAttribute("role", "menu");
     m.innerHTML = `<div class="lbl">${esc(label)}</div>` + items.map((p, i) => {
-      const pad = `style="--c:${p.color};padding-left:${10 + (p.level || 0) * 14}px"`;
-      const body = `<span class="dot"></span><span class="nm">${esc(p.name)}</span>`;
-      // A current row is a div, not a button: it takes no focus and arrow keys step over it.
-      return p.current ? `<div class="ritem cur" role="menuitem" aria-disabled="true" ${pad}>${body}<span class="ct">current</span></div>`
-        : `<button class="ritem" type="button" role="menuitem" data-i="${i}" ${pad}>${body}</button>`;
+      const t = p.current ? "div" : "button";  // the current project's row is a div: it takes no focus, so arrow keys skip it
+      return `<${t} class="ritem${p.current ? " cur" : ""}" role="menuitem" ${p.current ? 'aria-disabled="true"' : `type="button" data-i="${i}"`} style="--c:${p.color};padding-left:${10 + (p.level || 0) * 14}px"><span class="dot"></span><span class="nm">${esc(p.name)}</span>${p.current ? '<span class="ct">current</span>' : ""}</${t}>`;
     }).join("");
     m.hidden = false;
     const r = anchor.getBoundingClientRect();

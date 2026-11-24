@@ -220,6 +220,11 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .grp-h { font: 600 12px var(--f-ui); color: var(--ink-3); margin: 16px 0 2px; padding: 0 8px; display: flex; align-items: center; gap: 8px }
 .grp-h:first-child { margin-top: 0 }
 .grp-h .ct { font-weight: 400 }
+.grp-link { all: unset; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; border-radius: 4px }
+.grp-link:hover { color: var(--ink) }
+.grp-link:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.grp-link i { width: 8px; height: 8px; border-radius: 2px; background: var(--c); flex: none }
+.pgroups > .grp-h:first-child { margin-top: 0 }
 .rows { display: flex; flex-direction: column }
 .row { display: grid; grid-template-columns: minmax(0, 1fr) 170px 96px 64px 28px; align-items: center; gap: 12px; height: 36px; padding: 0 4px 0 8px; border-radius: 5px; color: var(--ink); cursor: pointer; outline: none }
 .row:hover { background: var(--hover) }

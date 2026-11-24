@@ -3,9 +3,13 @@
    Ai Setup), the picker dropped the project's own row but kept its children, so they showed indented under whichever
    project came before it and the way "into a sub-project" was not visible. Fixture: Alpha Group has Alpha API and
    Alpha Web; c04 starts in Alpha API and is put straight into Alpha Group for these cases. */
-const { ok, same, menu, chatProject, clickItem, openChatMenu, expectOpen } = require("./case-helpers.cjs");
+const { ok, same, menu, toast, chatProject, clickItem, openChatMenu, expectOpen } = require("./case-helpers.cjs");
 
 const C04 = '[data-chatmenu="c04"]';
+
+// The chat list on a project page as an array: a list of chat ids per run of rows, "# Name" per sub-project heading.
+const groups = (page) => page.$$eval("#main .pgroups > *", (els) => els.map((el) =>
+  el.matches(".grp-h") ? "# " + el.querySelector(".grp-link").textContent.trim() : [...el.querySelectorAll("[data-openrow]")].map((r) => r.dataset.openrow)));
 
 // Puts c04 directly in Alpha Group (as a chat started in the parent's own folder is) and opens its Move list from there.
 async function openMoveList(page) {
@@ -47,5 +51,34 @@ module.exports = [
       const name = await page.evaluate(() => document.activeElement.closest("#menu") ? document.activeElement.querySelector(".nm").textContent.trim() : "");
       ok(name && name !== "Alpha Group", `ArrowDown reached "${name}"`);
     }
+  } },
+
+  { name: "parent page: its own chats first, then each sub-project's chats under that sub-project's heading", async run({ page }) {
+    await page.evaluate(() => { CZ.getData().chats.find((c) => c.id === "c04").project = "alpha-group"; CZ.render(); });
+    await page.click('#rail [data-view="alpha-group"]');
+    same(await groups(page), [["c04"], "# Alpha API", ["c11"], "# Alpha Web", ["c05"]], "the Alpha Group page");
+    same(await page.locator("#main [data-openrow]").count(), 3, "chat rows: the subtree is still all listed");
+  } },
+  { name: "parent page: moving a chat into a sub-project takes it out of the parent's own list, and the toast names the target", async run({ page }) {
+    await page.evaluate(() => { CZ.getData().chats.find((c) => c.id === "c04").project = "alpha-group"; CZ.render(); });
+    await page.click('#rail [data-view="alpha-group"]');
+    await openChatMenu(page, C04);
+    await clickItem(page, "Move…");
+    await clickItem(page, "Alpha Web");
+    await page.waitForFunction(() => document.querySelector("#toast") && !document.querySelector("#toast").hidden);
+    same(await toast(page), "Moved “Add pagination to the orders endpoint” to Alpha Web", "toast");
+    same(await groups(page), ["# Alpha API", ["c11"], "# Alpha Web", ["c04", "c05"]], "the Alpha Group page after the move");
+  } },
+  { name: "parent page: a group's chats keep pinned first, then newest; its heading opens that project", async run({ page }) {
+    await page.evaluate(() => { CZ.getData().chats.find((c) => c.id === "c11").pinned = true; CZ.render(); });
+    await page.click('#rail [data-view="alpha-group"]');
+    same(await groups(page), ["# Alpha API", ["c11", "c04"], "# Alpha Web", ["c05"]], "the Alpha Group page with c11 pinned");
+    await page.click('#main .grp-h [data-view="alpha-web"]');
+    await page.waitForFunction(() => document.querySelector("#main h2") && document.querySelector("#main h2").textContent === "Alpha Web");
+  } },
+  { name: "project page: no sub-project chats means the same flat list as before, no headings", async run({ page }) {
+    await page.click('#rail [data-view="mid-site"]');
+    same(await page.locator("#main .grp-h").count(), 0, "headings on a project without sub-projects");
+    same(await page.locator("#main .rows [data-openrow]").count(), 3, "Mid Site rows");
   } },
 ];

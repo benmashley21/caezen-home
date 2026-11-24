@@ -183,6 +183,7 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .ritem .dot { width: 8px; height: 8px; border-radius: 2px; flex: none; background: var(--c) }
 .ritem .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .ritem .ct { color: var(--ink-3); font-size: 12px }
+.ritem[aria-current="true"] .ct { color: var(--ink-2) }  /* ink-3 on the dark selected row is 4.3:1; ink-2 is 5.7:1 */
 .ritem.idle .nm { color: var(--ink-3) }
 .ritem-add { color: var(--ink-2); font-size: 13px; margin-top: 2px }
 .rail-h { display: flex; align-items: center; gap: 6px; width: 100%; height: 28px; padding: 0 8px; background: transparent; border: 0; color: var(--ink-3); font: 600 12px var(--f-ui); border-radius: 5px; text-align: left }

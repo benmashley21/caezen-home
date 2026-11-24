@@ -300,6 +300,17 @@ CASES = PRELUDE + r"""(async () => {
     assert.ok(p.els.reopenbanner.innerHTML.includes("Reopen 3 chats"), p.els.reopenbanner.innerHTML);
   }
 
+  // ---- linking an adopted New chat tab to its chat is not a deliberate change: Not now must not overwrite the saved list ----
+  {
+    const live = [{ session_id: "s5", title: "Newbie", kind: "new", status: "running", attached: false, ident: "p1", chat_id: "c9", cols: 80, rows: 24 }];
+    const data = { projects: [{ key: "p1", color: "#123" }], chats: [{ id: "c9", project: "p1" }] };
+    const p = page({ live, offer, data }); load(p); await wait(60);
+    same(p.term.snapshot().ids, ["c9"], "the adopted new-chat tab linked to its chat");
+    p.els.reopenbanner.handlers.click({ target: { closest: () => ({ dataset: { reopen: "skip" } }) } });
+    await wait(700);
+    assert.strictEqual(p.saved.length, 0, "linking after a reload is not a change: Not now leaves the saved list alone");
+  }
+
   // ---- adopting: data that arrives late, kind "new", order and active from the saved list, pty size, races ----
   {
     const live = [{ session_id: "s9", title: "Live one", kind: "chat", status: "running", attached: true, ident: "c2", cols: 100, rows: 30 }];

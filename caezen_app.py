@@ -50,7 +50,6 @@ from caezen_data import (
 )
 from caezen_git import GitCache
 from caezen_health import HealthCache
-from caezen_wt import command_args as _command_args, tab_title as _tab_title
 from caezen_launch import args_for, effective_options, launch_args
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_model_mix import ModelMix
@@ -64,6 +63,7 @@ from caezen_tree import tree_fields
 from caezen_usage import UsageMonitor
 from caezen_usage_feed import default_feed
 from caezen_win import tell_move_in_progress
+from caezen_wt import command_args as _command_args, tab_title as _tab_title
 
 UI_PATH = APP_DIR / "ui" / "index.html"
 log = logging.getLogger("caezen_app")

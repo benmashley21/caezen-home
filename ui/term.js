@@ -443,7 +443,7 @@
       const project = ((CZ.getData() || {}).projects || []).find((p) => p.key === chat.project);
       if (project && chat.project !== t.projectKey) { t.projectKey = chat.project; t.color = project.color; moved = true; }
     }
-    if (linked) notifyChange();
+    if (linked) notifyChange("link");  // not the person's own change: see reopen.js changed()
     if (moved) renderTabs();
     return linked || moved;
   }

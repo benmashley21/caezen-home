@@ -194,8 +194,8 @@ const CZ = (() => {
       `<button class="ritem" type="button" data-openurl="${CLOUD_URL}" title="Opens ${CLOUD_URL.replace("https://", "")} in your browser" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Cloud chats</span><span class="ct" aria-hidden="true">${ic("external")}</span><span class="sr">(opens in your browser)</span></button>` +
       `</div>`;
     rail.querySelector(".rail-scroll").scrollTop = tops[0];
-    const list = rail.querySelector(".rail-foot-list");
-    if (list) list.scrollTop = tops[1];
+    const list = rail.querySelector(".rail-foot-list"); if (list) list.scrollTop = tops[1];
+    CZAlerts.markDots();  // the need-dots live in the rail, so every redraw of it paints them again
   }
 
   // One chat row: the whole row opens the chat (click or Enter). Columns: title, project, status, time, more.

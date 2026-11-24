@@ -179,6 +179,17 @@ const cases = [
     await page.evaluate(() => { window.__hold = null; window.__release(); });
     await page.waitForFunction(() => window.__calls === 2);
   } },
+  { name: "rail: a project's need-dot survives a redraw of the rail (a fold toggle, a deferred poll redraw)", async run({ page }) {
+    const key = await page.evaluate(() => {
+      const d = CZ.getData(); const chat = d.chats.find((c) => c.project);
+      d.needs = [{ sid: chat.id, kind: "needs_input", title: chat.title, at: 1 }]; CZ.setData(d); CZAlerts.sync();
+      return chat.project;
+    });
+    const shown = () => page.evaluate((k) => { const e = document.querySelector(`#rail [data-dot="${k}"]`); return !!e && !e.hidden; }, key);
+    ok(await shown(), "the dot shows after a sync");
+    await page.evaluate(() => CZ.renderRail());
+    ok(await shown(), "the dot is still there after the rail is drawn again");
+  } },
   { name: "poll: focus on a rail item goes back to the rail item, not the tab bar's Home", async run({ page }) {
     await fakeApp(page);
     await page.focus('#rail [data-view="home"]');

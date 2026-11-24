@@ -74,7 +74,7 @@ const CZReopen = (() => {
   // counts as "Not now", so the offer goes and saving starts. Switching or moving tabs does not answer it.
   function changed(kind) {
     if (!isApp() || busy) return;
-    touched = true;
+    if (kind !== "link") touched = true;  // linking a new chat tab to its chat is not a deliberate change
     if (offer && (kind === "open" || kind === "close")) { offer = null; paint(); }
     clearTimeout(timer);
     if (!offer && !deciding) timer = setTimeout(flush, SAVE_MS);  // while the offer waits, the old list is left alone

@@ -136,6 +136,18 @@
     </div>
   </form>
 </dialog>
+<dialog class="pdlg" id="ncdlg" aria-labelledby="nc-title">
+  <form id="ncform" method="dialog" novalidate>
+    <h3 id="nc-title">New chat</h3>
+    <label class="rn-label" for="nc-name">Name</label>
+    <input class="search rn-input" id="nc-name" type="text" maxlength="80" autocomplete="off" placeholder="What's this chat about?">
+    <div class="dlg-actions">
+      <button class="btn ghost" id="nc-skip" type="submit" value="skip" formnovalidate>Skip</button>
+      <button class="btn ghost" id="nc-cancel" type="submit" value="cancel" formnovalidate>Cancel</button>
+      <button class="btn primary" id="nc-start" type="submit" value="ok">Start</button>
+    </div>
+  </form>
+</dialog>
 <dialog class="pdlg" id="notedlg" aria-labelledby="note-title">
   <form id="noteform" novalidate>
     <h3 id="note-title">Add a note</h3>
@@ -231,6 +243,7 @@ window.CAEZEN_SNAPSHOT = window.CAEZEN_SNAPSHOT || null;
 <script src="sort.js"></script>
 <script src="alerts.js"></script>
 <script src="tasks.js"></script>
+<script src="newchat.js"></script>
 <script src="app.js"></script>
 <script src="menus.js"></script>
 <script src="keys.js"></script>

@@ -38,7 +38,7 @@ const CZ = (() => {
   const api = {
     get: async () => isApp() ? window.pywebview.api.get_data() : sampleGit(window.CAEZEN_SNAPSHOT),
     open: async (c) => isApp() ? window.pywebview.api.open_chat(c.id) : preview(`Opening “${c.title}” in a Windows Terminal tab`),
-    newChat: async (p) => isApp() ? window.pywebview.api.new_chat(p.key) : preview(`Starting a new ${p.name} chat in ${p.path}`),
+    newChat: async (p, name) => isApp() ? window.pywebview.api.new_chat(p.key, name || "") : preview(`Starting a new ${p.name} chat in ${p.path}`),
     folder: async (p) => isApp() ? window.pywebview.api.open_folder(p.key) : preview(`Opening ${p.path} in Explorer`),
     move: async (c, p) => {
       if (isApp()) return window.pywebview.api.move_chat(c.id, p.key);
@@ -361,7 +361,8 @@ const CZ = (() => {
   // The project the user is looking at: a project key, "home", or the project of the open terminal tab.
   const currentProjectKey = () => (view.startsWith("term:") ? (CZ.term.projectOf(view.slice(5)) || "home") : CZ.chats.onArchived(view) || view === "agents" ? "home" : view);
   const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project });
-  const openNew = (p) => CZ.term.open("new", p.key, { title: p.name, color: p.color, projectKey: p.key });
+  // Starts a new chat in an in-app tab; CZNewChat asks for its name first (or skips the question when that is off).
+  const openNew = (p) => CZNewChat.start(p, (name) => CZ.term.open("new", p.key, { title: name || p.name, name, color: p.color, projectKey: p.key }));
   // Move a chat to another project. The picker opens from the chat's ⋯ menu.
   const moveChat = (anchorEl, c) => {
     const { act, idle, misc } = ordered();

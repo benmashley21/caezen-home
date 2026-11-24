@@ -559,6 +559,46 @@ const cases = [
     ok(await page.$eval("#ncdlg", (e) => !e.open), "the dialog opened with the setting off");
     same(await page.$eval("#tabs .tab[data-sid] .tt", (e) => e.textContent.trim()), "Mid Site", "tab title");
   } },
+  { name: "new chat: Ctrl+N while the dialog is open changes nothing; Enter starts exactly one chat with the typed name", async run({ page }) {
+    await page.click('#rail [data-view="mid-site"]');
+    await page.click('#main [data-new="mid-site"]');
+    await page.waitForSelector("#ncdlg[open]");
+    await page.keyboard.type("keep me");
+    await page.keyboard.press("Control+n");
+    same(await page.inputValue("#nc-name"), "keep me", "typed name after Ctrl+N");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length >= 1);
+    await page.waitForTimeout(300);
+    same(await page.$$eval("#tabs .tab[data-sid] .tt", (e) => e.map((x) => x.textContent.trim())), ["keep me"], "tabs");
+  } },
+  { name: "new chat: two quick clicks on New chat open one dialog and start one chat", async run({ page }) {
+    await page.click('#rail [data-view="mid-site"]');
+    await page.evaluate(() => { const b = document.querySelector('#main [data-new="mid-site"]'); b.click(); b.click(); });
+    await page.waitForSelector("#ncdlg[open]");
+    await page.keyboard.type("once"); await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length >= 1);
+    await page.waitForTimeout(300);
+    same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 1, "tabs");
+  } },
+  { name: "new chat: Cancel and Escape give focus back to where it was", async run({ page }) {
+    await page.click('#rail [data-view="mid-site"]');
+    await page.focus('#main [data-new="mid-site"]');
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("#ncdlg[open]");
+    await page.keyboard.press("Escape");
+    await page.waitForSelector("#ncdlg:not([open])", { state: "attached" });
+    ok(await page.evaluate(() => document.activeElement.dataset.new === "mid-site"), "focus is back on the New chat button after Escape");
+  } },
+  { name: "new chat: turning the Settings switch off stops the dialog (the page's own toggle, not a snapshot edit)", async run({ page }) {
+    await page.click("#gear");
+    await page.waitForSelector('input[data-setting="ask_chat_name"]');
+    await page.uncheck('input[data-setting="ask_chat_name"]');
+    await page.waitForFunction(() => window.CAEZEN_SNAPSHOT.ask_chat_name === false);
+    await page.evaluate(() => { CZ.settings.back(); CZ.setView("mid-site"); CZ.render(); });
+    await page.click('#main [data-new="mid-site"]');
+    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 1);
+    ok(await page.$eval("#ncdlg", (e) => !e.open), "the dialog opened with the Settings switch off");
+  } },
   { name: "new chat: the quick-task box starts its job without asking for a name", load: true, async run({ page }) {
     ok((await page.evaluate(() => CZNewChat && true)), "CZNewChat is defined");
     const src = fs.readFileSync(path.join(__dirname, "..", "ui", "tasks.js"), "utf8");

@@ -24,6 +24,7 @@
     page: () => (CZ.isApp() ? window.pywebview.api.settings_page() : Promise.resolve(preview())),
     set: (key, value) => {
       if (CZ.isApp()) return window.pywebview.api.set_setting(key, value);
+      if (window.CAEZEN_SNAPSHOT) window.CAEZEN_SNAPSHOT[key] = value; // the preview remembers it, as the app's saved settings would
       return Promise.resolve({ ok: true, message: "Saved", key, value });
     },
     startup: (on) => (CZ.isApp() ? window.pywebview.api.set_start_with_windows(on) : Promise.resolve({ ok: true, message: "Saved", enabled: on })),

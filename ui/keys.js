@@ -16,7 +16,7 @@
     const k = e.key.toLowerCase();
     if (mod && k === ",") { e.preventDefault(); CZ.settings.open(); return; }
     if (mod && k === "k") { e.preventDefault(); $("q").focus(); $("q").select(); return; }
-    if (mod && k === "n") { e.preventDefault(); CZ.newChatFromHere($("newchat")); return; }
+    if (mod && k === "n") { e.preventDefault(); if (!document.querySelector("dialog[open]")) CZ.newChatFromHere($("newchat")); return; }
     if (mod && k === "w" && view.startsWith("term:")) {
       e.preventDefault();
       const close = document.querySelector(`[data-close-tab="${view.slice(5)}"]`);

@@ -19,23 +19,44 @@ const CZNewChat = (() => {
   function askName(project) {
     const d = $("ncdlg");
     const input = $("nc-name");
+    const before = document.activeElement;
     $("nc-title").textContent = `New chat in ${project.name}`;
     input.value = "";
     d.returnValue = "";
     return new Promise((resolve) => {
-      d.addEventListener("close", () => resolve(d.returnValue === "ok" ? input.value : d.returnValue === "skip" ? "" : null), { once: true });
-      input.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); d.close("ok"); } };
+      d.addEventListener("close", () => {
+        const got = d.returnValue === "ok" ? input.value : d.returnValue === "skip" ? "" : null;
+        if (d.returnValue !== "ok") restoreFocus(before);
+        resolve(got);
+      }, { once: true });
+      input.onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); d.close("ok"); } };
       d.showModal();
       input.focus();
     });
   }
 
+  // Back to what had focus before the dialog, or the main area when that is gone (Cancel and Skip; Start moves on).
+  function restoreFocus(el) {
+    const target = el && el !== document.body && document.contains(el) ? el : $("main");
+    if (target && target.focus) target.focus({ preventScroll: true });
+  }
+
+  // One New chat at a time: while the setting is read or the dialog is open, another call (Ctrl+N, a double click)
+  // gets the same answer, not a second dialog.
+  let pending = null;
+
   // Asks (unless switched off), then calls go(name). Escape or Cancel starts nothing.
-  async function start(project, go) {
-    if (!(await shouldAsk())) return go("");
-    const name = await askName(project);
-    if (name === null) return;
-    return go(name.replace(/\s+/g, " ").trim());
+  function start(project, go) {
+    if (pending) return pending;
+    pending = (async () => {
+      try {
+        if (!(await shouldAsk())) return go("");
+        const name = await askName(project);
+        if (name === null) return;
+        return go(name.replace(/\s+/g, " ").trim());
+      } finally { pending = null; }
+    })();
+    return pending;
   }
 
   return { start, askName };

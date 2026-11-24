@@ -127,6 +127,11 @@
     });
   }
 
+  async function rename(c) {
+    const name = await askName(c);
+    if (name !== null) CZ.run(papi.rename(c, name));
+  }
+
   // ----- the ⋯ menu -----
 
   function placeMenu(at) {
@@ -172,11 +177,7 @@
     }
     if (act === "pin") return CZ.run(papi.pin(c, !c.pinned));
     if (act === "archive") return CZ.run(papi.archive(c, !c.archived));
-    if (act === "rename") {
-      const name = await askName(c);
-      if (name !== null) CZ.run(papi.rename(c, name));
-      return;
-    }
+    if (act === "rename") return rename(c);
     if (act === "stop") {
       const ok = await confirmAction("Stop this chat?",
         `“${c.title}” stops running in the background. Its conversation is kept — Open resumes it.`, "Stop");
@@ -245,5 +246,5 @@
     items[next].focus();
   });
 
-  CZ.chats = { archivedPage, onArchived, openMenu, confirmAction, moveTo };
+  CZ.chats = { rename, archivedPage, onArchived, openMenu, confirmAction, moveTo };
 })();

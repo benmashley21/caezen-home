@@ -22,4 +22,6 @@ Desktop window (pywebview) for Claude Code chats, grouped by project.
 
     "%USERPROFILE%\.claude\caezen\venv\Scripts\python.exe" -m pytest -q
 
+`scripts/merge-ready.sh` merges every open PR whose checks have passed (oldest first) and updates the local checkout.
+
 Tests use a temp data folder (see `conftest.py`) and never touch your real data.

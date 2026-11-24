@@ -67,7 +67,9 @@ def status_line(payload: dict, no_color: bool) -> str:
             continue
         value, label = percent(item.get("utilization")), item.get("display_name")
         # Claude Code passes model_scoped utilization straight through as a 0-1 fraction (it only
-        # converts the named windows to used_percentage), so scale fractions to a percentage.
+        # converts the named windows to used_percentage), so a fraction (<= 1) is scaled to a percentage.
+        # The scale is the field's, not a guess: a value above 1 is no fraction and is shown as it is.
+        # The named windows above use used_percentage, already 0-100, and are never scaled. Same rule as caezen_usage.py.
         if value is not None and value <= 1:
             value = min(value * 100, 100)
         if value is not None and value >= MODEL_BAR_MIN and isinstance(label, str) and label.strip():

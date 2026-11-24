@@ -176,13 +176,18 @@ def format_resets_in(seconds) -> str:
     return f"{days}d {hours}h"
 
 
-def _scaled(found: list) -> list:
-    """Rounds each utilization to one decimal. A group that reads as fractions (0-1) is taken as a fraction."""
-    if found and all(w["utilization"] <= 1.0 for w in found) and any(w["utilization"] > 0 for w in found):
-        for w in found:
-            w["utilization"] = w["utilization"] * 100
+def _rounded(found: list, fraction: bool) -> list:
+    """Rounds each utilization to one decimal, as a percentage in 0-100. The scale comes from the source and field.
+
+    Every value is a percentage (0.5 is 0.5%) except the status-line feed's model_scoped utilization, which Claude
+    Code passes through as its internal 0-1 fraction (fraction=True). There a value of 1 or below is multiplied by
+    100, and one above 1 is no fraction and is taken as it is. Nothing is ever inflated from any other source.
+    """
     for w in found:
-        w["utilization"] = round(w["utilization"], 1)
+        value = w["utilization"]
+        if fraction and value <= 1.0:
+            value = value * 100
+        w["utilization"] = round(min(max(value, 0.0), 100.0), 1)
     return found
 
 
@@ -240,14 +245,19 @@ def _rank(key: str) -> int:
     return len(ORDER) if key.startswith(MODEL_PREFIX) else len(ORDER) + 1  # model bars, then other windows
 
 
-def parse_windows(payload) -> list:
+def parse_windows(payload, from_feed: bool = False) -> list:
     """The windows in a usage reply: [{key, label, utilization (0-100), resets_at (ISO or None)}].
 
-    Named windows come first in a fixed order, then one window per model in model_scoped, then any other window.
+    Scale by source and field. The endpoint (GET /api/oauth/usage) gives every utilization as a percentage, live
+    five_hour 24.0 and seven_day 15.0; its model_scoped has not been seen live and is assumed percent as well.
+    The feed (from_feed=True, set by the feed path only, never by a payload) carries the status line's
+    used_percentage as a percentage, but model_scoped utilization as a 0-1 fraction.
+    Named windows come first in a fixed order (any other key the endpoint sends, such as extra_usage, is a
+    window labelled from its key), then one window per model in model_scoped.
     """
     if not isinstance(payload, dict):
         return []
-    found = _scaled(_named_windows(payload)) + _scaled(_model_windows(payload.get(MODEL_SCOPED)))
+    found = _rounded(_named_windows(payload), False) + _rounded(_model_windows(payload.get(MODEL_SCOPED)), from_feed)
     found.sort(key=lambda w: _rank(w["key"]))  # stable: unknown windows keep their order
     return found
 
@@ -339,7 +349,7 @@ class UsageMonitor:
                 self._feed_at = received
             good = self._good
         if good is None or received > good[1]:
-            self._record("ok", "", good=(parse_windows(rate_limits), received, SOURCE_FEED))
+            self._record("ok", "", good=(parse_windows(rate_limits, from_feed=True), received, SOURCE_FEED))
 
     def _feed_fresh(self) -> bool:
         with self._state_lock:

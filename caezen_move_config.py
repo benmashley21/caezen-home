@@ -9,7 +9,7 @@ import os
 import re
 from pathlib import Path
 
-from caezen_move_paths import clean, map_under, norm_key, same_or_under, suffix_under
+from caezen_move_paths import as_renames, clean, norm_key, same_or_under, suffix_under
 
 TRUST_RECHECK_SECONDS = 2  # Claude Code can rewrite ~/.claude.json from memory while it runs; check again after this
 
@@ -105,12 +105,12 @@ def _fwd(path: str) -> str:
 
 
 def _trust_pairs(projects: dict, renames) -> list:
+    renames = as_renames(renames)
     pairs = []
     for key in projects:
-        for old, new in renames:
-            if same_or_under(key, old):
-                pairs.append((key, _fwd(clean(new)) + _fwd(suffix_under(key, old))))
-                break
+        mapped = renames.map(key)
+        if mapped != key:
+            pairs.append((key, _fwd(mapped)))
     return pairs
 
 
@@ -234,13 +234,14 @@ def _offset(old_value, entry):
 
 def update_background_chats(roots, renames, matches, sizes: dict, undo) -> int:
     count = 0
+    renames = as_renames(renames)
     for path in background_files(roots, renames, matches):
         data = _read_json(path, [], f"Background chat {path.parent.name}")
         changed = False
         for field in ("cwd", "originCwd"):
             value = data.get(field)
-            if isinstance(value, str) and map_under(value, renames) != value:
-                data[field] = map_under(value, renames)
+            if isinstance(value, str) and renames.map(value) != value:
+                data[field] = renames.map(value)
                 changed = True
         link = data.get("linkScanPath")
         if isinstance(link, str):
@@ -272,12 +273,13 @@ def _profile_items(data) -> list:
 def _terminal_moves(data, renames, home) -> list:
     """(profile, new startingDirectory) for each profile whose folder moved. Keeps %USERPROFILE% when it had it."""
     moves = []
+    renames = as_renames(renames)
     for profile in _profile_items(data):
         if not isinstance(profile, dict) or not isinstance(profile.get("startingDirectory"), str):
             continue
         start = profile["startingDirectory"]
         expanded = re.sub(r"%USERPROFILE%", lambda _m: str(home), start, flags=re.IGNORECASE)
-        mapped = map_under(expanded, renames)
+        mapped = renames.map(expanded)
         if mapped == expanded:
             continue
         if re.match(r"%USERPROFILE%", start, re.IGNORECASE) and same_or_under(mapped, home):

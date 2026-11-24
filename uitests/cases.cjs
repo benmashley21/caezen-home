@@ -266,6 +266,29 @@ const cases = [
     });
     ok(vis.home && vis.toggle, "Home or toggle scrolled away: " + JSON.stringify(vis));
   } },
+  { name: "reopen offer: appears from snapshot.open_tabs; Reopen opens the tabs in order, Not now leaves them", async run({ page }) {
+    await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.open_tabs = { active: "c06", chats: [
+      { id: "c02", title: "Fix the pricing page layout", project: "mid-site" }, { id: "c06", title: "Write the release notes", project: "mid-site" },
+      { id: "c01", title: "Plan the quarterly roadmap", project: "zeta-works" }] }; });
+    await page.reload();
+    const banner = "#reopenbanner:not([hidden])";
+    await page.waitForSelector(banner);
+    ok((await page.textContent("#reopenbanner")).includes("Reopen 3 chats from last time?"), "offer headline");
+    same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 0, "nothing opens before the click");
+    await page.click('[data-reopen="go"]');
+    await page.waitForSelector("#reopenbanner[hidden]", { state: "attached" });
+    same(await page.$$eval("#tabs .tab[data-sid] .tt", (e) => e.map((x) => x.textContent.trim())),
+      ["Fix the pricing page layout", "Write the release notes", "Plan the quarterly roadmap"], "tabs in saved order");
+    same(await page.$$eval('#tabs .tab[aria-selected="true"] .tt', (e) => e.map((x) => x.textContent.trim())), ["Write the release notes"], "previously active chat in front");
+  } },
+  { name: "reopen offer: Not now hides it and opens nothing", async run({ page }) {
+    await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.open_tabs = { chats: [{ id: "c02", title: "Fix the pricing page layout", project: "mid-site" }] }; });
+    await page.reload();
+    await page.waitForSelector("#reopenbanner:not([hidden])");
+    await page.click('[data-reopen="skip"]');
+    ok(await page.$eval("#reopenbanner", (e) => e.hidden), "offer still showing");
+    same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 0, "Not now opened tabs");
+  } },
   { name: "runner helpers: stripNonCode keeps ${} code, blanks comments, strings, regexes and template text", load: false, async run() {
     const src = ["// CZLine", "/* CZBlock */", 'const a = "CZStr"; const b = \'CZStr2\';', "const t = `CZText ${CZKept} CZText2 ${f({ x: CZNested })} CZEnd`;",
       "const r = /[\"'] CZRegex/; const q = 1 / 2; CZAfter();"].join("\n");

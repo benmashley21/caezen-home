@@ -11,7 +11,7 @@ import pytest
 
 from caezen_memory import encode
 from caezen_move_history import HistoryError, HistoryMatch, chat_count, conflicts, find_matches, migrate, rewrite_line
-from caezen_move_paths import Undo, long_path
+from caezen_move_paths import Undo, long_path, norm_key
 
 OLD = r"C:\Work\Apps\ZETA_WORK1"
 NEW = r"C:\Work\Apps\GRP\ZETA_WORK1"
@@ -99,7 +99,8 @@ def _history(short_tmp: Path) -> tuple:
     return root, src, store
 
 
-def test_migrate_copies_rewrites_and_keeps_the_memory_junction(short_tmp):
+def test_migrate_copies_rewrites_and_keeps_the_memory_junction(either_tmp):
+    short_tmp = either_tmp
     root, src, store = _history(short_tmp)
     original_bytes = (src / "session.jsonl").read_bytes()
     original = original_bytes.splitlines(keepends=True)  # bytes, so CRLF endings are compared as written
@@ -122,7 +123,7 @@ def test_migrate_copies_rewrites_and_keeps_the_memory_junction(short_tmp):
     assert (dst / "memory" / "note.md").read_text(encoding="utf-8") == "memory note"
     assert not src.exists()
     assert (backup / "history" / src.name / "session.jsonl").exists()
-    assert sizes[str((src / "session.jsonl")).lower()][0] == len(original_bytes)
+    assert sizes[norm_key(src / "session.jsonl")][0] == len(original_bytes)  # sizes are keyed by norm_key, however spelled
 
 
 def test_undo_restores_the_originals_and_leaves_the_memory_target_alone(short_tmp):
@@ -257,3 +258,12 @@ def test_a_junction_whose_target_is_inside_a_moved_folder_points_at_the_new_plac
     migrate(match, [(str(moved_old), str(moved_new))], short_tmp / "backup", {}, Undo())
     from caezen_move_paths import junction_target
     assert junction_target(match.dst / "linked").lower() == str(moved_new / "notes").lower()
+
+
+def test_what_follows_a_moved_folder_in_a_cwd_keeps_the_spelling_it_was_written_in():
+    """Claude Code keys history by the exact text of a path, so only the moved folder's part changes."""
+    line = _jsonl({"cwd": OLD.lower() + r"\.Claude\WorkTrees\X"})
+    new, changed = rewrite_line(line, [(OLD, NEW)])
+    assert changed and json.loads(new)["cwd"] == NEW + r"\.Claude\WorkTrees\X"
+    exact, changed = rewrite_line(_jsonl({"cwd": OLD.upper()}), [(OLD, NEW)], exact=True)
+    assert changed and json.loads(exact)["cwd"] == NEW

@@ -18,7 +18,7 @@ log = logging.getLogger("caezen_alerts")
 NEEDS_STATES = ("blocked", "needs-input")
 DAY_SECONDS = 24 * 60 * 60
 USAGE_THRESHOLDS = (80, 95)
-DEFAULT_SETTINGS = {"needs_input": True, "finished": True, "usage": True, "git_fetch": True}
+DEFAULT_SETTINGS = {"needs_input": True, "finished": True, "usage": True, "git_fetch": True, "reopen_offer": True}
 
 
 @dataclass(frozen=True)

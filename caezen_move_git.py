@@ -8,7 +8,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from caezen_move_paths import long_path, map_under, same_or_under
+from caezen_move_paths import as_renames, long_path, same_or_under
 
 
 class GitRepairError(Exception):
@@ -50,7 +50,8 @@ def plan_repairs(roots, updates, warnings: list) -> list:
 
 def repair(roots, repo: RepoWorktrees, renames, undo) -> str:
     """Runs git worktree repair in the moved repo, for its worktrees at their new paths. Returns git's output."""
-    new_paths = [map_under(path, renames) for path in repo.worktrees]
+    renames = as_renames(renames)
+    new_paths = [renames.map(path) for path in repo.worktrees]
     output = []
     for args, cwd in ((["worktree", "repair"], repo.new), (["worktree", "repair", *new_paths], repo.new)):
         done = roots.git(args, cwd)

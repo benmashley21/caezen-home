@@ -87,7 +87,7 @@ def _fixture_home(root: Path) -> dict:
         "---\nname: smoke-agent\ndescription: A throwaway agent\nmodel: sonnet\n---\nDo nothing.\n", encoding="utf-8")
     (home / ".claude" / "projects" / "smoke-proj" / "0000.jsonl").write_text(
         json.dumps({"type": "user", "message": {"role": "user", "content": "hello"}, "cwd": str(proj),
-                    "timestamp": "2026-01-01T00:00:00Z", "sessionId": "0000"}) + "\n", encoding="utf-8")
+                    "timestamp": "2026-01-01T00:00:00Z", "sessionId": "0000"}, separators=(",", ":")) + "\n", encoding="utf-8")  # compact JSON: the chat scanner greps for "type":"user"
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CAEZEN_", "CLAUDE"))}
     env.update(USERPROFILE=str(home), HOME=str(home), HOMEDRIVE=home.drive, HOMEPATH=str(home)[len(home.drive):],
                APPDATA=str(root / "appdata"), LOCALAPPDATA=str(root / "local"), TEMP=str(root / "tmp"),
@@ -121,6 +121,7 @@ def run_smoke(tmp_path: Path, extra_env: dict = None, app: Path = APP, extra_arg
     return data, proc.returncode, output
 
 
+@pytest.mark.xdist_group("real-processes")  # one worker at a time: it opens a real window
 @pytest.mark.skipif(os.environ.get("CAEZEN_SMOKE") != "1" or sys.platform != "win32",
                     reason="opens a real window; set CAEZEN_SMOKE=1 on Windows to run")
 def test_real_window_loads_and_the_bridge_answers(tmp_path):
@@ -131,5 +132,5 @@ def test_real_window_loads_and_the_bridge_answers(tmp_path):
     assert data is not None, f"no report written (exit {code}); output: {out}"
     failed = [c for c in data["checks"] if not c["ok"]]
     assert data["ok"], f"failed checks: {failed}; errors: {data['errors']}"
-    assert len(data["checks"]) >= 9 and not data["errors"]
+    assert len(data["checks"]) >= 10 and not data["errors"]
     assert code == 0, f"exit code {code} (3 means the window had to be force-closed); output: {out}"

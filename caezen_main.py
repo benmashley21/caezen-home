@@ -87,7 +87,7 @@ def main(argv: list = None) -> int:
         background_color=window_background(theme), **where,
     )
     if smoke:
-        Smoke(window, smoke[0], smoke[1])
+        Smoke(window, smoke[0], smoke[1], api=api)
     api._folder_picker = lambda start: window.create_file_dialog(webview.FOLDER_DIALOG, directory=start)
     window.events.loaded += lambda: _on_loaded(window)
     window.events.shown += lambda: _on_shown(window, variant.title)

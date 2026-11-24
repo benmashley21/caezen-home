@@ -359,7 +359,7 @@ const CZ = (() => {
 
   // The project the user is looking at: a project key, "home", or the project of the open terminal tab.
   const currentProjectKey = () => (view.startsWith("term:") ? (CZ.term.projectOf(view.slice(5)) || "home") : CZ.chats.onArchived(view) || view === "agents" || view === "settings" ? "home" : view);
-  const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project });
+  const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project, focusExisting: true });  // an open chat shows its tab: never a second claude on one session
   // Starts a new chat in an in-app tab; CZNewChat asks for its name first (or skips the question when that is off).
   const openNew = (p) => CZNewChat.start(p, (name) => CZ.term.open("new", p.key, { title: name || p.name, name, color: p.color, projectKey: p.key }));
   // Move a chat to another project. The picker opens from the chat's ⋯ menu.

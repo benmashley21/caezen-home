@@ -48,6 +48,7 @@ function page({ app = true, snapshot = null, offer = null, termOk = true, live =
     FitAddon: { FitAddon: function () { this.fit = () => {}; } }, WebSocket: function () {}, requestAnimationFrame() {}, console };
   ctx.window.window = ctx.window;
   vm.createContext(ctx);
+  vm.runInContext(fs.readFileSync(process.argv[1] + "/termorder.js", "utf8"), ctx);
   vm.runInContext(fs.readFileSync(process.argv[1] + "/term.js", "utf8"), ctx);
   return { ctx, CZ, els, saved, api, view, opened, toasts, handlers, box, termOpts, opens, term: CZ.term };
 }

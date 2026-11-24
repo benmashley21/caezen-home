@@ -129,6 +129,30 @@ const cases = [
     await page.evaluate(() => document.activeElement.blur());
     await page.waitForSelector(`#main ${NEW_ROW}`, { timeout: 4000 });
   } },
+  { name: "chat rows: clicking a chat that already has a tab shows that tab, not a second one", async run({ page }) {
+    const tabs = () => page.$$eval("#tabs .tab[data-sid]", (e) => e.length);
+    const view = () => page.evaluate(() => CZ.getView());
+    await page.click('#main [data-openrow="c06"]');
+    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 1);
+    const first = await view();
+    ok(first.startsWith("term:"), "the chat opened in a tab");
+    await page.click("#tabs .tab.home");
+    same(await view(), "home", "back on Home");
+    await page.click('#main [data-openrow="c06"]');
+    same(await tabs(), 1, "tabs after clicking the same chat again");
+    same(await view(), first, "the same tab is in front");
+    await page.click("#tabs .tab.home");
+    await page.click('#main [data-openrow="c06"] .tt');  // the title, not the row's padding
+    same(await tabs(), 1, "tabs after a click on the title");
+    await page.click("#tabs .tab.home");
+    await page.focus('#main [data-openrow="c06"]');
+    await page.keyboard.press("Enter");  // the keyboard opens a chat the same way
+    same(await tabs(), 1, "tabs after Enter on the row");
+    same(await view(), first, "the same tab, from the keyboard");
+    await page.click("#tabs .tab.home");
+    await page.click('#main [data-openrow]:not([data-openrow="c06"])');
+    same(await tabs(), 2, "another chat still gets its own tab");
+  } },
 ];
 
 module.exports = cases;

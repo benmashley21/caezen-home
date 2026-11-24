@@ -89,7 +89,8 @@ function setup({ app = false, fake = 3 } = {}) {
     setInterval: () => { const id = ++intervals; live.add(id); return id; }, clearInterval: (id) => live.delete(id),
   };
   vm.createContext(ctx);
-  vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
+  vm.runInContext(fs.readFileSync(require("path").join(require("path").dirname(process.argv[1]), "termorder.js"), "utf8"), ctx);  // term.js uses it
+vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
   const T = win.CZ.term;
   const sids = () => tabsEl.tabEls.map((t) => t.dataset.sid);
   const tab = (i) => tabsEl.tabEls[i];

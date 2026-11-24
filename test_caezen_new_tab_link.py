@@ -60,6 +60,22 @@ SCENARIOS = r"""
     const p = page({ live }); load(p); await wait(60);
     assert.ok(p.term.awaitingChat() && !p.term.linkNew());
   }
+  {
+    // a chat row asks with focusExisting (ui/app.js openChat): a live tab is shown with no term_open call, a dead one is
+    // not "existing", so the chat is started again as it always was
+    const row = { title: "C", projectKey: "p1", focusExisting: true };
+    const p = page(); load(p); withId(p);
+    const t = await p.term.open("chat", "c2", row);
+    const again = await p.term.open("chat", "c2", row);
+    same([again.sid, p.opens], [t.sid, ["chat:c2"]], "live tab: the same tab, no second term_open");
+    same(p.view.v, "term:" + t.sid, "and it is in front");
+    const d = page({ termOk: false }); load(d); withId(d);
+    const dead = await d.term.open("chat", "c2", row);
+    await wait(20);
+    const fresh = await d.term.open("chat", "c2", row);
+    assert.notStrictEqual(fresh.sid, dead.sid);
+    same(d.opens, ["chat:c2", "chat:c2"], "dead tab: the chat is opened again");
+  }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });
 """

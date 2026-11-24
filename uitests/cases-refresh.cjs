@@ -158,6 +158,17 @@ const cases = [
     await page.click('#main [data-openrow]:not([data-openrow="c06"])');
     same(await tabs(), 2, "another chat still gets its own tab");
   } },
+  { name: "Home tab: from a chat it goes back to the project page you came from; from a page it opens Home", async run({ page }) {
+    const view = () => page.evaluate(() => CZ.getView());
+    await page.click('#rail [data-view="alpha-group"]');
+    ok(await page.locator('#main [data-subopen="alpha-api"]').count() === 1, "sub-project row in the page's tree");
+    await page.click('#main [data-openrow]');
+    await page.waitForFunction(() => CZ.getView().startsWith("term:"));
+    await page.click("#tabs .tab.home");
+    same(await view(), "alpha-group", "Home tab returns to the project page");
+    await page.click("#tabs .tab.home");
+    same(await view(), "home", "Home tab from a page opens Home");
+  } },
   { name: "poll: a request made while a scan runs (Needs-row Dismiss) runs once more after it; a timer's does not", async run({ page }) {
     await fakeApp(page);
     const calls = () => page.evaluate(() => window.__calls);

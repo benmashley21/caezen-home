@@ -158,12 +158,19 @@ const cases = [
     await page.keyboard.press("Enter");
     await dialogDone(page);
     const sid = await page.$eval("#tabs .tab[data-sid]", (e) => e.dataset.sid);
-    await page.evaluate((s) => CZ.term.popOut(s), sid);
+    // Pop out asks first: Cancel leaves the tab alone, Pop out goes ahead.
+    // Each pop-out is awaited, so one dialog's close event can't answer the next one.
+    let done = page.evaluate((s) => CZ.term.popOut(s), sid);
+    await page.waitForSelector("#cdlg[open]"); await page.click("#cdlg-cancel"); await done;
+    same(await page.evaluate(() => window.__popped.length), 0, "cancelled pop-out");
+    done = page.evaluate((s) => CZ.term.popOut(s), sid);
+    await page.waitForSelector("#cdlg[open]"); await page.click("#cdlg-ok"); await done;
     same(await page.evaluate(() => window.__popped), [{ key: "mid-site", name: "Keep", options: { model: "haiku", effort: "claude", mode: "acceptEdits" } }], "pop-out");
     await page.evaluate((s) => CZ.term.reopen(s), sid);
     await page.waitForFunction((old) => { const t = document.querySelector("#tabs .tab[data-sid]"); return t && t.dataset.sid !== old; }, sid);
     const again = await page.$eval("#tabs .tab[data-sid]", (e) => e.dataset.sid);
-    await page.evaluate((s) => CZ.term.popOut(s), again);
+    done = page.evaluate((s) => CZ.term.popOut(s), again);
+    await page.waitForSelector("#cdlg[open]"); await page.click("#cdlg-ok"); await done;
     same(await page.evaluate(() => window.__popped[1].options), { model: "haiku", effort: "claude", mode: "acceptEdits" }, "pop-out after the restart");
   } },
   { name: "launch dialog: if the registry data is missing the Name still works and no options are sent", async run({ page }) {

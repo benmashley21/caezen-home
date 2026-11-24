@@ -266,6 +266,10 @@
   async function popOut(sid) {
     const tab = tabs.get(sid);
     if (!tab) return;
+    // Ask first: the pop-out button sits next to Close, and popping out moves the chat out of the app.
+    const ask = CZ.chats && CZ.chats.confirmAction;
+    if (ask && !(await ask("Pop out this chat?",
+      `“${tab.title}” opens in Windows Terminal and closes here.`, "Pop out"))) return;
     let r;
     const chat = chatIdOf(tab);  // a chat tab, or a New chat tab whose chat has begun
     if (chat) {

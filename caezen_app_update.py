@@ -107,6 +107,9 @@ class UpdateActions:
         close = getattr(self, "_close_window", None)
         if close is None:
             return {"ok": False, "message": "Can't restart from here."}
+        # window.destroy skips the closing guard, so check it here: a project move can't stop half-way.
+        if getattr(self, "move_in_flight", lambda: False)():
+            return {"ok": False, "message": "A project move is running. Restart once it has finished."}
         try:
             popen = getattr(self, "_update_popen", None) or subprocess.Popen
             popen(helper_command(os.getpid(), os.getcwd(), [sys.executable, *sys.argv]),

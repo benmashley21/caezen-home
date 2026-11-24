@@ -5,46 +5,9 @@ const fs = require("fs");
 const path = require("path");
 const { notInstalled, playwrightMissing, stripNonCode } = require("./helpers.cjs");
 
-const CUSTOM = ["Zeta Works", "Alpha Group", "Mid Site", "Misc"];
-const AZ = ["Alpha Group", "Mid Site", "Zeta Works", "Misc"];
-// Recent ranks a project by its newest chat, pinned or not: Mid Site 20 min (c06), Zeta Works 4 h (pinned c01), Misc 1 d.
-const RECENT = ["Mid Site", "Zeta Works", "Alpha Group", "Misc"];
-const C06 = '[data-chatmenu="c06"]';
-const C06_TITLE = "Write the release notes";
+const { CUSTOM, AZ, RECENT, C06, C06_TITLE, ok, same, topProjects, menu, focused, toast, sortMode, chatProject, clickItem, openChatMenu, expectOpen, LAST_CHAT, LAST_TITLE } = require("./case-helpers.cjs");
 
-const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
-const same = (got, want, what) => ok(JSON.stringify(got) === JSON.stringify(want), `${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
-
-const topProjects = (page) => page.$$eval("#rail .trow", (rows) =>
-  rows.filter((r) => r.style.getPropertyValue("--d") === "0").map((r) => r.querySelector(".nm").textContent.trim()));
-const menu = (page) => page.evaluate(() => {
-  const m = document.getElementById("menu");
-  const lbl = m.querySelector(".lbl");
-  return { open: !m.hidden, owner: m.dataset.owner || "", label: lbl ? lbl.textContent.trim() : "",
-    items: [...m.querySelectorAll(".ritem")].map((b) => b.textContent.trim()) };
-});
-const focused = (page) => page.evaluate(() => { const a = document.activeElement; return { id: a.id || "", chatmenu: a.dataset ? a.dataset.chatmenu || "" : "" }; });
-const toast = (page) => page.evaluate(() => { const t = document.getElementById("toast"); return t.hidden ? "" : t.textContent; });
-const sortMode = (page) => page.evaluate(() => CZ.getSortMode());
-const chatProject = (page, id) => page.evaluate((i) => CZ.getData().chats.find((c) => c.id === i).project, id);
-// The name dialog is shut AND its New chat call has finished. `dialog.open` goes false inside close(), but the close
-// event (which hands the name on, starts the tab and returns focus) is a later task, so "not open" alone is too early.
-const dialogDone = async (page) => {
-  await page.waitForSelector("#ncdlg:not([open])", { state: "attached" });
-  await page.waitForFunction(() => !CZNewChat.busy());
-};
-const clickItem = (page, label) => page.locator("#menu .ritem", { hasText: label }).first().click();
-const openChatMenu = async (page, sel = C06) => { await page.click(sel); await page.waitForFunction(() => !document.getElementById("menu").hidden); };
-const expectOpen = async (page, owner, label, what) => {
-  const m = await menu(page);
-  ok(m.open && m.owner === owner, `${what}: expected the ${owner} menu open, got ${JSON.stringify(m)}`);
-  if (label) ok(m.label === label, `${what}: expected menu titled "${label}", got "${m.label}"`);
-};
-// A row near the bottom of the list: its ⋯ stays clear of a menu dropped from the header at the top right.
-const LAST_CHAT = '[data-chatmenu="c10"]';
-const LAST_TITLE = "Brainstorm the newsletter";
-
-const cases = [
+const own = [
   { name: "page loads: footer counts the fixture", async run({ page }) {
     const foot = await page.textContent("#foot");
     ok(foot.includes("10 chats") && foot.includes("7 projects"), `footer should say 10 chats, 7 projects; got "${foot}"`);
@@ -233,52 +196,6 @@ const cases = [
     }), [...names.keys()]);
     ok(!bad.length, `these names are undefined or empty on the page: ${bad.map((n) => `${n} (${names.get(n)})`).join(", ")}`);
   } },
-  // Unit cases for the runner's own helpers; they need no page.
-  { name: "settings: the section link for where you are is marked, on click and on scroll", async run({ page }) {
-    await page.click("#gear");
-    await page.waitForSelector(".settings-page .ssec");
-    const current = () => page.$$eval('.snavb[aria-current="true"]', (e) => e.map((x) => x.textContent.trim()));
-    same(await current(), ["General"], "first section at the start");
-    await page.click('[data-sset-nav="notifications"]');
-    same(await current(), ["Notifications"], "after a click");
-    await page.evaluate(() => { document.getElementById("main").scrollTop = 0; document.getElementById("main").dispatchEvent(new Event("scroll")); });
-    await page.waitForTimeout(500);
-    await page.evaluate(() => { document.getElementById("main").dispatchEvent(new Event("scroll")); });
-    same(await current(), ["General"], "after scrolling back to the top");
-    const style = await page.$eval('.snavb[aria-current="true"]', (e) => getComputedStyle(e).fontWeight);
-    ok(Number(style) >= 600, "the current link is bold: " + style);
-  } },
-  { name: "settings: closing the page returns focus to the gear, not the body", async run({ page }) {
-    await page.click("#gear");
-    await page.waitForSelector(".settings-page .ssec");
-    await page.keyboard.press("Escape");
-    same(await page.evaluate(() => document.activeElement.id), "gear", "after Escape");
-    await page.keyboard.press("Control+,");
-    await page.waitForSelector(".settings-page .ssec");
-    await page.click("#gear");
-    same(await page.evaluate(() => document.activeElement.id), "gear", "after the gear");
-  } },
-  { name: "settings: Escape on an open menu closes only the menu and stays on the page", async run({ page }) {
-    await page.click("#gear");
-    await page.waitForSelector(".settings-page .ssec");
-    await page.evaluate(() => { const m = document.getElementById("menu"); m.hidden = false; });
-    await page.keyboard.press("Escape");
-    ok(await page.$eval("#menu", (e) => e.hidden), "menu closed");
-    same(await page.evaluate(() => CZ.getView()), "settings", "still on Settings");
-    await page.keyboard.press("Escape");
-    ok(await page.evaluate(() => CZ.getView()) !== "settings", "a second Escape leaves");
-  } },
-  { name: "settings: the page lists the new-chat naming switch from the registry, and says so when the preview has no data", async run({ page }) {
-    await page.click("#gear");
-    await page.waitForSelector('input[data-setting="ask_chat_name"]');
-    ok(await page.isChecked('input[data-setting="ask_chat_name"]'), "on by default");
-    await page.evaluate(() => { CZ.settings.back(); });
-    await page.addInitScript(() => { delete window.CAEZEN_SNAPSHOT.settings_page; });
-    await page.reload();
-    await page.click("#gear");
-    await page.waitForSelector(".settings-page .err");
-    ok((await page.$eval(".settings-page .err", (e) => e.textContent)).includes("No preview data"), "message");
-  } },
   { name: "usage banner: a page loaded without the usage button does not throw", load: false, async run({ page, url }) {
     await page.route("**/index.html", async (route) => {
       const res = await route.fetch();
@@ -370,19 +287,6 @@ const cases = [
     await page.waitForSelector("#reopenbanner:not([hidden])");
     same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 0, "tabs opened without a click");
   } },
-  { name: "settings: When Caezen Home starts is a labelled three-way choice, Reopen my chats by default, keyboard selectable", async run({ page }) {
-    await page.click("#gear");
-    await page.waitForSelector(".settings-page fieldset.schoice");
-    const group = page.locator("fieldset.schoice", { hasText: "When Caezen Home starts" });
-    ok((await group.locator("legend").textContent()).trim() === "When Caezen Home starts", "legend");
-    same(await group.locator("label").allTextContents().then((a) => a.map((t) => t.trim())), ["Reopen my chats", "Ask me first", "Don't reopen"], "options");
-    same(await group.locator("input:checked").evaluateAll((e) => e.map((x) => x.value)), ["auto"], "default");
-    await page.locator('input[name="set-reopen_mode"][value="auto"]').focus();
-    await page.keyboard.press("ArrowDown");
-    same(await group.locator("input:checked").evaluateAll((e) => e.map((x) => x.value)), ["ask"], "arrow key moves the choice");
-    await page.waitForFunction(() => document.getElementById("set-status").textContent === "Saved");
-    ok(await page.locator('[data-alert-set="reopen_offer"]').count() === 0, "the old checkbox should be gone");
-  } },
   { name: "tab strip: the active tab is scrolled fully into view, clear of the pinned Home and panel toggle", async run({ page }) {
     await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.preview_tabs = Array.from({ length: 8 }, (_, i) => ({ title: "Chat number " + (i + 1) })); });
     await page.reload();
@@ -402,90 +306,6 @@ const cases = [
       ok(c.inBar && c.clearOfPinned && c.topmost, `tab ${n} not fully visible: ${JSON.stringify(c)}`);
     }
   } },
-  { name: "settings: the preview shows the snapshot's reopen_mode as the selected option", async run({ page }) {
-    await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.reopen_mode = "ask"; });
-    await page.reload();
-    await page.click("#gear");
-    await page.waitForSelector(".settings-page fieldset.schoice");
-    same(await page.locator("fieldset.schoice input:checked").evaluateAll((e) => e.map((x) => x.value)), ["ask"], "selected mode");
-  } },
-  { name: "settings: the gear opens the Settings page with its sections listed, focus on the heading, and the gear toggles back", async run({ page }) {
-    await page.click("#rail .ritem >> nth=1");
-    const before = await page.evaluate(() => CZ.getView());
-    await page.click("#gear");
-    await page.waitForSelector(".settings-page .ssec");
-    same(await page.evaluate(() => CZ.getView()), "settings", "view");
-    ok(await page.evaluate(() => document.getElementById("gpop") === null), "the old popover is gone");
-    same(await page.$$eval(".snavb", (e) => e.map((x) => x.textContent.trim())), ["General", "Chats", "Notifications", "Projects & Git", "About"], "sections");
-    same(await page.evaluate(() => document.activeElement.id), "set-h", "focus is on the heading");
-    same(await page.$eval("#gear", (e) => e.getAttribute("aria-pressed")), "true", "gear pressed");
-    await page.click("#gear");
-    same(await page.evaluate(() => CZ.getView()), before, "back to where you were");
-    ok(await page.locator(".settings-page").count() === 0, "page gone");
-  } },
-  { name: "settings: a switch flips and shows Saved; every entry has a visible label and help; the startup row works", async run({ page }) {
-    await page.click("#gear");
-    const box = page.locator('input[data-setting="usage"]');
-    await box.waitFor();
-    ok(await box.isChecked(), "on by default");
-    same(await box.getAttribute("role"), "switch", "role");
-    await page.click('label[for="set-usage"]');
-    ok(!(await box.isChecked()), "off after click");
-    await page.waitForFunction(() => document.getElementById("set-status").textContent === "Saved");
-    const rows = await page.$$eval(".srow[data-setting-row]", (e) => e.map((r) => !!(r.querySelector("label, legend, .slabel") || {}).textContent && !!r.querySelector(".shelp")));
-    ok(rows.length >= 8 && rows.every(Boolean), "rows without label or help: " + JSON.stringify(rows));
-    ok(await page.locator("input[data-setting-startup]").count() === 1, "start with Windows row");
-    await page.locator("input[data-setting-startup]").check();
-    await page.waitForFunction(() => document.getElementById("set-status").textContent === "Saved");
-  } },
-  { name: "settings: the About section shows the version, data folder and log with Open buttons", async run({ page }) {
-    await page.click("#gear");
-    await page.click('[data-sset-nav="about"]');
-    const text = await page.$eval("#set-sec-about", (e) => e.textContent);
-    ok(/Version/.test(text) && /Data folder/.test(text) && /Log file/.test(text), text);
-    same(await page.$$eval("[data-sset-open]", (e) => e.map((x) => x.textContent.trim())), ["Open folder", "Open log"], "buttons");
-    await page.click('[data-sset-open="log"]');
-    await page.waitForFunction(() => document.getElementById("toast").textContent.includes("log"));
-  } },
-  { name: "settings: search filters by label and help, hides empty sections, and says when nothing matches", async run({ page }) {
-    await page.click("#gear");
-    await page.fill("#set-q", "github");
-    same(await page.$$eval(".srow:not([hidden])", (e) => e.map((x) => x.dataset.settingRow)), ["git_fetch"], "rows");
-    same(await page.$$eval(".snavb:not([hidden])", (e) => e.map((x) => x.textContent.trim())), ["Projects & Git"], "nav");
-    await page.fill("#set-q", "zzzz");
-    ok(await page.$eval("#set-none", (e) => !e.hidden && e.textContent.includes("zzzz")), "no-match note");
-    await page.keyboard.press("Escape");  // clears the search first
-    same(await page.evaluate(() => CZ.getView()), "settings", "still on the page");
-    same(await page.$eval("#set-q", (e) => e.value), "", "search cleared");
-    ok(await page.$$eval(".srow:not([hidden])", (e) => e.length >= 8), "all rows back");
-  } },
-  { name: "settings: Escape returns to the previous view and Ctrl+, opens Settings from anywhere", async run({ page }) {
-    await page.keyboard.press("Control+,");
-    await page.waitForSelector(".settings-page .ssec");
-    same(await page.evaluate(() => CZ.getView()), "settings", "ctrl+, opens");
-    await page.keyboard.press("Escape");
-    same(await page.evaluate(() => CZ.getView()), "home", "escape goes back");
-    await page.click("#rail .ritem >> nth=2");
-    const view = await page.evaluate(() => CZ.getView());
-    await page.keyboard.press("Control+,");
-    await page.keyboard.press("Control+,");  // opening twice is harmless
-    await page.keyboard.press("Escape");
-    same(await page.evaluate(() => CZ.getView()), view, "back to the project");
-  } },
-  { name: "settings: usable at 760 and 1600 wide in dark mode, no sideways scroll", async run({ page }) {
-    await page.emulateMedia({ colorScheme: "dark" });
-    await page.click("#gear");
-    await page.waitForSelector(".settings-page .ssec");
-    for (const width of [760, 1600]) {
-      await page.setViewportSize({ width, height: 800 });
-      const o = await page.evaluate(() => {
-        const m = document.getElementById("main");
-        const sw = document.querySelector(".sw").getBoundingClientRect();
-        return { over: m.scrollWidth - m.clientWidth, doc: document.documentElement.scrollWidth - innerWidth, sw: sw.width };
-      });
-      ok(o.over <= 1 && o.doc <= 1 && o.sw > 0, `overflow at ${width}: ${JSON.stringify(o)}`);
-    }
-  } },
   { name: "runner helpers: stripNonCode keeps ${} code, blanks comments, strings, regexes and template text", load: false, async run() {
     const src = ["// CZLine", "/* CZBlock */", 'const a = "CZStr"; const b = \'CZStr2\';', "const t = `CZText ${CZKept} CZText2 ${f({ x: CZNested })} CZEnd`;",
       "const r = /[\"'] CZRegex/; const q = 1 / 2; CZAfter();"].join("\n");
@@ -493,136 +313,6 @@ const cases = [
     same(found, ["CZKept", "CZNested", "CZAfter"], "identifiers left after stripping");
     same(stripNonCode(src).split("\n").length, src.split("\n").length, "line count");
   } },
-  // ----- naming a new chat -----
-  { name: "new chat: the project page button asks for a name; Enter starts a tab titled with it", async run({ page }) {
-    await page.click('#rail [data-view="mid-site"]');
-    await page.click('#main [data-new="mid-site"]');
-    await page.waitForSelector("#ncdlg[open]");
-    same(await page.textContent("#nc-title"), "New chat in Mid Site", "dialog title");
-    ok(await page.$eval("#nc-name", (e) => e === document.activeElement), "the Name field is focused");
-    same(await page.getAttribute("#nc-name", "placeholder"), "What's this chat about?", "placeholder");
-    same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 0, "no tab before Start");
-    await page.keyboard.type("  Tidy   the docs ");
-    await page.keyboard.press("Enter");
-    await dialogDone(page);
-    same(await page.$$eval("#tabs .tab[data-sid] .tt", (e) => e.map((x) => x.textContent.trim())), ["Tidy the docs"], "tab title is the name");
-  } },
-  { name: "new chat: the dialog reads closed before its chat starts, so cases wait on dialogDone, not on the dialog alone", async run({ page }) {
-    await page.click('#rail [data-view="mid-site"]');
-    await page.click('#main [data-new="mid-site"]');
-    await page.waitForSelector("#ncdlg[open]");
-    await page.keyboard.type("order");
-    // close() clears `open` at once, but the close event that starts the tab is a later task: this is the window that
-    // made the case above flaky when it only waited for "#ncdlg:not([open])".
-    const right = await page.evaluate(() => {
-      document.getElementById("ncdlg").close("ok");
-      return { open: document.getElementById("ncdlg").open, tabs: document.querySelectorAll("#tabs .tab[data-sid]").length, busy: CZNewChat.busy() };
-    });
-    same(right, { open: false, tabs: 0, busy: true }, "straight after close()");
-    await dialogDone(page);
-    same(await page.$$eval("#tabs .tab[data-sid] .tt", (e) => e.map((x) => x.textContent.trim())), ["order"], "tab once done");
-    ok(!(await page.evaluate(() => CZNewChat.busy())), "not busy once done");
-  } },
-  { name: "new chat: Escape and Cancel start nothing", async run({ page }) {
-    await page.click('#rail [data-view="mid-site"]');
-    await page.click('#main [data-new="mid-site"]');
-    await page.waitForSelector("#ncdlg[open]");
-    await page.keyboard.type("never started");
-    await page.keyboard.press("Escape");
-    await dialogDone(page);
-    await page.click('#main [data-new="mid-site"]');
-    await page.waitForSelector("#ncdlg[open]");
-    same(await page.inputValue("#nc-name"), "", "the field is cleared on reopening");
-    await page.click("#nc-cancel");
-    await dialogDone(page);
-    same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 0, "tabs after Escape and Cancel");
-  } },
-  { name: "new chat: an empty name or Skip starts the chat unnamed (tab titled with the project)", async run({ page }) {
-    await page.click('#rail [data-view="mid-site"]');
-    await page.click('#main [data-new="mid-site"]');
-    await page.waitForSelector("#ncdlg[open]");
-    await page.click("#nc-start");
-    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 1);
-    await page.evaluate(() => { CZ.setView("mid-site"); CZ.render(); });
-    await page.click('#main [data-new="mid-site"]');
-    await page.waitForSelector("#ncdlg[open]");
-    await page.keyboard.type("typed but skipped");
-    await page.click("#nc-skip");
-    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 2);
-    same(await page.$$eval("#tabs .tab[data-sid] .tt", (e) => e.map((x) => x.textContent.trim())), ["Mid Site", "Mid Site"], "tab titles");
-  } },
-  { name: "new chat: the title-bar button, Ctrl+N and the Home picker all ask for a name", async run({ page }) {
-    await page.click('#rail [data-view="mid-site"]');
-    await page.click("#newchat");
-    await page.waitForSelector("#ncdlg[open]");
-    await page.keyboard.type("from the title bar"); await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 1);
-    await page.keyboard.press("Control+n");
-    await page.waitForSelector("#ncdlg[open]");
-    await page.keyboard.type("from Ctrl+N"); await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 2);
-    await page.evaluate(() => { CZ.setView("home"); CZ.render(); });
-    await page.click("#newchat");
-    await expectOpen(page, "app", "New chat in…", "New chat picker from Home");
-    await clickItem(page, "Zeta Works");
-    await page.waitForSelector("#ncdlg[open]");
-    same(await page.textContent("#nc-title"), "New chat in Zeta Works", "dialog title from the picker");
-    await page.keyboard.type("from the picker"); await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 3);
-    same(await page.$$eval("#tabs .tab[data-sid] .tt", (e) => e.map((x) => x.textContent.trim())),
-      ["from the title bar", "from Ctrl+N", "from the picker"], "tab titles");
-  } },
-  { name: "new chat: with ask_chat_name off there is no dialog and the chat starts at once", async run({ page }) {
-    await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.ask_chat_name = false; });
-    await page.reload();
-    await page.click('#rail [data-view="mid-site"]');
-    await page.click('#main [data-new="mid-site"]');
-    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 1);
-    ok(await page.$eval("#ncdlg", (e) => !e.open), "the dialog opened with the setting off");
-    same(await page.$eval("#tabs .tab[data-sid] .tt", (e) => e.textContent.trim()), "Mid Site", "tab title");
-  } },
-  { name: "new chat: Ctrl+N while the dialog is open changes nothing; Enter starts exactly one chat with the typed name", async run({ page }) {
-    await page.click('#rail [data-view="mid-site"]');
-    await page.click('#main [data-new="mid-site"]');
-    await page.waitForSelector("#ncdlg[open]");
-    await page.keyboard.type("keep me");
-    await page.keyboard.press("Control+n");
-    same(await page.inputValue("#nc-name"), "keep me", "typed name after Ctrl+N");
-    await page.keyboard.press("Enter");
-    await dialogDone(page);
-    same(await page.$$eval("#tabs .tab[data-sid] .tt", (e) => e.map((x) => x.textContent.trim())), ["keep me"], "tabs");
-  } },
-  { name: "new chat: two quick clicks on New chat open one dialog and start one chat", async run({ page }) {
-    await page.click('#rail [data-view="mid-site"]');
-    await page.evaluate(() => { const b = document.querySelector('#main [data-new="mid-site"]'); b.click(); b.click(); });
-    await page.waitForSelector("#ncdlg[open]");
-    await page.keyboard.type("once"); await page.keyboard.press("Enter");
-    await dialogDone(page);
-    same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 1, "tabs");
-  } },
-  { name: "new chat: Cancel and Escape give focus back to where it was", async run({ page }) {
-    await page.click('#rail [data-view="mid-site"]');
-    await page.focus('#main [data-new="mid-site"]');
-    await page.keyboard.press("Enter");
-    await page.waitForSelector("#ncdlg[open]");
-    await page.keyboard.press("Escape");
-    await dialogDone(page);
-    ok(await page.evaluate(() => document.activeElement.dataset.new === "mid-site"), "focus is back on the New chat button after Escape");
-  } },
-  { name: "new chat: turning the Settings switch off stops the dialog (the page's own toggle, not a snapshot edit)", async run({ page }) {
-    await page.click("#gear");
-    await page.waitForSelector('input[data-setting="ask_chat_name"]');
-    await page.uncheck('input[data-setting="ask_chat_name"]');
-    await page.waitForFunction(() => window.CAEZEN_SNAPSHOT.ask_chat_name === false);
-    await page.evaluate(() => { CZ.settings.back(); CZ.setView("mid-site"); CZ.render(); });
-    await page.click('#main [data-new="mid-site"]');
-    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 1);
-    ok(await page.$eval("#ncdlg", (e) => !e.open), "the dialog opened with the Settings switch off");
-  } },
-  { name: "new chat: the quick-task box starts its job without asking for a name", load: true, async run({ page }) {
-    ok((await page.evaluate(() => CZNewChat && true)), "CZNewChat is defined");
-    const src = fs.readFileSync(path.join(__dirname, "..", "ui", "tasks.js"), "utf8");
-    ok(!/CZNewChat/.test(src), "tasks.js must not route through the name dialog");
-  } },
 ];
-module.exports = cases;
+
+module.exports = [...own, ...require("./cases-settings.cjs"), ...require("./cases-newchat.cjs")];

@@ -66,7 +66,7 @@ const cases = [
     await page.reload();
     await page.click("#gear");
     await page.waitForSelector(".settings-page fieldset.schoice");
-    same(await page.locator("fieldset.schoice input:checked").evaluateAll((e) => e.map((x) => x.value)), ["ask"], "selected mode");
+    same(await page.locator('input[name="set-reopen_mode"]:checked').evaluateAll((e) => e.map((x) => x.value)), ["ask"], "selected mode");
   } },
   { name: "settings: the gear opens the Settings page with its sections listed, focus on the heading, and the gear toggles back", async run({ page }) {
     await page.click("#rail .ritem >> nth=1");
@@ -84,11 +84,11 @@ const cases = [
   } },
   { name: "settings: a switch flips and shows Saved; every entry has a visible label and help; the startup row works", async run({ page }) {
     await page.click("#gear");
-    const box = page.locator('input[data-setting="usage"]');
+    const box = page.locator('input[data-setting="needs_input"]');
     await box.waitFor();
     ok(await box.isChecked(), "on by default");
     same(await box.getAttribute("role"), "switch", "role");
-    await page.click('label[for="set-usage"]');
+    await page.click('label[for="set-needs_input"]');
     ok(!(await box.isChecked()), "off after click");
     await page.waitForFunction(() => document.getElementById("set-status").textContent === "Saved");
     const rows = await page.$$eval(".srow[data-setting-row]", (e) => e.map((r) => !!(r.querySelector("label, legend, .slabel") || {}).textContent && !!r.querySelector(".shelp")));
@@ -109,7 +109,7 @@ const cases = [
   { name: "settings: search filters by label and help, hides empty sections, and says when nothing matches", async run({ page }) {
     await page.click("#gear");
     await page.fill("#set-q", "github");
-    same(await page.$$eval(".srow:not([hidden])", (e) => e.map((x) => x.dataset.settingRow)), ["git_fetch"], "rows");
+    same(await page.$$eval(".srow:not([hidden])", (e) => e.map((x) => x.dataset.settingRow)), ["git_fetch_every"], "rows");
     same(await page.$$eval(".snavb:not([hidden])", (e) => e.map((x) => x.textContent.trim())), ["Projects & Git"], "nav");
     await page.fill("#set-q", "zzzz");
     ok(await page.$eval("#set-none", (e) => !e.hidden && e.textContent.includes("zzzz")), "no-match note");

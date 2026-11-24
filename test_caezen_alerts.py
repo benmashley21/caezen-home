@@ -217,15 +217,15 @@ def test_a_bar_without_a_number_is_skipped():
 
 def test_missing_settings_file_gives_the_defaults(tmp_path):
     assert load_settings(tmp_path / "settings.json") == DEFAULT_SETTINGS
-    assert DEFAULT_SETTINGS == {"needs_input": True, "finished": True, "usage": True, "git_fetch": True, "reopen_mode": "auto", "ask_chat_name": True}
+    assert DEFAULT_SETTINGS == {"needs_input": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True}
 
 
 def test_settings_round_trip_through_the_file(tmp_path):
     path = tmp_path / "settings.json"
-    save_settings(path, {"needs_input": False, "finished": True, "usage": False})
+    save_settings(path, {"needs_input": False, "finished": True, "usage_alerts": "off"})
 
-    assert load_settings(path) == {"needs_input": False, "finished": True, "usage": False, "git_fetch": True, "reopen_mode": "auto", "ask_chat_name": True}
-    assert json.loads(path.read_text(encoding="utf-8"))["usage"] is False
+    assert load_settings(path) == {**DEFAULT_SETTINGS, "needs_input": False, "usage_alerts": "off"}
+    assert json.loads(path.read_text(encoding="utf-8"))["usage_alerts"] == "off"
 
 
 def test_a_broken_settings_file_falls_back_to_the_defaults_and_unknown_keys_are_dropped(tmp_path):
@@ -233,8 +233,8 @@ def test_a_broken_settings_file_falls_back_to_the_defaults_and_unknown_keys_are_
     path.write_text("{not json", encoding="utf-8")
     assert load_settings(path) == DEFAULT_SETTINGS
 
-    path.write_text(json.dumps({"usage": False, "rm -rf": True, "finished": "yes"}), encoding="utf-8")
-    assert load_settings(path) == {**DEFAULT_SETTINGS, "usage": False}
+    path.write_text(json.dumps({"usage_alerts": "90", "rm -rf": True, "finished": "yes"}), encoding="utf-8")
+    assert load_settings(path) == {**DEFAULT_SETTINGS, "usage_alerts": "90"}
 
 
 # ----- the poller: loaders in, toasts out -----
@@ -338,7 +338,7 @@ def test_a_failed_claude_listing_changes_nothing_and_usage_is_still_checked(tmp_
 
 def test_usage_toasts_respect_the_usage_setting_and_stamp_the_last_alert(tmp_path):
     windows = [{"key": "five_hour", "label": "Session (5h)", "utilization": 10, "resets_at": "r"}]
-    alerts, toasts = make_alerts(tmp_path, FakeLive(None), windows=windows, settings={"usage": False})
+    alerts, toasts = make_alerts(tmp_path, FakeLive(None), windows=windows, settings={"usage_alerts": "off"})
     alerts.tick()
     windows[0]["utilization"] = 96
 
@@ -348,11 +348,69 @@ def test_usage_toasts_respect_the_usage_setting_and_stamp_the_last_alert(tmp_pat
     assert alerts.usage_alert_at() == 1_000_000
 
 
+def _usage_toasts(tmp_path, usage_alerts, utils):
+    windows = [{"key": "five_hour", "label": "Session (5h)", "utilization": 10, "resets_at": "r"}]
+    alerts, toasts = make_alerts(tmp_path, FakeLive(None), windows=windows, settings={"usage_alerts": usage_alerts})
+    alerts.tick()
+    for util in utils:
+        windows[0]["utilization"] = util
+        alerts.tick()
+    return [t[0].rsplit(" ", 1)[1] for t in toasts.toasts]
+
+
+def test_each_usage_level_choice_toasts_at_its_own_thresholds(tmp_path):
+    ramp = [65, 72, 85, 91, 96]
+    assert _usage_toasts(tmp_path, "off", ramp) == []
+    assert _usage_toasts(tmp_path, "90", ramp) == ["90%"]
+    assert _usage_toasts(tmp_path, "80-95", ramp) == ["80%", "95%"]
+    assert _usage_toasts(tmp_path, "70-90", ramp) == ["70%", "90%"]
+    assert _usage_toasts(tmp_path, "90", [89, 90]) == ["90%"]  # the line itself counts
+    assert _usage_toasts(tmp_path, "70-90", [96]) == ["90%"]  # one jump over both: one toast, the higher line
+
+
+def test_the_usage_level_is_read_live_and_off_still_stamps_the_pulse(tmp_path):
+    windows = [{"key": "five_hour", "label": "Session (5h)", "utilization": 10, "resets_at": "r"}]
+    alerts, toasts = make_alerts(tmp_path, FakeLive(None), windows=windows, settings={"usage_alerts": "off"})
+    alerts.tick()
+    windows[0]["utilization"] = 85
+    alerts.tick()
+    assert toasts.toasts == [] and alerts.usage_alert_at() == 1_000_000
+    alerts.save({"usage_alerts": "90"})  # no restart
+    windows[0]["utilization"] = 91
+    alerts.tick()
+    assert [t[0] for t in toasts.toasts] == ["Caezen Home · Usage 90%"]
+
+
+def test_old_usage_and_git_fetch_switches_migrate_to_the_choices(tmp_path):
+    path = tmp_path / "settings.json"
+    for text, usage, fetch in [('{"usage": false, "git_fetch": false}', "off", "off"), ('{"usage": true, "git_fetch": true}', "80-95", "15"),
+                               ('{"usage": false}', "off", "15"), ('{}', "80-95", "15"),
+                               ('{"usage": false, "usage_alerts": "90", "git_fetch": false, "git_fetch_every": "60"}', "90", "60"),
+                               ('{"usage": "no", "git_fetch": 0, "usage_alerts": "85"}', "80-95", "15")]:
+        path.write_text(text, encoding="utf-8")
+        got = load_settings(path)
+        assert (got["usage_alerts"], got["git_fetch_every"]) == (usage, fetch), text
+        assert "usage" not in got and "git_fetch" not in got
+
+
+def test_a_migrated_choice_survives_a_save_and_unknown_keys_are_kept(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text('{"usage": false, "git_fetch": false, "from_a_newer_build": 7}', encoding="utf-8")
+    alerts, _ = make_alerts(tmp_path, FakeLive(None))
+    saved = alerts.save({"finished": False})
+    assert saved["usage_alerts"] == "off" and saved["git_fetch_every"] == "off"
+    on_disk = json.loads(path.read_text(encoding="utf-8"))
+    assert on_disk["usage_alerts"] == "off" and on_disk["git_fetch_every"] == "off" and on_disk["from_a_newer_build"] == 7
+    assert load_settings(path)["usage_alerts"] == "off"  # and the old keys left in the file can't undo a later choice
+    alerts.save({"usage_alerts": "70-90"})
+    assert load_settings(path)["usage_alerts"] == "70-90"
+
+
 def test_settings_saved_through_the_poller_are_read_back(tmp_path):
     alerts, _ = make_alerts(tmp_path, FakeLive(None))
 
     assert alerts.save({"finished": False})["finished"] is False
-    assert alerts.settings() == {"needs_input": True, "finished": False, "usage": True, "git_fetch": True, "reopen_mode": "auto", "ask_chat_name": True}
+    assert alerts.settings() == {**DEFAULT_SETTINGS, "finished": False}
 
 
 def test_dismissing_a_finished_chat_removes_it_from_the_board(tmp_path):

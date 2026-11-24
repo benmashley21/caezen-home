@@ -18,7 +18,8 @@ from caezen_settings import DEFAULT_SETTINGS, REOPEN_MODES, STORED, entry, valid
 log = logging.getLogger("caezen_alerts")
 NEEDS_STATES = ("blocked", "needs-input")
 DAY_SECONDS = 24 * 60 * 60
-USAGE_THRESHOLDS = (80, 95)
+USAGE_LEVELS = {"off": (), "90": (90,), "80-95": (80, 95), "70-90": (70, 90)}  # usage_alerts value -> percentages
+USAGE_THRESHOLDS = USAGE_LEVELS["80-95"]  # what the bars are tracked against while alerts are off (the pulse still shows)
 
 
 @dataclass(frozen=True)
@@ -116,7 +117,7 @@ class UsageWatch:
         self._sent = set()  # (window key, resets_at, threshold)
         self._baselined = False
 
-    def observe(self, windows: list) -> list:
+    def observe(self, windows: list, thresholds=USAGE_THRESHOLDS) -> list:
         events = []
         keys = set()
         for w in windows:
@@ -125,7 +126,7 @@ class UsageWatch:
                 continue
             key = (w.get("key"), w.get("resets_at") or "")
             keys.add(key)
-            crossed = [t for t in USAGE_THRESHOLDS if util >= t and (*key, t) not in self._sent]
+            crossed = [t for t in thresholds if util >= t and (*key, t) not in self._sent]
             for t in crossed:
                 self._sent.add((*key, t))
             if crossed and self._baselined:
@@ -147,6 +148,9 @@ def load_settings(path: Path) -> dict:
                 settings[e["key"]] = data[e["key"]]
         if not valid(entry("reopen_mode"), data.get("reopen_mode")) and data.get("reopen_offer") is False:
             settings["reopen_mode"] = "off"  # the checkbox this setting replaced: its "off" still means off
+        for key, old, on in (("usage_alerts", "usage", "80-95"), ("git_fetch_every", "git_fetch", "15")):
+            if not valid(entry(key), data.get(key)) and isinstance(data.get(old), bool):
+                settings[key] = on if data[old] else "off"  # the switch this choice replaced: off stays off, on is the old level
     return settings
 
 
@@ -236,10 +240,11 @@ class Alerts:
     def _tick_usage(self) -> None:
         windows = self._usage_windows()
         with self._lock:
-            events = self._usage.observe(windows)
+            levels = USAGE_LEVELS[self.settings()["usage_alerts"]]  # read live: a change applies at the next poll
+            events = self._usage.observe(windows, levels or USAGE_THRESHOLDS)
             if events:
                 self._usage_at = self._now()
-        if not events or not self.settings()["usage"]:
+        if not events or not levels:
             return
         for event in events:
             self._notify(f"Caezen Home · Usage {event.threshold}%",

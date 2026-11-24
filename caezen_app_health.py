@@ -5,11 +5,16 @@ Uses Api's _health, _git and _alert_settings, so it does not import caezen_app, 
 """
 
 
+from caezen_settings import DEFAULT_SETTINGS
+
+
 class HealthActions:
     def _health_facts(self, p) -> dict:
         if not p.path:
             return {}  # a group has no folder to check
         return self._health.peek(p.path, self._git.peek(p.path))
 
-    def _git_fetch_on(self) -> bool:
-        return bool(self._alert_settings().get("git_fetch", True))
+    def _git_fetch_every(self) -> int:
+        """Seconds between background fetches of one repo, from the Settings page choice; 0 means never."""
+        value = self._alert_settings().get("git_fetch_every", DEFAULT_SETTINGS["git_fetch_every"])
+        return 0 if value == "off" else int(value) * 60

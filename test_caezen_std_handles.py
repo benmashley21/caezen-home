@@ -26,6 +26,7 @@ from test_caezen_scan_failure import failed_chats, failed_live, good
 
 HERE = Path(__file__).resolve().parent
 DEVNULL = subprocess.DEVNULL
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # the app has no console: a console program would flash one up
 
 
 class Recorder:
@@ -40,6 +41,7 @@ class Recorder:
         assert len(self.calls) >= n, "the code under test started nothing"
         for argv, kw in self.calls:
             assert kw.get("stdin") is DEVNULL, f"{argv[:3]} was started without stdin=DEVNULL: {sorted(kw)}"
+            assert kw.get("creationflags") == NO_WINDOW, f"{argv[:3]} was started without CREATE_NO_WINDOW: {sorted(kw)}"
 
 
 def test_chat_list_and_live_scans_do_not_share_the_apps_stdin():
@@ -94,7 +96,7 @@ def _source_files():
 
 
 def test_every_direct_subprocess_call_in_the_app_hides_stdin():
-    """run/check_output/call need stdin= (or **QUIET / **GIT_QUIET, which carry it). Popen with no handles at all is safe
+    """run/check_output/call need stdin= and creationflags= (or **QUIET / **GIT_QUIET, which carry both). Popen with no handles at all is safe
     (the child just gets none), but one that sets stdin must set stdout and stderr too: a half-set Popen still duplicates the
     app's own stdout or stderr."""
     bad = []
@@ -106,7 +108,7 @@ def test_every_direct_subprocess_call_in_the_app_hides_stdin():
             keys = {k.arg for k in node.keywords if k.arg}
             spread = {k.value.id for k in node.keywords if k.arg is None and isinstance(k.value, ast.Name)}
             where = f"{path.name}:{node.lineno} subprocess.{node.func.attr}"
-            if node.func.attr in RUNNERS and "stdin" not in keys and not spread & {"QUIET", "GIT_QUIET"}:
+            if node.func.attr in RUNNERS and not {"stdin", "creationflags"} <= keys and not spread & {"QUIET", "GIT_QUIET"}:
                 bad.append(where)
             if node.func.attr == "Popen" and keys & {"stdin", "stdout", "stderr"} and not {"stdin", "stdout", "stderr"} <= keys:
                 bad.append(where + " sets only some of stdin/stdout/stderr")

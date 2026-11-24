@@ -16,7 +16,7 @@
     const shown = under.filter((g) => g.list.length);
     if (!shown.length) return rows(cs, (c) => c.project !== p.key);
     return `<div class="pgroups">${own.length ? rows(own, (c) => c.project !== p.key) : ""}${shown.map(({ k, list }) =>
-      `<h4 class="grp-h"><button class="grp-link" type="button" data-view="${k.key}" style="--c:${k.color}" title="Open ${esc(k.name)}"><i></i>${esc(k.name)}</button><span class="ct">${list.length}</span></h4>` +
+      `<h4 class="grp-h"><button class="grp-link" type="button" data-view="${k.key}" data-grp="${k.key}" style="--c:${k.color}" title="Open ${esc(k.name)}"><i></i><span class="nm">${esc(k.name)}</span></button><span class="ct">${list.length}</span></h4>` +
       rows(list, (c) => c.project !== k.key)).join("")}</div>`;
   }
 

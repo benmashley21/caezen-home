@@ -22,6 +22,18 @@ async function openMoveList(page) {
 const rows = (page) => page.$$eval("#menu .ritem", (els) => els.map((e) => ({
   name: e.querySelector(".nm").textContent.trim(), indent: parseInt(e.style.paddingLeft, 10), current: e.getAttribute("aria-disabled") === "true" })));
 
+// The Move list for chat `id` (from its project's page) as rows, then closed again.
+const listFor = async (page, id, key) => {
+  await page.click(`#rail [data-view="${key}"]`);
+  await openChatMenu(page, `[data-chatmenu="${id}"]`);
+  await clickItem(page, "Move…");
+  await expectOpen(page, "chat", "Move to project", "Move list");
+  const r = await rows(page);
+  await page.keyboard.press("Escape");
+  return r;
+};
+const CHAT_OF = { "Zeta Works": ["c01", "zeta-works"], "Mid Site": ["c02", "mid-site"], Misc: ["c07", "misc"], "Old Stuff": ["c09", "old-stuff"], "Alpha API": ["c11", "alpha-api"], "Alpha Web": ["c05", "alpha-web"] };
+
 module.exports = [
   { name: "move list: a parent project's own row stays, with its sub-projects under it", async run({ page }) {
     await openMoveList(page);
@@ -42,6 +54,35 @@ module.exports = [
     await page.waitForFunction(() => CZ.getData().chats.find((c) => c.id === "c04").project === "alpha-web");
     same(await chatProject(page, "c04"), "alpha-web", "project after picking Alpha Web");
   } },
+  { name: "move list: the current row is marked, and stays in its place, when its project is first or last in the list", async run({ page }) {
+    const [id0, key0] = CHAT_OF["Zeta Works"];
+    const base = await listFor(page, id0, key0);
+    const first = base[0].name, last = base[base.length - 1].name;
+    ok(CHAT_OF[first] && CHAT_OF[last] && first !== last, `first/last rows not in the fixture map: ${first}, ${last}`);
+    for (const [name, at] of [[first, 0], [last, base.length - 1]]) {
+      const [id, key] = CHAT_OF[name];
+      const r = await listFor(page, id, key);
+      same(r.length, base.length, `rows in the list for ${name}`);
+      same(r.filter((x) => x.current).map((x) => x.name), [name], `current row for a chat in ${name}`);
+      same(r.findIndex((x) => x.current), at, `position of the current row (${name})`);
+    }
+  } },
+  { name: "keyboard: Enter on a row's ⋯ button opens its menu, not the chat; Enter on the row opens the chat; Move… then Enter picks a project", async run({ page }) {
+    await page.click('#rail [data-view="alpha-group"]');
+    await page.focus(C04);
+    await page.keyboard.press("Enter");
+    await expectOpen(page, "chat", null, "menu after Enter on ⋯");
+    ok((await menu(page)).open, "Enter on the ⋯ button did not open the menu");
+    same(await page.locator("[data-close-tab]").count(), 0, "tabs opened by Enter on the ⋯ button");
+    await clickItem(page, "Move…");
+    await page.waitForSelector("#menu .ritem");
+    await page.locator("#menu .ritem", { hasText: "Alpha Web" }).focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => CZ.getData().chats.find((c) => c.id === "c04").project === "alpha-web");
+    await page.focus('#main [data-openrow="c05"]');
+    await page.keyboard.press("Enter");
+    await page.waitForSelector("[data-close-tab]");
+  } },
   { name: "move list: arrow keys skip the current project's row", async run({ page }) {
     await openMoveList(page);
     const first = await page.evaluate(() => document.activeElement.querySelector(".nm").textContent.trim());
@@ -58,6 +99,27 @@ module.exports = [
     await page.click('#rail [data-view="alpha-group"]');
     same(await groups(page), [["c04"], "# Alpha API", ["c11"], "# Alpha Web", ["c05"]], "the Alpha Group page");
     same(await page.locator("#main [data-openrow]").count(), 3, "chat rows: the subtree is still all listed");
+  } },
+  { name: "parent page: no chats of its own means no leading list, the first thing is a heading", async run({ page }) {
+    await page.click('#rail [data-view="alpha-group"]');
+    same(await groups(page), ["# Alpha API", ["c04", "c11"], "# Alpha Web", ["c05"]], "the Alpha Group page, nothing in the parent itself");
+  } },
+  { name: "parent page: a redraw from the poll keeps focus on the sub-project heading, not the card's Open button", async run({ page }) {
+    await page.click('#rail [data-view="alpha-group"]');
+    const head = '#main .grp-h [data-view="alpha-web"]';
+    await page.evaluate(() => {
+      window.pywebview = { api: new Proxy({}, { get: (_, n) => async () => {
+        if (n !== "poll_data") return null;
+        return window.__poll;
+      } }) };
+      const d = JSON.parse(JSON.stringify(CZ.getData()));
+      d.chats.unshift({ id: "c98", title: "Poll-made chat", mtime: d.now, msgs: 1, cwd: "C:/Fixture", project: "alpha-web", pinned: false, archived: false, job: null });
+      window.__poll = d;
+    });
+    await page.focus(head);
+    await page.evaluate(() => CZ.live.pollNow());
+    await page.waitForSelector('#main [data-openrow="c98"]');
+    same(await page.evaluate(() => !!document.activeElement.closest(".grp-h") && document.activeElement.dataset.grp), "alpha-web", "focused element after the redraw");
   } },
   { name: "parent page: moving a chat into a sub-project takes it out of the parent's own list, and the toast names the target", async run({ page }) {
     await page.evaluate(() => { CZ.getData().chats.find((c) => c.id === "c04").project = "alpha-group"; CZ.render(); });

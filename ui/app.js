@@ -25,14 +25,14 @@ const CZ = (() => {
   // Collapse all folds every project that has sub-projects; Expand all opens them all.
   function setFolds(collapse) {
     collapsed.clear();
-    CZSort.foldState(data.projects, collapse).forEach((k) => collapsed.add(k));
+    [...CZSort.foldState(data.projects, collapse), ...CZRailChats.foldKeys(data.projects, collapse)].forEach((k) => collapsed.add(k));
     saveCollapsed();
     renderRail();
   }
   const isApp = () => !!(window.pywebview && window.pywebview.api);
   const preview = (msg) => ({ ok: true, message: msg + " (preview: the app will do this)" });
   const api = {
-    get: async () => isApp() ? window.pywebview.api.get_data() : sampleGit(window.CAEZEN_SNAPSHOT),
+    get: async () => isApp() ? window.pywebview.api.get_data() : CZPreview.sampleGit(window.CAEZEN_SNAPSHOT),
     open: async (c) => isApp() ? window.pywebview.api.open_chat(c.id) : preview(`Opening “${c.title}” in a Windows Terminal tab`),
     newChat: async (p, name, options) => isApp() ? window.pywebview.api.new_chat(p.key, name || "", options || null) : preview(`Starting a new ${p.name} chat in ${p.path}`),
     folder: async (p) => isApp() ? window.pywebview.api.open_folder(p.key) : preview(`Opening ${p.path} in Explorer`),
@@ -40,56 +40,11 @@ const CZ = (() => {
       if (isApp()) return window.pywebview.api.move_chat(c.id, p.key);
       c.project = p.key; return { ok: true, message: `Moved “${c.title}” to ${p.name}`, data };
     },
-    refresh: async () => isApp() ? window.pywebview.api.refresh() : sampleGit(window.CAEZEN_SNAPSHOT),
+    refresh: async () => isApp() ? window.pywebview.api.refresh() : CZPreview.sampleGit(window.CAEZEN_SNAPSHOT),
     reorder: async (key, before) => isApp() ? window.pywebview.api.reorder_project(key, before || "") : preview("Moved project (preview: the app keeps the order)"),
-    projectGit: async (p) => isApp() ? window.pywebview.api.project_git(p.key) : previewGit(p),
+    projectGit: async (p) => isApp() ? window.pywebview.api.project_git(p.key) : CZPreview.previewGit(p),
     openUrl: async (url) => isApp() ? window.pywebview.api.open_url(url) : preview(`Opening ${url} in your browser`),
   };
-
-  // Preview only: sample repo facts, so the Git lines show without the app.
-  const SAMPLE_GIT = { is_repo: true, toplevel: "(preview)", branch: "main", host: "github.com", owner: "benmashley21", repo: "sample-repo", web_url: "https://github.com/benmashley21/sample-repo", visibility: "PRIVATE", remote_display: "https://github.com/benmashley21/sample-repo.git" };
-  // Preview only: sample pinned, archived and finished-background chats, so those views render without the app.
-  function sampleStates(d) {
-    if (d.chats.some((c) => c.pinned !== undefined)) return;
-    d.chats.forEach((c) => Object.assign(c, { pinned: false, archived: false, job: null }));
-    if (d.chats[0]) d.chats[0].pinned = true;
-    if (d.chats[1]) d.chats[1].archived = true;
-    if (d.chats[2]) d.chats[2].job = { id: "9fc45b77", status: "", state: "done" };
-  }
-  const sampleGit = (d) => {
-    if (!d) return d;
-    sampleStates(d);
-    relink(d);
-    d.projects.forEach((p) => { if (!p.misc && !p.is_group && !p.git) p.git = SAMPLE_GIT; });
-    const withAgents = d.projects.find((p) => p.path && !p.misc && !p.is_group); // preview: agents.js samples this one
-    d.projects.forEach((p) => { p.agent_count = p === withAgents ? 2 : 0; });
-    return d;
-  };
-  const previewGit = (p) => ({ ok: true, message: "", git: p.misc || p.is_group ? { is_repo: false } : SAMPLE_GIT });
-
-  // Preview only: the app computes these tree fields in Python, so sample data gets them here.
-  function relink(d) {
-    const by = Object.fromEntries(d.projects.map((p) => [p.key, p]));
-    const above = (p) => {
-      const out = [];
-      for (let cur = by[p.parent]; cur && !out.includes(cur.key); cur = by[cur.parent]) out.push(cur.key);
-      return out;
-    };
-    const ups = Object.fromEntries(d.projects.map((p) => [p.key, above(p)]));
-    d.projects.forEach((p) => {
-      p.parent = p.parent || "";
-      p.is_group = !p.path;
-      p.depth = ups[p.key].length;
-      p.children = d.projects.filter((c) => c.parent === p.key).map((c) => c.key);
-      p.hidden = !!p.archived || ups[p.key].some((k) => !!by[k].archived);
-    });
-    d.projects.forEach((p) => {
-      const inside = d.projects.filter((c) => ups[c.key].includes(p.key));
-      p.total_chats = d.chats.filter((c) => !c.archived && (c.project === p.key || inside.some((k) => k.key === c.project))).length;
-      p.total_memory = (p.memory_count || 0) + inside.reduce((n, c) => n + (c.memory_count || 0), 0);
-    });
-    return d;
-  }
 
   function ago(ms) {
     const m = Math.max(0, (data.now - ms) / 60000);
@@ -494,7 +449,7 @@ const CZ = (() => {
     setData: (d) => { data = d; },
     getView: () => view,
     setView: (v) => { view = v; },
-    tree: { byKey, childrenOf, subtreeKeys, flatten, relink },
+    tree: { byKey, childrenOf, subtreeKeys, flatten, relink: CZPreview.relink },
   };
 })();
 window.CZ = CZ;

@@ -57,7 +57,9 @@ const CZRailChats = (() => {
     try { r = await save(now); } catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
     if (!r || !r.ok) { override = was; CZ.renderRail(); CZ.toast((r && r.message) || "Couldn't save that change."); }
   }
+  // Collapse all also folds the projects that have chats of their own (they have a fold arrow while chats show).
+  const foldKeys = (projects, collapse) => (collapse && enabled() ? projects.filter((p) => of(p).length).map((p) => p.key) : []);
   const menuItem = () => ({ label: enabled() ? "Hide chats" : "Show chats", run: toggle });
 
-  return { of, rows, paint, changed, menuItem, enabled };
+  return { of, foldKeys, rows, paint, changed, menuItem, enabled };
 })();

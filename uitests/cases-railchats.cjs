@@ -167,6 +167,14 @@ const cases = [
       same([r.over <= 0, r.cut, r.ell], [true, true, "ellipsis"], `overflow in ${scheme}`);
     }
   } },
+  { name: "rail chats: Collapse all and Expand all also fold projects that only have chats", async run({ page }) {
+    await on(page);
+    await page.click("[data-railmenu]"); await clickItem(page, "Collapse all");
+    same(await page.locator("#rail [data-railchat]").count(), 0, "chat rows after Collapse all");
+    same(await page.locator('#rail [data-toggle="mid-site"][aria-expanded="false"]').count(), 1, "Mid Site is folded");
+    await page.click("[data-railmenu]"); await clickItem(page, "Expand all");
+    ok(await page.locator("#rail [data-railchat]").count() > 0, "chats after Expand all");
+  } },
 ];
 
 module.exports = cases;

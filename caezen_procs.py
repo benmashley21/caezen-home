@@ -4,9 +4,11 @@ A tab's pty pid is the process pywinpty launched. When `claude` is a native exe 
 a shim (claude.cmd, a launcher) Claude Code is a descendant. caezen_term matches either against `claude agents --json`.
 """
 import ctypes
+import logging
 import sys
 from ctypes import wintypes
 
+log = logging.getLogger("caezen_procs")
 TH32CS_SNAPPROCESS = 0x2
 INVALID_HANDLE = ctypes.c_void_p(-1).value
 
@@ -18,28 +20,45 @@ class _ProcessEntry(ctypes.Structure):
                 ("szExeFile", ctypes.c_wchar * 260)]
 
 
+_k32 = None
+if sys.platform == "win32":  # the library and its signatures are set up once, not on every poll
+    _k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    _k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+    _k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+    _k32.Process32FirstW.argtypes = _k32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_ProcessEntry)]
+    _k32.CloseHandle.argtypes = [ctypes.c_void_p]
+_warned = False
+
+
 def parent_map() -> dict:
-    """{pid: parent pid} for every running process; {} off Windows or when the snapshot fails."""
-    if sys.platform != "win32":
+    """{pid: parent pid} for every running process; {} off Windows or when the snapshot fails (logged once: a poll must
+    never fail over this)."""
+    global _warned
+    if _k32 is None:
         return {}
-    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
-    k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
-    k32.Process32FirstW.argtypes = k32.Process32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(_ProcessEntry)]
-    k32.CloseHandle.argtypes = [ctypes.c_void_p]
-    snap = k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
+    try:
+        return _parents()
+    except Exception:
+        if not _warned:
+            _warned = True
+            log.exception("could not read the process list; tabs will not follow /clear and /resume through a shim")
+        return {}
+
+
+def _parents() -> dict:
+    snap = _k32.CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0)
     if snap is None or snap == INVALID_HANDLE:
         return {}
     parents = {}
     try:
         entry = _ProcessEntry()
         entry.dwSize = ctypes.sizeof(_ProcessEntry)
-        more = k32.Process32FirstW(snap, ctypes.byref(entry))
+        more = _k32.Process32FirstW(snap, ctypes.byref(entry))
         while more:
             parents[entry.th32ProcessID] = entry.th32ParentProcessID
-            more = k32.Process32NextW(snap, ctypes.byref(entry))
+            more = _k32.Process32NextW(snap, ctypes.byref(entry))
     finally:
-        k32.CloseHandle(snap)
+        _k32.CloseHandle(snap)
     return parents
 
 

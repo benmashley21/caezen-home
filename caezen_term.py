@@ -114,6 +114,7 @@ class TermManager:
         self._env = env if env is not None else {**os.environ, **TERM_ENV}
         self._sessions = {}
         self._lock = threading.Lock()
+        self._tree_warned = False  # relink logs a failed process-tree lookup once, not on every poll
 
     def start(self, kind: str, title: str, argv: list, cwd: str, attached: bool = False, ident: str = "", name: str = "",
               options: dict = None, chat_id: str = "") -> Session:
@@ -154,11 +155,17 @@ class TermManager:
         parents = {}
 
         def below_of(pid):
-            if tree is not None:
-                return tree(pid)
-            if not parents:
-                parents.update(parent_map())
-            return descendants(pid, parents)
+            try:
+                if tree is not None:
+                    return tree(pid)
+                if not parents:
+                    parents.update(parent_map())
+                return descendants(pid, parents)
+            except Exception:
+                if not self._tree_warned:
+                    self._tree_warned = True
+                    log.exception("could not look below tab process %s", pid)
+                return set()
 
         with self._lock:
             tabs = [s for s in self._sessions.values() if s.chat_id and s.status == "running" and not s.attached and s.pid]
@@ -168,7 +175,7 @@ class TermManager:
             if now is None:
                 below = {by_pid[p] for p in below_of(s.pid) if p in by_pid}
                 now = next(iter(below)) if len(below) == 1 else (s.chat_id if s.chat_id in below else None)
-            if now and now != s.chat_id:
+            if now and now != s.chat_id and not any(o.chat_id == now and o is not s and o.status == "running" for o in tabs):
                 moved[s.id] = (s.chat_id, now)
                 s.chat_id = now
                 log.info("session %s moved from chat %s to %s", s.id, moved[s.id][0], now)

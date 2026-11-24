@@ -106,7 +106,7 @@ class Snapshot:
         A failed chat list keeps the old chats (the live sessions are still read). A failed `claude agents` keeps the whole
         old snapshot: the fresh chats were read without the job records that name background chats."""
         if not self.live_ok:
-            return Snapshot(old.chats, old.live, old.jobs, self.errors, old.chats_ok, old.live_ok, old.interactive)
+            return Snapshot(old.chats, old.live, old.jobs, self.errors, old.chats_ok, old.live_ok)  # no process map: the old one is stale
         if not self.chats_ok:
             return Snapshot(old.chats, self.live, self.jobs, self.errors, False, True, self.interactive)
         return self

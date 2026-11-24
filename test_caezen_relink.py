@@ -65,10 +65,10 @@ def test_load_snapshot_carries_the_interactive_map(monkeypatch):
     assert load_snapshot().interactive == {}
 
 
-def test_a_failed_agents_scan_keeps_the_old_map():
-    old = Snapshot(interactive={1: OLD})
+def test_a_failed_agents_scan_carries_no_process_map_but_a_failed_chat_list_keeps_the_fresh_one():
+    old = Snapshot(interactive={1: OLD})  # its map is stale by now: relinking from it could undo a newer move
     failed = Snapshot(errors=["claude agents --json failed"], live_ok=False)
-    assert failed.keeping(old).interactive == {1: OLD}
+    assert failed.keeping(old).interactive == {}
     assert Snapshot(chats_ok=False, interactive={2: NEW}).keeping(old).interactive == {2: NEW}
 
 
@@ -118,6 +118,13 @@ def test_a_shim_in_between_is_seen_through_by_the_process_tree():
     assert b.chat_id == OTHER
 
 
+def test_a_tab_does_not_move_onto_a_chat_another_running_tab_is_already_on():
+    manager = TermManager(spawner=PidSpawner(1, 2))
+    a, b = start(manager, OLD), start(manager, OTHER)
+    assert manager.relink({1: OTHER, 2: OTHER}, tree=lambda pid: set()) == {}
+    assert (a.chat_id, b.chat_id) == (OLD, OTHER)
+
+
 def test_two_claudes_below_a_tab_is_ambiguous_unless_one_is_its_own_chat():
     manager = TermManager(spawner=PidSpawner(100, 200))
     a, b = start(manager, OLD), start(manager, OTHER)
@@ -133,6 +140,34 @@ def test_closing_a_chat_closes_the_tab_that_is_on_it_now_not_the_one_it_opened_w
     assert manager.close_matching("chat", OLD) == 0 and manager.get(moved.id) is not None
     assert manager.close_matching("chat", NEW) == 1 and manager.get(moved.id) is None
     assert manager.close_matching("chat", OTHER) == 1
+
+
+# ----- the process tree must never fail a poll -----
+
+
+def test_a_failing_process_lookup_leaves_the_tabs_alone(monkeypatch, tmp_path):
+    import caezen_procs
+    import caezen_term
+
+    def boom(*a, **kw):
+        raise OSError("toolhelp failed")
+
+    monkeypatch.setattr(caezen_term, "parent_map", boom)
+    manager = TermManager(spawner=PidSpawner(100, 200))
+    a, b = start(manager, OLD), start(manager, OTHER)
+    assert manager.relink({101: NEW}) == {}  # a shim case needs the tree, which is unavailable
+    assert manager.relink({101: NEW}, tree=boom) == {}
+    assert manager.relink({200: NEW}) == {b.id: (OTHER, NEW)}  # a direct match needs no tree
+    assert a.chat_id == OLD
+    monkeypatch.setattr(caezen_procs, "_parents", boom)
+    assert caezen_procs.parent_map() == {} or sys.platform != "win32"
+    # and a poll through the Api still answers
+    terms = TermManager(spawner=PidSpawner(300))
+    h = Harness(tmp_path, terms=terms, claude_path=CLAUDE)
+    sid = h.api.term_open("new", h.projects[0].key)["session_id"]
+    h.api._snapshot_loader = lambda: Snapshot(chats=list(h.chats), interactive={301: NEW})
+    data = h.api.poll_data()
+    assert data["term_chats"][sid] != NEW and "projects" in data
 
 
 # ----- the process tree -----
@@ -174,6 +209,34 @@ def test_a_poll_relinks_the_tab_and_the_data_names_the_chat_each_tab_is_on(tmp_p
     # a scan that could not read `claude agents` must not undo it
     h.api._snapshot_loader = lambda: Snapshot(chats=list(h.chats), errors=["claude agents --json failed"], live_ok=False)
     assert h.api.poll_data()["term_chats"] == {sid: NEW}
+
+
+def test_an_older_scan_finishing_after_a_newer_one_does_not_undo_its_relink(tmp_path):
+    import threading
+    terms = TermManager(spawner=PidSpawner(10584))
+    h = Harness(tmp_path, terms=terms, claude_path=CLAUDE)
+    sid = h.api.term_open("new", h.projects[0].key)["session_id"]
+    first = terms.get(sid).chat_id
+    started, release, calls = threading.Event(), threading.Event(), []
+
+    def loader():
+        calls.append(1)
+        if len(calls) == 1:  # the older scan reads the stale session, then stalls
+            snap = Snapshot(chats=list(h.chats), interactive={10584: first})
+            started.set()
+            release.wait(5)
+            return snap
+        return Snapshot(chats=list(h.chats), interactive={10584: NEW})
+
+    h.api._snapshot_loader = loader
+    older = threading.Thread(target=h.api.poll_data)
+    older.start()
+    assert started.wait(5)
+    h.api._reload()  # a refresh scans after /clear, and is kept
+    assert terms.get(sid).chat_id == NEW
+    release.set()
+    older.join(5)
+    assert terms.get(sid).chat_id == NEW and h.api.poll_data()["term_chats"] == {sid: NEW}
 
 
 def test_resuming_a_chat_records_it_so_it_can_be_followed(tmp_path):

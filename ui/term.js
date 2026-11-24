@@ -370,12 +370,11 @@
         ${t.preview ? "" : `<button class="tab-btn pop" type="button" data-pop="${t.sid}" title="Open this chat in Windows Terminal" aria-label="Pop out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-external"/></svg></button>`}
         <button class="tab-btn" type="button" data-close-tab="${t.sid}" aria-label="Close ${esc(t.title)}" title="${esc(tooltip(t))}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
       </div>`).join("");
-    // Sidebar toggle straight after Home, in a chat tab only (Home always shows the projects panel). Not a .tab, so it never takes part in drag or reorder.
-    let rail = "";
-    if (active) {
-      const shown = !!railOpen[active], label = shown ? "Hide projects panel" : "Show projects panel";  // aria-label stays fixed; aria-pressed carries the state
-      rail = `<button class="rail-toggle" type="button" data-rail-show aria-label="Projects panel" aria-pressed="${shown}" title="${label} (chat list beside the terminal)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-panel"/></svg></button>`;
-    }
+    // Sidebar toggle straight after Home, always there so the tab bar never shifts. Home always shows the projects panel,
+    // so on Home it is shown pressed and disabled. Not a .tab, so it never takes part in drag or reorder.
+    const shown = active ? !!railOpen[active] : true;
+    const label = !active ? "The projects panel always shows on Home" : `${shown ? "Hide" : "Show"} projects panel (chat list beside the terminal)`;
+    const rail = `<button class="rail-toggle" type="button" data-rail-show aria-label="Projects panel" aria-pressed="${shown}" title="${label}"${active ? "" : " disabled"}><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-panel"/></svg></button>`;
     $("tabs").innerHTML =
       `<button class="tab home" type="button" data-view="home" role="tab" aria-selected="${!onTerminal}">Home</button>` + rail + items;
     if (focused) { const f = $("tabs").querySelector(`[${focused[0]}="${cssEsc(focused[1])}"]`); if (f) f.focus({ preventScroll: true }); }

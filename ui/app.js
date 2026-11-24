@@ -157,7 +157,7 @@ const CZ = (() => {
   function chatRow(c, showProject) {
     const p = proj(c.project);
     const where = showProject ? `<span class="pj"><i style="--c:${p.color}"></i><span>${esc(p.name)}</span></span>` : "<span></span>";
-    return `<div class="row" role="button" tabindex="0" data-openrow="${c.id}" title="${esc(c.title)}">` +
+    return `<div class="row" role="button" tabindex="0" draggable="true" data-dragchat="${c.id}" data-openrow="${c.id}" title="${esc(c.title)}">` +
       `<span class="tt">${pinGlyph(c)}<span>${esc(c.title)}</span></span>${where}<span>${pill(c)}</span>` +
       `<span class="w">${ago(c.mtime)}</span>${moreBtn(c)}</div>`;
   }

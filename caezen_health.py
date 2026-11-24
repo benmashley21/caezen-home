@@ -3,7 +3,7 @@
 caezen_git says whether a folder is a repo and where its remote points; this module adds the live state. git and gh
 run through injectable which/run, with list argv and short timeouts, so tests can fake them. HealthCache answers at
 once from what it has, or {"pending": True}, and checks in the background on a small thread pool. A folder is checked
-again after STALE seconds, and `git fetch --quiet` runs at most every FETCH_EVERY seconds, only while auto fetch is on.
+again after STALE seconds, and `git fetch --quiet` runs at most every fetch_every() seconds (the Settings choice, FETCH_EVERY by default; 0 = never).
 """
 import concurrent.futures
 import json

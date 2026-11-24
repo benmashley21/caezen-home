@@ -18,7 +18,7 @@ class AlertActions:
 
     def set_alert_settings(self, changes) -> dict:
         if not isinstance(changes, dict):
-            return {"ok": False, "message": "Settings must be a set of on or off toggles.", "settings": None}
+            return {"ok": False, "message": "Settings must be a set of keys and values.", "settings": None}
         return self._guarded(self._save_alert_settings, changes)
 
     def dismiss_need(self, sid: str) -> dict:

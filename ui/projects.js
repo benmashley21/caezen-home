@@ -93,6 +93,7 @@
   let infoSeq = 0;           // drops folder_info replies that arrive after a newer one
   let infoTimer = null;
   let locTouched = false;                     // the user chose or typed a location, so it stops following the parent
+  let colourTouched = false;                  // the user picked a colour, so a new project stops following its parent's
 
   // The project as it is saved right now. A move is decided against this, not against where the dialog opened,
   // so a save that failed after a move does not move the folder a second time.
@@ -225,9 +226,16 @@
     layout();
   }
 
+  // The colour of the project picked as parent in the form, or "" for top level.
+  function parentColour() {
+    const p = CZ.getData().projects.find((x) => x.key === $("pf-parent").value);
+    return p && p.color ? p.color : "";
+  }
+
   function openDialog(opts) {
     editKey = opts.key || null;
     locTouched = false;
+    colourTouched = false;
     $("pdlg-title").textContent = editKey ? "Edit project" : opts.parent ? "Add sub-project" : "Add project";
     $("pf-save").textContent = editKey ? "Save" : "Add project";
     $("pf-name").value = opts.name || "";
@@ -246,7 +254,7 @@
     syncLocation();
     syncFolderName();
     clearErrors();
-    setColour(opts.color || PRESETS[0]);
+    setColour(opts.color || parentColour() || PRESETS[0]);  // a new sub-project starts in its parent's colour
     layout();
     if (adding() && mode === "existing") checkExisting();
     if (!dlg.open) dlg.showModal();
@@ -343,11 +351,11 @@
   buildSwatches();
   $("pf-swatches").addEventListener("click", (e) => {
     const b = e.target.closest(".sw");
-    if (b) setColour(b.dataset.colour);
+    if (b) { colourTouched = true; setColour(b.dataset.colour); }
   });
   $("pf-hex").addEventListener("input", (e) => {
     const v = e.target.value.trim();
-    if (HEX.test(v)) { colour = v.toLowerCase(); markSwatch(); e.target.classList.remove("bad"); }
+    if (HEX.test(v)) { colourTouched = true; colour = v.toLowerCase(); markSwatch(); e.target.classList.remove("bad"); }
   });
   $("pform").addEventListener("submit", save);
   $("pf-cancel").addEventListener("click", () => dlg.close());
@@ -359,7 +367,10 @@
   $("pf-name").addEventListener("input", syncFolderName);
   $("pf-fname").addEventListener("input", () => { folderTouched = true; updatePreview(); });
   $("pf-loc").addEventListener("input", () => { locTouched = true; updatePreview(); });
-  $("pf-parent").addEventListener("change", syncLocation);
+  $("pf-parent").addEventListener("change", () => {
+    syncLocation();
+    if (adding() && !colourTouched) setColour(parentColour() || PRESETS[0]);  // follows the chosen parent until a colour is picked
+  });
   $("pf-path").addEventListener("input", () => {
     clearTimeout(infoTimer);
     infoTimer = setTimeout(checkExisting, 300);

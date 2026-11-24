@@ -12,6 +12,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections import Counter
 from pathlib import Path
 
@@ -150,6 +151,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._claude_path = claude_path  # None means look claude up on PATH each time
         self._lock = threading.RLock()
         self._loaded = None  # (projects, snapshot) from the last successful load
+        self._loaded_epoch = 0  # bumped whenever _loaded is replaced; a background rescan that began earlier is dropped
+        self._polling = threading.Lock()  # held while a poll_data rescan runs: a second poll does not queue behind it
         self._memory_root = memory_root  # ~/.claude/projects; tests point it at a temp folder
         self._home = home_dir  # None means the real home folder
         self._git, self._browser = git or GitCache(which=lambda name: None), browser  # default: no git runs
@@ -171,8 +174,13 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def poll_data(self) -> dict:
         """The page's background poll: rescans the chats and live sessions so a chat started since the last load shows
         up. get_data keeps answering from the last load; refresh also forgets the Git and health caches, which a poll
-        should not."""
-        return self._data_or_failure(self._reload)
+        should not. The scan runs outside the lock, so other bridge calls never wait on it; only the swap takes it."""
+        if not self._polling.acquire(blocking=False):
+            return self._data_or_failure(self._current)  # one is already scanning: answer from the cache
+        try:
+            return self._data_or_failure(self._rescan)
+        finally:
+            self._polling.release()
 
     def refresh(self) -> dict:
         self._health.forget()
@@ -187,6 +195,19 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def _reload(self):
         with self._lock:
             self._loaded = self._load_raw()
+            self._loaded_epoch += 1
+            return self._loaded
+
+    def _rescan(self):
+        with self._lock:
+            epoch = self._loaded_epoch
+        fresh = self._load_raw()
+        with self._lock:
+            if self._loaded is None or epoch == self._loaded_epoch:
+                self._loaded = fresh
+                self._loaded_epoch += 1
+            # else: a refresh, project edit or chat action reloaded while this scan ran. That load is newer in what it
+            # changed (a new project order, a moved chat), so it stands and this scan is dropped; the next poll catches up.
             return self._loaded
 
     def _load_raw(self):
@@ -354,20 +375,22 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         claude = self._claude_path or shutil.which("claude")
         if not claude:
             raise ActionError("claude was not found on PATH.")
+        chat_id = ""
         if kind == "new":
             if claude.lower().endswith((".cmd", ".bat")):  # an npm shim runs through cmd.exe
                 name = cmd_safe(clean_chat_name(name))
-            args = name_args(name)
+            chat_id = str(uuid.uuid4())  # Claude starts the chat under this id, so its transcript can be matched to the tab
+            args = [*name_args(name), f"--session-id={chat_id}"]
             title = clean_chat_name(name) or project.name
         used = clean_chat_name(name) if kind == "new" else ""
         try:
             session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident,
-                                        name=used)
+                                        name=used, chat_id=chat_id)
         except Exception as exc:
             log.exception("could not start claude in a terminal")
             raise ActionError(f"Couldn't start Claude Code: {exc}") from exc
         return {"ok": True, "message": f"Opened “{title}”", "session_id": session.id,
-                "title": title, "attached": attached, "name": used}
+                "title": title, "attached": attached, "name": used, "chat_id": chat_id}
 
     def _term_close(self, session_id: str) -> dict:
         if self._terms is None:

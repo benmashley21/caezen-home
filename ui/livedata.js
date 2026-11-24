@@ -1,6 +1,6 @@
 /* Caezen Home live data: keeps the page current while the app is open. A chat started from New chat has no transcript
    until its first message, and a chat started outside the app never announces itself, so the page asks the app to rescan
-   (Api.poll_data) every 30 s, when the window gets focus again, and every 10 s while a new chat's tab is open. The page
+   (Api.poll_data) every 30 s, when the window gets focus again, and every 10 s while a new chat's tab waits for its first message. The page
    is redrawn only when the chats, projects or live states changed, and only when that would not disturb anyone: not under
    an open menu, popover or dialog, a field being typed in, or a drag. Settings and terminal tabs keep their page; only the
    rail and footer follow. A redraw put off for any of those is tried again every 2 s until it goes through. */
@@ -60,6 +60,7 @@
     if (!d || d.ok === false) return;
     const changed = shape(d) !== shape(CZ.getData());
     CZ.setData(d);
+    CZ.term.linkNew();
     if (changed) stale = true;
     settle();
     CZAlerts.sync();
@@ -76,7 +77,7 @@
   CZ.live = { pollNow, apply };
   setInterval(pollNow, POLL_MS);
   // A new chat's tab stays "new" for its whole life, so while one is open, look more often.
-  setInterval(() => { if (CZ.term.hasLiveNew() && Date.now() - last >= FAST_MS - 500) pollNow(); }, FAST_MS);
+  setInterval(() => { if (CZ.term.awaitingChat() && Date.now() - last >= FAST_MS - 500) pollNow(); }, FAST_MS);
   window.addEventListener("focus", () => { if (Date.now() - last >= GAP_MS) pollNow(); });
   document.addEventListener("dragstart", () => { dragging = true; }, true);
   ["dragend", "drop"].forEach((t) => document.addEventListener(t, () => { dragging = false; }, true));

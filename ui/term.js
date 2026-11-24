@@ -38,11 +38,17 @@
 
   // What is worth reopening next start: chat tabs in order (not new chats without an id, or previews). An ended tab stays
   // in the list until the person closes it: a lost connection or a crashed Claude is not a decision to forget the chat.
+  // The chat a tab is: its own for a chat tab; for a New chat tab (started with --session-id, so its id is known) once that
+  // chat has a transcript and so a row in the data. Until then, or with no id, a new tab is no chat yet.
+  const chatExists = (id) => ((CZ.getData() || {}).chats || []).some((c) => c.id === id);
+  const chatIdOf = (t) => (t.kind === "chat" ? t.ident : t.kind === "new" && t.chatId && chatExists(t.chatId) ? t.chatId : null);
+
   function snapshot() {
     const ids = [];
     for (const sid of order) {
       const t = tabs.get(sid);
-      if (t && t.kind === "chat" && !t.preview && !ids.includes(t.ident)) ids.push(t.ident);
+      const id = t && !t.preview ? chatIdOf(t) : null;
+      if (id && !ids.includes(id)) ids.push(id);
     }
     return { ids, active: ids.includes(lastChat) ? lastChat : null };
   }
@@ -103,7 +109,7 @@
     tabs.delete(sid);
     order = order.filter((id) => id !== sid);
     if (active === sid) active = null;
-    if (lastChat === tab.ident) lastChat = null;
+    if (lastChat && lastChat === chatIdOf(tab)) lastChat = null;
     notifyChange("close");
   }
 
@@ -166,7 +172,7 @@
 
   // The live tab for a chat or project, if one is open: focusExisting callers show it rather than attach again.
   function tabFor(kind, ident) {
-    for (const tab of tabs.values()) if (tab.kind === kind && tab.ident === ident && !tab.ended) return tab;
+    for (const tab of tabs.values()) if (!tab.ended && (tab.kind === kind && tab.ident === ident || kind === "chat" && chatIdOf(tab) === ident)) return tab;
     return null;
   }
 
@@ -186,7 +192,7 @@
     }
     if (!r || !r.ok) { CZ.toast((r && r.message) || "Couldn't open the terminal."); return null; }
     const tab = addTab({
-      sid: r.session_id, kind, ident, title: r.title || meta.title, name: CZ.isApp() ? r.name || "" : meta.name || "", color: meta.color,
+      sid: r.session_id, kind, ident, title: r.title || meta.title, name: CZ.isApp() ? r.name || "" : meta.name || "", chatId: r.chat_id || "", color: meta.color,
       projectKey: meta.projectKey, attached: !!r.attached, preview: !CZ.isApp(),
     });
     if (meta.background) renderTabs();
@@ -196,7 +202,7 @@
 
   // Puts the chat tabs in the order of `ids` (chat ids); tabs not in it keep their relative order after them.
   function applyOrder(ids) {
-    const rank = (sid) => { const t = tabs.get(sid); const i = t && t.kind === "chat" ? ids.indexOf(t.ident) : -1; return i < 0 ? ids.length : i; };
+    const rank = (sid) => { const t = tabs.get(sid); const i = t ? ids.indexOf(chatIdOf(t)) : -1; return i < 0 ? ids.length : i; };
     order = order.map((sid, i) => [sid, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map((x) => x[0]);
     renderTabs();
   }
@@ -217,7 +223,7 @@
       const chat = row.kind === "chat" ? chats.find((c) => c.id === row.ident) : null;
       const key = chat ? chat.project : row.kind === "new" ? row.ident : null;
       const proj = projects.find((p) => p.key === key);
-      addTab({ sid: row.session_id, kind: row.kind, ident: row.ident, title: row.title, name: row.name || "", color: proj ? proj.color : "#5b96ad",
+      addTab({ sid: row.session_id, kind: row.kind, ident: row.ident, title: row.title, name: row.name || "", chatId: row.chat_id || "", color: proj ? proj.color : "#5b96ad",
         projectKey: key, attached: !!row.attached, preview: false, adopted: true,
         size: row.cols > 0 && row.rows > 0 ? { cols: row.cols, rows: row.rows } : null });
       n += 1;
@@ -246,7 +252,8 @@
     const tab = tabs.get(sid);
     if (!tab) return;
     const meta = { title: tab.title, name: tab.name, color: tab.color, projectKey: tab.projectKey };
-    const { kind, ident } = tab;
+    const chat = chatIdOf(tab);  // a New chat tab whose chat has begun comes back as that chat, not as another blank one
+    const kind = chat ? "chat" : tab.kind, ident = chat || tab.ident;
     const at = order.indexOf(sid);
     discard(sid);
     const before = new Set(order);
@@ -283,7 +290,7 @@
     const changed = active !== sid;
     active = sid;
     reportFocus(sid);
-    if (changed) { lastChat = tab.kind === "chat" ? tab.ident : null; notifyChange(); }
+    if (changed) { lastChat = chatIdOf(tab); notifyChange(); }
     $("termwrap").hidden = false;
     $("shell").classList.add("term-mode");
     $("shell").classList.toggle("rail-show", !!railOpen[sid]);
@@ -545,8 +552,21 @@
   const fake = window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.preview_tabs;
   if (Array.isArray(fake) && !CZ.isApp()) fake.forEach((f, i) => addTab({ sid: `preview-fake-${i + 1}`, kind: "chat", ident: `p${i}`, title: f.title, color: f.color || "#5b96ad", preview: true }));
 
-  // True while a chat started from New chat is running in a tab: its transcript, and so its row, shows up later.
-  const hasLiveNew = () => [...tabs.values()].some((t) => t.kind === "new" && !t.ended);
+  // True while a chat started from New chat is running in a tab and has no row in the data yet (its first message comes later).
+  const awaitingChat = () => [...tabs.values()].some((t) => t.kind === "new" && !t.ended && !chatIdOf(t));
 
-  CZ.term = { hasLiveNew, open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };
+  // Fresh data may hold the chat of a New chat tab for the first time: from then on the tab counts as that chat (the list to
+  // reopen, the open-chat lookups). True when one did.
+  function linkNew() {
+    let linked = false;
+    for (const t of tabs.values()) {
+      if (t.kind !== "new" || t.preview || !t.chatId || t.linked || !chatExists(t.chatId)) continue;
+      t.linked = linked = true;
+      if (active === t.sid) lastChat = t.chatId;
+    }
+    if (linked) notifyChange();
+    return linked;
+  }
+
+  CZ.term = { awaitingChat, linkNew, open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };
 })();

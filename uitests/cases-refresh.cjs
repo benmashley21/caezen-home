@@ -98,7 +98,7 @@ const cases = [
     await page.waitForSelector("#ncdlg[open]");
     await page.click("#nc-start");
     await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 1);
-    ok(await page.evaluate(() => CZ.term.hasLiveNew()), "a New chat tab counts as one that will get a transcript");
+    ok(await page.evaluate(() => CZ.term.awaitingChat()), "a New chat tab with no transcript yet is awaited");
     const view = await page.evaluate(() => CZ.getView());
     ok(view.startsWith("term:"), "in the tab");
     await fakeApp(page);

@@ -54,6 +54,7 @@ const CZAlerts = (() => {
       if (chat) count[chat.project] = (count[chat.project] || 0) + 1;
     });
     document.querySelectorAll("[data-dot]").forEach((el) => { el.hidden = !count[el.dataset.dot]; });
+    CZRailChats.paint();  // the dots on chat rows in the rail
   }
 
   // Called after every render or data change. Announces items new since the last sync, then repaints the row and dots.

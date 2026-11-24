@@ -17,6 +17,7 @@
     if (!snap.settings_page) return { ok: false, message: "No preview data: the snapshot has no settings_page." };
     const d = JSON.parse(JSON.stringify(snap.settings_page));
     if (snap.theme) d.sections.forEach((sec) => sec.entries.forEach((e) => { if (e.key === "theme") e.value = snap.theme; }));
+    if (typeof snap.rail_chats === "boolean") d.sections.forEach((sec) => sec.entries.forEach((e) => { if (e.key === "rail_chats") e.value = snap.rail_chats; }));
     if (snap.reopen_mode) d.sections.forEach((sec) => sec.entries.forEach((e) => { if (e.key === "reopen_mode") e.value = snap.reopen_mode; }));
     return d;
   }
@@ -249,6 +250,7 @@
       entry.value = key === "start_with_windows" ? !!r.enabled : r.value;
       paint(key, entry.value);
       if (key === "theme") CZTheme.apply(entry.value);  // live, no restart
+      if (key === "rail_chats") CZRailChats.changed(entry.value);
       status("Saved");
       return;
     }
@@ -292,5 +294,8 @@
     if (act) openPath(act.dataset.ssetOpen);
   });
 
-  CZ.settings = { page, open, back, toggle, escape };
+  // Another part of the page changed a setting: the switch follows (the rail Show chats menu item).
+  function sync(key, value) { const e = find(key); if (e) e.value = value; paint(key, value); }
+
+  CZ.settings = { page, open, back, toggle, escape, sync };
 })();

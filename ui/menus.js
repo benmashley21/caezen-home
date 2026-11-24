@@ -32,6 +32,7 @@ const CZMenus = (() => {
     ...CZSort.MODES.map((m) => ({ label: `Sort: ${SORT_LABELS[m]}`, on: m === CZ.getSortMode(), run: () => { CZ.setSortMode(m); CZ.render(); } })),
     { label: "Expand all", run: () => CZ.setFolds(false) },
     { label: "Collapse all", run: () => CZ.setFolds(true) },
+    CZRailChats.menuItem(),
   ]);
 
   return { projectActions, railOptions };

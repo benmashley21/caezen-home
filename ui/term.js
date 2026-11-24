@@ -40,7 +40,8 @@
   // in the list until the person closes it: a lost connection or a crashed Claude is not a decision to forget the chat.
   // The chat a tab is: its own for a chat tab; for a New chat tab (started with --session-id, so its id is known) once that
   // chat has a transcript and so a row in the data. Until then, or with no id, a new tab is no chat yet.
-  const chatExists = (id) => ((CZ.getData() || {}).chats || []).some((c) => c.id === id);
+  const chatRow = (id) => ((CZ.getData() || {}).chats || []).find((c) => c.id === id);
+  const chatExists = (id) => !!chatRow(id);
   const chatIdOf = (t) => (t.kind === "chat" ? t.ident : t.kind === "new" && t.chatId && chatExists(t.chatId) ? t.chatId : null);
 
   function snapshot() {
@@ -70,7 +71,7 @@
     const pane = document.createElement("div");
     pane.className = "term-pane";
     pane.hidden = true;
-    const tab = { ...meta, pane, term: null, fit: null, ws: null, opened: false, ended: false, closing: false,
+    const tab = { ...meta, at: Date.now(), pane, term: null, fit: null, ws: null, opened: false, ended: false, closing: false,
       lastSize: meta.size ? `${meta.size.cols}x${meta.size.rows}` : "" };
     if (meta.preview) {
       pane.innerHTML = `<div class="term-note"><p>The terminal opens here in the app.</p></div>`;
@@ -232,7 +233,7 @@
       applyOrder(saved.order);
       if (saved.active && tabFor("chat", saved.active)) lastChat = saved.active;
     }
-    if (n) renderTabs();
+    if (n) { linkNew(); renderTabs(); }
     return n;
   }
 
@@ -266,13 +267,15 @@
     const tab = tabs.get(sid);
     if (!tab) return;
     let r;
-    if (tab.kind === "chat") {
-      r = await CZ.api.open({ id: tab.ident, title: tab.title });
+    const chat = chatIdOf(tab);  // a chat tab, or a New chat tab whose chat has begun
+    if (chat) {
+      r = await CZ.api.open({ id: chat, title: tab.title });
     } else {
       const project = CZ.getData().projects.find((p) => p.key === tab.projectKey) || { key: tab.projectKey, name: tab.title, path: "" };
-      r = await CZ.api.newChat(project, tab.name);  // a new tab has no chat id yet, so Windows Terminal starts a new chat too
+      r = await CZ.api.newChat(project, tab.name);  // no chat yet, so Windows Terminal starts a new chat too
     }
     if (r && r.message) CZ.toast(r.message);
+    if (chat && r && r.ok && tabs.has(sid)) await close(sid);  // it moved: two claudes on one session would write over each other
   }
 
   // ----- showing -----
@@ -423,20 +426,26 @@
   const fake = window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.preview_tabs;
   if (Array.isArray(fake) && !CZ.isApp()) fake.forEach((f, i) => addTab({ sid: `preview-fake-${i + 1}`, kind: "chat", ident: `p${i}`, title: f.title, color: f.color || "#5b96ad", preview: true }));
 
-  // True while a chat started from New chat is running in a tab and has no row in the data yet (its first message comes later).
-  const awaitingChat = () => [...tabs.values()].some((t) => t.kind === "new" && !t.ended && !chatIdOf(t));
+  // True while a chat started from New chat is running in a tab and has no row in the data yet (its first message comes
+  // later). After AWAIT_MS with no first message the tab is not worth the faster polling: the slow poll still finds it.
+  const AWAIT_MS = 5 * 60000;
+  const awaitingChat = () => [...tabs.values()].some((t) => t.kind === "new" && !t.ended && !chatIdOf(t) && Date.now() - t.at < AWAIT_MS);
 
   // Fresh data may hold the chat of a New chat tab for the first time: from then on the tab counts as that chat (the list to
-  // reopen, the open-chat lookups). True when one did.
+  // reopen, the open-chat lookups). A linked tab also follows its chat to another project (Move to...): its colour and
+  // projectKey change with it. True when a tab was linked or moved.
   function linkNew() {
-    let linked = false;
+    let linked = false, moved = false;
     for (const t of tabs.values()) {
-      if (t.kind !== "new" || t.preview || !t.chatId || t.linked || !chatExists(t.chatId)) continue;
-      t.linked = linked = true;
-      if (active === t.sid) lastChat = t.chatId;
+      const chat = t.kind === "new" && !t.preview && t.chatId ? chatRow(t.chatId) : null;
+      if (!chat) continue;
+      if (!t.linked) { t.linked = linked = true; if (active === t.sid) lastChat = t.chatId; }
+      const project = ((CZ.getData() || {}).projects || []).find((p) => p.key === chat.project);
+      if (project && chat.project !== t.projectKey) { t.projectKey = chat.project; t.color = project.color; moved = true; }
     }
     if (linked) notifyChange();
-    return linked;
+    if (moved) renderTabs();
+    return linked || moved;
   }
 
   CZ.term = { awaitingChat, linkNew, open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };

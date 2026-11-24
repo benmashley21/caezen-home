@@ -392,14 +392,14 @@ const CZ = (() => {
   }
   function renderFoot() {
     const working = Object.values(data.live || {}).filter((l) => l.status === "busy").length;
-    $("foot").innerHTML = `<span>${data.chats.filter((c) => !c.archived).length} chats · ${data.projects.length} projects</span>` +
+    const html = `<span>${data.chats.filter((c) => !c.archived).length} chats · ${data.projects.length} projects</span>` +
       (working ? `<span class="live">● ${working} working</span>` : "") +
       `<span class="src" id="usrc">${esc(CZ.usageSource || "")}</span>`;
+    if ($("foot").dataset.h !== html) { $("foot").dataset.h = html; $("foot").innerHTML = html; }  // #foot is a live region: write only a change
   }
   function showMenu(anchor, label, items, onPick) {
     const m = $("menu");
-    m.dataset.owner = "app";
-    m.setAttribute("role", "menu");
+    m.dataset.owner = "app"; m.setAttribute("role", "menu");
     m.innerHTML = `<div class="lbl">${esc(label)}</div>` + items.map((p, i) => `<button class="ritem" type="button" role="menuitem" data-i="${i}" style="--c:${p.color};padding-left:${10 + (p.level || 0) * 14}px"><span class="dot"></span><span class="nm">${esc(p.name)}</span></button>`).join("");
     m.hidden = false;
     const r = anchor.getBoundingClientRect();
@@ -470,7 +470,7 @@ const CZ = (() => {
       const d = await (isRefresh ? api.refresh() : api.get());
       if (d) { data = d; if (!data.now) data.now = Date.now(); }
       render();
-      CZAlerts.sync();
+      CZAlerts.sync(); CZ.term.linkNew();
       if (d && d.ok === false) toast("Couldn't load chats: " + (d.message || "unknown error"));
       else if (isRefresh) toast("Chats refreshed");
     } catch (e) { toast("Couldn't load chats: " + (e && e.message ? e.message : e)); render(); }

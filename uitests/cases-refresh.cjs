@@ -9,8 +9,13 @@ const NEW_ROW = `[data-openrow="${NEW_ID}"]`;
 
 // Pretends to be the app. Call after anything that needs the preview's own stubs (opening a tab, say).
 const fakeApp = (page) => page.evaluate(() => {
-  window.__poll = null;
-  window.pywebview = { api: new Proxy({}, { get: (_, name) => async () => (name === "poll_data" ? window.__poll : null) }) };
+  window.__poll = null; window.__calls = 0; window.__hold = null;
+  window.pywebview = { api: new Proxy({}, { get: (_, name) => async () => {
+    if (name !== "poll_data") return null;
+    window.__calls += 1;
+    if (window.__hold) await window.__hold;  // a poll that is still scanning
+    return window.__poll;
+  } }) };
 });
 // The data the app would send once a chat has started in Mid Site.
 const queueNewChat = (page) => page.evaluate((id) => {
@@ -152,6 +157,76 @@ const cases = [
     await page.click("#tabs .tab.home");
     await page.click('#main [data-openrow]:not([data-openrow="c06"])');
     same(await tabs(), 2, "another chat still gets its own tab");
+  } },
+  { name: "poll: a request made while a scan runs (Needs-row Dismiss) runs once more after it; a timer's does not", async run({ page }) {
+    await fakeApp(page);
+    const calls = () => page.evaluate(() => window.__calls);
+    await page.evaluate(() => { window.__hold = new Promise((r) => { window.__release = r; }); CZ.live.pollNow(); });
+    await page.evaluate(() => CZ.live.pollNow());  // a timer tick: skipped
+    same(await calls(), 1, "calls while the first scan runs");
+    await page.evaluate(() => { CZ.live.pollNow({ queue: true }); window.__hold = null; window.__release(); });
+    await page.waitForFunction(() => window.__calls === 2);
+    await page.waitForTimeout(200);
+    same(await calls(), 2, "exactly one follow-up");
+  } },
+  { name: "poll: Dismiss on a Needs you row asks for fresh data even when a scan is already running", async run({ page }) {
+    await page.evaluate(() => {
+      const d = CZ.getData(); d.needs = [{ sid: "c06", kind: "finished", title: "Write the release notes", at: 1 }]; CZ.setData(d); CZ.render();
+    });
+    await fakeApp(page);
+    await page.evaluate(() => { window.__hold = new Promise((r) => { window.__release = r; }); CZ.live.pollNow(); });
+    await page.click('[data-need-dismiss="c06"]');
+    await page.evaluate(() => { window.__hold = null; window.__release(); });
+    await page.waitForFunction(() => window.__calls === 2);
+  } },
+  { name: "poll: focus on a rail item goes back to the rail item, not the tab bar's Home", async run({ page }) {
+    await fakeApp(page);
+    await page.focus('#rail [data-view="home"]');
+    await queueNewChat(page);
+    await poll(page);
+    await page.waitForFunction(() => document.getElementById("foot").textContent.includes("11 chats"));
+    same(await page.evaluate(() => { const a = document.activeElement; return { inRail: !!a.closest("#rail"), view: a.dataset.view || "" }; }),
+      { inRail: true, view: "home" }, "focused element");
+  } },
+  { name: "poll: the footer (a live region) is written only when it changed", async run({ page }) {
+    await fakeApp(page);
+    await page.evaluate(() => { window.__writes = 0; new MutationObserver((m) => { window.__writes += m.length; }).observe(document.getElementById("foot"), { childList: true, characterData: true, subtree: true }); });
+    await page.evaluate(() => { CZ.render(); CZ.render(); });
+    await page.waitForTimeout(50);
+    same(await page.evaluate(() => window.__writes), 0, "writes after rendering the same data");
+    await queueNewChat(page);
+    await poll(page);
+    await page.waitForFunction(() => document.getElementById("foot").textContent.includes("11 chats"));
+    ok(await page.evaluate(() => window.__writes) > 0, "a changed count is written");
+  } },
+  { name: "poll: a drag that never ends does not hold the redraw back for ever (pointerup, or a time limit)", async run({ page }) {
+    await fakeApp(page);
+    await page.evaluate(() => document.dispatchEvent(new Event("dragstart", { bubbles: true })));
+    await queueNewChat(page);
+    await poll(page);
+    same(await hasRow(page), 0, "row during the drag");
+    await page.evaluate(() => document.dispatchEvent(new Event("pointerup", { bubbles: true })));
+    await page.waitForSelector(`#main ${NEW_ROW}`, { timeout: 4000 });
+    // and the time limit, for a drag whose end nobody reports
+    await page.evaluate((id) => {
+      CZ.live.limits.drag = 300;
+      CZ.setData({ ...CZ.getData(), chats: CZ.getData().chats.filter((c) => c.id !== id) }); CZ.render();
+      document.dispatchEvent(new Event("dragstart", { bubbles: true }));
+    }, NEW_ID);
+    await queueNewChat(page);
+    await poll(page);
+    await page.waitForSelector(`#main ${NEW_ROW}`, { timeout: 4000 });
+  } },
+  { name: "poll: nothing polls while the window is hidden; showing it again polls once", async run({ page }) {
+    await fakeApp(page);
+    const calls = () => page.evaluate(() => window.__calls);
+    await page.evaluate(() => {
+      Object.defineProperty(document, "hidden", { value: true, configurable: true });
+      window.dispatchEvent(new Event("focus")); document.dispatchEvent(new Event("visibilitychange"));
+    });
+    same(await calls(), 0, "calls while hidden");
+    await page.evaluate(() => { Object.defineProperty(document, "hidden", { value: false, configurable: true }); document.dispatchEvent(new Event("visibilitychange")); });
+    await page.waitForFunction(() => window.__calls === 1);
   } },
 ];
 

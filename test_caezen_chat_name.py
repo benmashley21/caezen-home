@@ -47,7 +47,9 @@ def test_term_open_new_without_a_name_is_unchanged(tmp_path):
     for args in (("new", "alphaapp"), ("new", "alphaapp", ""), ("new", "alphaapp", "   ")):
         result = h.api.term_open(*args)
         assert result["title"] == "AlphaApp"
-    assert all(p.argv == [CLAUDE, f"--session-id={r}"] for p, r in zip(spawner.procs, [x["chat_id"] for x in h.api.term_list()["data"]]))
+    ids = [x["chat_id"] for x in h.api.term_list()["data"]]
+    assert len(spawner.procs) == len(ids) == 3  # zip would pass on two empty lists
+    assert [p.argv for p in spawner.procs] == [[CLAUDE, f"--session-id={r}"] for r in ids]
 
 
 def test_name_is_ignored_for_existing_chats(tmp_path):

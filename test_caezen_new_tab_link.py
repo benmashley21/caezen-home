@@ -76,6 +76,65 @@ SCENARIOS = r"""
     assert.notStrictEqual(fresh.sid, dead.sid);
     same(d.opens, ["chat:c2", "chat:c2"], "dead tab: the chat is opened again");
   }
+  {
+    // pop out: a linked New chat tab is that chat, so Windows Terminal resumes it (not a blank chat) and the in-app claude is
+    // ended, so one session never has two claudes; an unlinked one still starts a new chat and stays
+    const calls = [];
+    const wire = (p, ok = true) => {
+      p.CZ.api.open = async (c) => { calls.push(["open", c.id]); return { ok, message: "" }; };
+      p.CZ.api.newChat = async (proj) => { calls.push(["newChat", proj.key]); return { ok: true, message: "" }; };
+      p.CZ.toast = () => {};
+    };
+    const p = page(); load(p); withId(p); wire(p);
+    const t = await p.term.open("new", "p1", { title: "Named", projectKey: "p1" });
+    await p.term.popOut(t.sid);
+    same(calls, [["newChat", "p1"]], "no transcript yet: a new chat, as before");
+    assert.ok(p.term.has(t.sid), "and the in-app tab stays");
+    hasChat(p); p.term.linkNew();
+    calls.length = 0;
+    await p.term.popOut(t.sid);
+    same(calls, [["open", ID]], "linked: the chat itself");
+    assert.ok(!p.term.has(t.sid), "the in-app session is ended once it is open in Windows Terminal");
+    const c = page(); load(c); withId(c); wire(c, false);
+    const k = await c.term.open("chat", "c2", { title: "Two", projectKey: "p1" });
+    calls.length = 0;
+    await c.term.popOut(k.sid);
+    same(calls, [["open", "c2"]]);
+    assert.ok(c.term.has(k.sid), "a failed pop-out leaves the tab alone");
+    wire(c);
+    await c.term.popOut(k.sid);
+    assert.ok(!c.term.has(k.sid), "a chat tab moves to Windows Terminal too");
+  }
+  {
+    // an unprompted New chat tab stops asking for the faster polling after 5 minutes (the slow poll still finds it)
+    const p = page(); load(p); withId(p);
+    const t = await p.term.open("new", "p1", { title: "Idle", projectKey: "p1" });
+    assert.ok(p.term.awaitingChat(), "fresh");
+    t.at -= 4 * 60000;
+    assert.ok(p.term.awaitingChat(), "4 minutes in: still looking often");
+    t.at -= 2 * 60000;
+    assert.ok(!p.term.awaitingChat(), "6 minutes in: back to the slow poll");
+    hasChat(p);
+    assert.ok(p.term.linkNew(), "and it is still linked when its chat turns up");
+  }
+  {
+    // a page reload with the chat already in the data: the adopted tab is linked at once
+    const live = [{ session_id: "s7", title: "Newbie", kind: "new", status: "running", attached: false, ident: "p1", chat_id: ID, cols: 80, rows: 24 }];
+    const p = page({ live, data: { projects: [{ key: "p1", color: "#123" }], chats: [{ id: ID, project: "p1" }] } }); load(p); await wait(60);
+    same(p.term.snapshot().ids, [ID], "linked on adoption, no poll needed");
+  }
+  {
+    // the chat is moved to another project: the linked tab follows (project and colour)
+    const p = page(); load(p); withId(p);
+    p.box.data = { projects: [{ key: "p1", color: "#123" }, { key: "p2", color: "#abc" }], chats: [{ id: ID, project: "p1" }] };
+    const t = await p.term.open("new", "p1", { title: "T", projectKey: "p1", color: "#123" });
+    p.term.linkNew();
+    same([t.projectKey, t.color], ["p1", "#123"]);
+    p.box.data = { ...p.box.data, chats: [{ id: ID, project: "p2" }] };
+    assert.ok(p.term.linkNew(), "reported");
+    same([t.projectKey, t.color], ["p2", "#abc"], "the tab follows its chat");
+    assert.ok(!p.term.linkNew(), "nothing more to do");
+  }
   console.log("ok");
 })().catch((e) => { console.error(e); process.exit(1); });
 """

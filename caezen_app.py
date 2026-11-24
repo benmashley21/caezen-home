@@ -206,13 +206,13 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             if self._loaded is None or epoch == self._loaded_epoch:
                 self._loaded = fresh
                 self._loaded_epoch += 1
-            # else: a refresh, project edit or chat action reloaded while this scan ran. That load is newer in what it
-            # changed (a new project order, a moved chat), so it stands and this scan is dropped; the next poll catches up.
+            # else: a refresh, project edit or chat action reloaded while this scan ran: that is newer, so this scan is dropped.
             return self._loaded
 
     def _load_raw(self):
         projects = self._projects_loader()
         snap = self._snapshot_loader()
+        snap = snap.keeping(self._loaded[1]) if self._loaded else snap  # a half that failed keeps what it had
         for err in snap.errors:
             log.warning("%s", err)
         return projects, snap

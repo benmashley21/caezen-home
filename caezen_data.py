@@ -25,6 +25,8 @@ CHAT_HELPER = APP_DIR / "scripts" / "list_chats.py"
 CLAUDE_PROJECTS = Path.home() / ".claude" / "projects"
 CHAT_CACHE = DATA_DIR / "chats-cache.json"
 SELF_TITLE = "Caezen Home"
+NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # the app has no console (pythonw): keep the helpers from flashing one
+CLAUDE_MISSING = "claude was not found on PATH"
 DAY_MS = 24 * 60 * 60 * 1000
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -90,6 +92,18 @@ class Snapshot:
     live: dict = field(default_factory=dict)  # Claude session id -> Live, running background sessions only
     jobs: dict = field(default_factory=dict)  # Claude session id -> Job, every background record
     errors: list = field(default_factory=list)
+    chats_ok: bool = True  # False when the chat list could not be read (its chats are then empty, not "none")
+    live_ok: bool = True   # False when `claude agents` failed (live and jobs are then empty, not "none")
+
+    def keeping(self, old: "Snapshot") -> "Snapshot":
+        """This scan with what a failed half lost put back from `old`, so a helper that timed out does not blank the page.
+        A failed chat list keeps the old chats (the live sessions are still read). A failed `claude agents` keeps the whole
+        old snapshot: the fresh chats were read without the job records that name background chats."""
+        if not self.live_ok:
+            return Snapshot(old.chats, old.live, old.jobs, self.errors, old.chats_ok, old.live_ok)
+        if not self.chats_ok:
+            return Snapshot(old.chats, self.live, self.jobs, self.errors, False, True)
+        return self
 
 
 @dataclass
@@ -203,7 +217,8 @@ def load_chats(run: Runner = subprocess.run, jobs: dict = None) -> tuple:
     names a background chat that has no prompt, and gives its folder when the helper has none."""
     cmd = [sys.executable, "-I", str(CHAT_HELPER), str(CLAUDE_PROJECTS), str(CHAT_CACHE)]
     try:
-        proc = run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60)
+        proc = run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
+                   creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as exc:
         return [], f"Chat list failed: {exc}"
     if proc.returncode != 0:
@@ -242,9 +257,9 @@ def load_live(run: Runner = subprocess.run) -> tuple:
     record, error or None). --all includes the finished ones, so a stopped chat can be removed from the list."""
     try:
         proc = run(["claude", "agents", "--json", "--all"], capture_output=True, text=True, encoding="utf-8",
-                   errors="replace", timeout=30)
+                   errors="replace", timeout=30, creationflags=NO_WINDOW)
     except FileNotFoundError:
-        return {}, {}, "claude was not found on PATH"
+        return {}, {}, CLAUDE_MISSING
     except (OSError, subprocess.SubprocessError) as exc:
         return {}, {}, f"Live sessions unavailable: {exc}"
     if proc.returncode != 0:
@@ -268,7 +283,8 @@ def load_live(run: Runner = subprocess.run) -> tuple:
 def load_snapshot() -> Snapshot:
     live, jobs, live_err = load_live()
     chats, chat_err = load_chats(jobs=jobs)  # the job records name the background chats with no prompt
-    return Snapshot(chats=chats, live=live, jobs=jobs, errors=[e for e in (chat_err, live_err) if e])
+    return Snapshot(chats=chats, live=live, jobs=jobs, errors=[e for e in (chat_err, live_err) if e],
+                    chats_ok=chat_err is None, live_ok=live_err in (None, CLAUDE_MISSING))
 
 
 def load_overrides(path: Path = ASSIGN_FILE) -> tuple:

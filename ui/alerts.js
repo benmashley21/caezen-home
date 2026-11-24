@@ -97,7 +97,7 @@ const CZAlerts = (() => {
       const open = e.target.closest("[data-need-open]");
       if (open) { openNeed(open.dataset.needOpen); return; }
       const dismiss = e.target.closest("[data-need-dismiss]");
-      if (dismiss) call("dismiss_need", dismiss.dataset.needDismiss).then(() => CZ.live.pollNow());
+      if (dismiss) call("dismiss_need", dismiss.dataset.needDismiss).then(() => CZ.live.pollNow({ queue: true }));
     });
     setInterval(pollUsage, POLL_MS);
   }

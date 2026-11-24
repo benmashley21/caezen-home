@@ -237,6 +237,12 @@
     } catch (e) { /* keep the last reading on screen */ }
   }
 
+  function showMetric() {
+    $("upop").querySelectorAll("[data-umetric]").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.umetric === state.metric)));
+    renderMix();
+    renderBanner();
+  }
+
   function setOpen(open) {
     $("upop").hidden = !open;
     if ($("ubtn")) $("ubtn").setAttribute("aria-expanded", String(open));
@@ -265,9 +271,7 @@
     if (measure) {
       state.metric = measure.dataset.umetric;
       saveMetric(state.metric);
-      $("upop").querySelectorAll("[data-umetric]").forEach((b) => b.setAttribute("aria-checked", String(b === measure)));
-      renderMix();
-      renderBanner();
+      showMetric();
       return;
     }
     if (e.target.closest("#urefresh")) poll(true).then(loadMix);
@@ -287,6 +291,7 @@
     setInterval(loadToday, MIN);
   };
   CZPrefs.ready().then(() => { state.metric = loadMetric(); start(); });
+  CZPrefs.onLate(() => { state.metric = loadMetric(); if ($("upop").firstChild) showMetric(); });
 
   CZ.usage = { worst, refresh: () => poll(true).then(() => { if (!$("upop").hidden) loadMix(); }) };
 })();

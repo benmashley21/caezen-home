@@ -10,7 +10,11 @@ const CZ = (() => {
   let view = "home", query = "", toastT = 0, archivedOpen = false, projTab = "chats";
   // Rail projects the user has folded up. The app remembers them across restarts (prefs.js); start() loads them.
   const collapsed = new Set(CZPrefs.get("collapsed"));
-  const saveCollapsed = () => { CZPrefs.set("collapsed", [...collapsed]); };
+  const saveCollapsed = () => {
+    const known = new Set(data.projects.map((p) => p.key));  // forget folds of projects that are gone, so the list can't grow without end
+    if (known.size) [...collapsed].forEach((k) => { if (!known.has(k)) collapsed.delete(k); });
+    CZPrefs.set("collapsed", [...collapsed]);
+  };
   // Project order: custom (projects.json), recent activity, or A–Z. The app always opens on Custom, the user's own
   // arrangement; another order picked from the Projects ⋯ menu lasts until the window closes.
   const DEFAULT_SORT = "custom";
@@ -469,10 +473,11 @@ const CZ = (() => {
     loadedOnce();
   }
   // Start once the other page scripts have run, so CZ.term exists before the first render.
+  const loadFolds = () => { collapsed.clear(); CZPrefs.get("collapsed").forEach((k) => collapsed.add(k)); };
+  CZPrefs.onLate(() => { loadFolds(); renderRail(); });  // the app answered after the page had started: apply the saved folds once
   const start = () => {
     CZPrefs.ready().then(() => {  // the saved folds first, so the first render already has them (waits for the app)
-      collapsed.clear();
-      CZPrefs.get("collapsed").forEach((k) => collapsed.add(k));
+      loadFolds();
       load(false);
     });
   };

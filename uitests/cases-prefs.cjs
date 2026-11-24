@@ -76,6 +76,60 @@ const cases = [
     await page.click("#ubtn");
     same(await page.$eval('[data-umetric="raw"]', (b) => b.getAttribute("aria-checked")), "true", "Raw tokens selected");
   } },
+  { name: "prefs: quick writes to one key go out once, latest value, one at a time and in order", async run({ page }) {
+    await page.evaluate(() => {
+      window.__calls = [];
+      window.pywebview = { api: { set_ui_state: (key, value) => {
+        const call = { key, value: JSON.stringify(value) };
+        window.__calls.push(call);
+        return new Promise((resolve) => setTimeout(() => { call.done = true; resolve({ ok: true }); }, 400));  // slow, so a newer write could overtake
+      } } };
+      CZPrefs.set("collapsed", ["a"]); CZPrefs.set("collapsed", ["a", "b"]); CZPrefs.set("collapsed", ["a", "b", "c"]);
+      CZPrefs.set("usage_metric", "raw");
+    });
+    await page.waitForFunction(() => window.__calls.length >= 2);
+    await page.evaluate(() => { CZPrefs.set("collapsed", ["z"]); });  // while the first collapsed write is still in flight
+    await page.waitForFunction(() => window.__calls.length === 3 && window.__calls.every((c) => c.done), null, { timeout: 3500 });
+    const calls = await page.evaluate(() => window.__calls.map((c) => c.key + "=" + c.value));
+    same(calls.filter((c) => c.startsWith("collapsed")), ['collapsed=["a","b","c"]', 'collapsed=["z"]'], "coalesced, then the later value last");
+    await page.evaluate(() => { delete window.pywebview; });
+  } },
+  { name: "prefs: a pending write is flushed when the page is hidden", async run({ page }) {
+    const sent = await page.evaluate(async () => {
+      const got = [];
+      window.pywebview = { api: { set_ui_state: (key, value) => { got.push([key, value]); return Promise.resolve({ ok: true }); } } };
+      CZPrefs.set("usage_metric", "raw");
+      window.dispatchEvent(new Event("pagehide"));
+      await Promise.resolve();
+      const out = JSON.stringify(got);
+      delete window.pywebview;
+      return out;
+    });
+    same(sent, '[["usage_metric","raw"]]', "sent before the page went");
+  } },
+  { name: "prefs: an app that answers late still gets a page; the saved state arrives later without a redraw storm", load: false, async run({ page, url }) {
+    await page.addInitScript(() => { Object.assign(window.CAEZEN_SNAPSHOT, { prefs_delay_ms: 2600, theme: "dark", ui_state: { collapsed: ["alpha-group"], usage_metric: "raw" } }); });
+    await page.goto(url);
+    await page.waitForSelector("#rail .ritem", { timeout: 2400 });  // within ~1.5 s, not after the 2.6 s answer
+    same(await theme(page), null, "defaults while waiting");
+    await page.evaluate(() => { window.__renders = 0; new MutationObserver(() => { window.__renders++; }).observe(document.getElementById("rail"), { childList: true }); });
+    await page.waitForFunction(() => document.documentElement.getAttribute("data-theme") === "dark", null, { timeout: 4000 });
+    same(await page.$eval('[data-toggle="alpha-group"]', (b) => b.getAttribute("aria-expanded")), "false", "late fold applied");
+    ok(await page.evaluate(() => window.__renders) <= 2, "the rail was redrawn at most once or twice, not repeatedly");
+  } },
+  { name: "prefs: a bridge call that never resolves leaves the defaults and a working page", load: false, async run({ page, url }) {
+    await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.prefs_delay_ms = -1; });
+    await page.goto(url);
+    await page.waitForSelector("#rail .ritem", { timeout: 3000 });
+    same(await page.evaluate(() => CZPrefs.get("usage_metric")), "share", "default");
+  } },
+  { name: "prefs: folds of projects that are gone are pruned when saving, so the list stays short", async run({ page }) {
+    const junk = Array.from({ length: 600 }, (_, i) => "gone-" + i);
+    await restart(page, { ui_state: { collapsed: junk } });
+    const keep = await page.evaluate(() => { const b = document.querySelector("#rail [data-toggle]"); const k = b.dataset.toggle; b.click(); return k; });
+    await page.waitForFunction((k) => (window.CAEZEN_SNAPSHOT.ui_state.collapsed || []).includes(k), keep);
+    same(await page.evaluate(() => window.CAEZEN_SNAPSHOT.ui_state.collapsed), [keep], "only the known project is saved");
+  } },
 ];
 
 module.exports = cases;

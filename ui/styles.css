@@ -55,8 +55,8 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .tab-btn:hover { background: var(--hover); color: var(--ink) }
 .tab.dragging { opacity: .55 }
 .tab[data-sid] .tab-main { touch-action: none; user-select: none }
-.tab.drop-before { box-shadow: inset 2px 0 0 var(--accent) }
-.tab.drop-after { box-shadow: inset -2px 0 0 var(--accent) }
+.tab.drop-before, .tab[data-sid][aria-selected="true"].drop-before { box-shadow: inset 2px 0 0 var(--accent) }
+.tab.drop-after, .tab[data-sid][aria-selected="true"].drop-after { box-shadow: inset -2px 0 0 var(--accent) }
 .tab-btn.pop { font-size: 11px }
 .rail-toggle { display: grid; place-items: center; flex: none; align-self: center; position: sticky; left: 62px; z-index: 3; width: 28px; height: 28px; padding: 0; border: 0; background: var(--side); border-radius: 6px; color: var(--ink-2); cursor: pointer;
   /* opaque cover for the 2px gap after Home and an 8px apron with a hairline, so scrolled tabs pass cleanly underneath */

@@ -5,6 +5,7 @@
    least one ran; exit 77 (SKIP: reason) only when playwright isn't installed for node or no browser exists on the
    machine -- any other launch error is a failure. The fixture's chat times are shifted so "now" is today at noon.
    Env CAEZEN_UI_TEST_BROWSER_PATH (testing the runner itself) launches only that executable.
+   Cases run on a pool of CAEZEN_UI_WORKERS (default 3) contexts of one browser.
    Usage: node run.cjs [substring of a case name]. */
 const fs = require("fs");
 const { execFileSync } = require("child_process");
@@ -108,15 +109,22 @@ async function main() {
     const url = `http://127.0.0.1:${server.address().port}/index.html`;
     browser = await launch();
     const t0 = Date.now();
-    for (const c of cases) {
-      const started = Date.now();
-      let message = "";
-      try { await runCase(c, browser, url); } catch (e) { message = String(e.message || e).split("\n")[0]; }
-      const ms = Date.now() - started;
-      if (!message) console.log(`${c.xfail ? "XPASS" : "PASS "} ${c.name} (${ms} ms)${c.xfail ? ` -- xfail no longer needed: ${c.xfail}` : ""}`);
-      else if (c.xfail) console.log(`XFAIL ${c.name} (${ms} ms) -- ${c.xfail} [${message}]`);
-      else { failed++; console.log(`FAIL  ${c.name} (${ms} ms) -- ${message}`); }
-    }
+    // A small pool: each case still gets its own fresh context, so they cannot see each other. One line per case, as each finishes.
+    const workers = Math.max(1, Math.min(cases.length, Number(process.env.CAEZEN_UI_WORKERS) || 3));
+    let next = 0;
+    const work = async () => {
+      while (next < cases.length) {
+        const c = cases[next++];
+        const started = Date.now();
+        let message = "";
+        try { await runCase(c, browser, url); } catch (e) { message = String(e.message || e).split("\n")[0]; }
+        const ms = Date.now() - started;
+        if (!message) console.log(`${c.xfail ? "XPASS" : "PASS "} ${c.name} (${ms} ms)${c.xfail ? ` -- xfail no longer needed: ${c.xfail}` : ""}`);
+        else if (c.xfail) console.log(`XFAIL ${c.name} (${ms} ms) -- ${c.xfail} [${message}]`);
+        else { failed++; console.log(`FAIL  ${c.name} (${ms} ms) -- ${message}`); }
+      }
+    };
+    await Promise.all(Array.from({ length: workers }, work));
     console.log(`${cases.length - failed}/${cases.length} cases ok in ${((Date.now() - t0) / 1000).toFixed(1)} s`);
   } finally {
     if (browser) await browser.close().catch(() => {});

@@ -26,6 +26,7 @@
     const rowEl = e.target.closest && e.target.closest(".row[data-openrow]");
     if (!rowEl) return;
     if (e.key === "Enter") {
+      if (e.target !== rowEl && e.target.closest("button, a, input, select, textarea")) return;  // a button inside the row (its ⋯ menu) keeps its own Enter
       const c = CZ.getData().chats.find((x) => x.id === rowEl.dataset.openrow);
       if (c) CZ.openChat(c);
       e.preventDefault();

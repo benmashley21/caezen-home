@@ -167,7 +167,7 @@ def run_claude(run, argv: list, cwd: str = None) -> tuple:
     extra = {"cwd": cwd} if cwd else {}
     try:
         proc = run(argv, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=CLAUDE_TIMEOUT,
-                   **extra)
+                   stdin=subprocess.DEVNULL, **extra)
     except subprocess.TimeoutExpired:
         return False, f"claude {verb} timed out"
     except (OSError, subprocess.SubprocessError) as exc:

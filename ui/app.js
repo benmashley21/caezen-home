@@ -469,6 +469,7 @@ const CZ = (() => {
       render();
       CZAlerts.sync(); CZ.term.linkNew();
       if (d && d.ok === false) toast("Couldn't load chats: " + (d.message || "unknown error"));
+      else if (d && d.scan_failed) toast("Couldn't read all your chats; trying again shortly");
       else if (isRefresh) toast("Chats refreshed");
     } catch (e) { toast("Couldn't load chats: " + (e && e.message ? e.message : e)); render(); }
     loadedOnce();

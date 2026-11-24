@@ -95,6 +95,11 @@ class Snapshot:
     chats_ok: bool = True  # False when the chat list could not be read (its chats are then empty, not "none")
     live_ok: bool = True   # False when `claude agents` failed (live and jobs are then empty, not "none")
 
+    @property
+    def scan_failed(self) -> bool:
+        """True when this scan could not read something that a later scan may well read (a missing claude never will)."""
+        return any(err != CLAUDE_MISSING for err in self.errors)
+
     def keeping(self, old: "Snapshot") -> "Snapshot":
         """This scan with what a failed half lost put back from `old`, so a helper that timed out does not blank the page.
         A failed chat list keeps the old chats (the live sessions are still read). A failed `claude agents` keeps the whole
@@ -218,7 +223,7 @@ def load_chats(run: Runner = subprocess.run, jobs: dict = None) -> tuple:
     cmd = [sys.executable, "-I", str(CHAT_HELPER), str(CLAUDE_PROJECTS), str(CHAT_CACHE)]
     try:
         proc = run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=60,
-                   creationflags=NO_WINDOW)
+                   stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
     except (OSError, subprocess.SubprocessError) as exc:
         return [], f"Chat list failed: {exc}"
     if proc.returncode != 0:
@@ -257,7 +262,7 @@ def load_live(run: Runner = subprocess.run) -> tuple:
     record, error or None). --all includes the finished ones, so a stopped chat can be removed from the list."""
     try:
         proc = run(["claude", "agents", "--json", "--all"], capture_output=True, text=True, encoding="utf-8",
-                   errors="replace", timeout=30, creationflags=NO_WINDOW)
+                   errors="replace", timeout=30, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
     except FileNotFoundError:
         return {}, {}, CLAUDE_MISSING
     except (OSError, subprocess.SubprocessError) as exc:

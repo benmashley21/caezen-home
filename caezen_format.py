@@ -288,7 +288,7 @@ class FormatCheck:
                     return self._version
                 try:
                     proc = self._run([self._claude, "--version"], capture_output=True, text=True, encoding="utf-8",
-                                     errors="replace", timeout=10, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                                     errors="replace", timeout=10, stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
                     found = VERSION_RE.search(proc.stdout or "") if proc.returncode == 0 else None
                     if found:
                         self._version = found.group(0)

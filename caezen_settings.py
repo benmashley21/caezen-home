@@ -148,7 +148,7 @@ def app_version(folder: Path, run=subprocess.run) -> str:
     """git describe for the app folder, or "unknown" when it is not a git checkout or git is missing."""
     try:
         done = run(["git", "-C", str(folder), "describe", "--always", "--dirty", "--tags"], capture_output=True,
-                   text=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                   text=True, timeout=5, stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return "unknown"
     text = (done.stdout or "").strip()

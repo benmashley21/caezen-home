@@ -40,7 +40,7 @@ class MoveRoots:
 def claude_agent_rows() -> list:
     done = subprocess.run(["claude", "agents", "--json"], capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=30, check=False,
-                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                          stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if done.returncode != 0:
         raise RuntimeError("claude agents --json failed")
     rows = json.loads(done.stdout)

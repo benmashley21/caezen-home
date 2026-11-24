@@ -90,6 +90,8 @@
       tab.term = new Terminal({ fontFamily: FONT, fontSize: 13, cursorBlink: true, scrollback: 5000, theme: THEME, ...size });
       tab.fit = new FitAddon.FitAddon();
       tab.term.loadAddon(tab.fit);
+      // Tab-switching and rename keys (tabkeys.js) are for the app, not Claude: xterm leaves them alone.
+      if (tab.term.attachCustomKeyEventHandler) tab.term.attachCustomKeyEventHandler((e) => !(e.key === "F2" || (e.ctrlKey && !e.altKey && (e.key === "Tab" || (!e.shiftKey && /^[1-9]$/.test(e.key))))));
       tab.term.onData((data) => send(tab, { type: "input", data }));
     }
     $("termwrap").appendChild(pane);
@@ -334,7 +336,7 @@
       : "Closing this tab ends the Claude session.";
   }
 
-  const REORDER_HINT = "Drag to reorder (Ctrl+Shift+← →)";
+  const REORDER_HINT = "Drag to reorder (Ctrl+Shift+← →)\nCtrl+Tab next, Ctrl+1–9 jump, F2 rename";
 
   const { moveInOrder, dropIndex, cssEsc } = CZ.termOrder;
 
@@ -456,5 +458,5 @@
     return linked || moved;
   }
 
-  CZ.term = { awaitingChat, linkNew, open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };
+  CZ.term = { order: () => order.slice(), chatOf: (sid) => (tabs.has(sid) ? chatIdOf(tabs.get(sid)) : null), awaitingChat, linkNew, open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };
 })();

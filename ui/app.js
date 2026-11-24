@@ -359,10 +359,12 @@ const CZ = (() => {
   const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project, focusExisting: true });  // an open chat shows its tab: never a second claude on one session
   // Starts a new chat in an in-app tab; CZNewChat asks for its name first (or skips the question when that is off).
   const openNew = (p) => CZNewChat.start(p, (name, options) => CZ.term.open("new", p.key, { title: name || p.name, name, options, color: p.color, projectKey: p.key }));
-  // Move a chat to another project. The picker opens from the chat's ⋯ menu.
+  // Move a chat to another project. The picker opens from the chat's ⋯ menu. The chat's own project stays in the list,
+  // marked current and not pickable, so its sub-projects keep their place under it (a chat in a parent project is
+  // moved into one of them): dropping the row left them indented under whichever project came before.
   const moveChat = (anchorEl, c) => {
     const { act, idle, misc } = ordered();
-    showMenu(anchorEl, "Move to project", flatten([...act, ...idle, ...misc]).filter((p) => p.key !== c.project),
+    showMenu(anchorEl, "Move to project", flatten([...act, ...idle, ...misc]).map((p) => ({ ...p, current: p.key === c.project })),
       (p) => CZ.chats.moveTo(c, p, () => run(api.move(c, p)).then(render)));
   };
 
@@ -397,7 +399,13 @@ const CZ = (() => {
   function showMenu(anchor, label, items, onPick) {
     const m = $("menu");
     m.dataset.owner = "app"; m.setAttribute("role", "menu");
-    m.innerHTML = `<div class="lbl">${esc(label)}</div>` + items.map((p, i) => `<button class="ritem" type="button" role="menuitem" data-i="${i}" style="--c:${p.color};padding-left:${10 + (p.level || 0) * 14}px"><span class="dot"></span><span class="nm">${esc(p.name)}</span></button>`).join("");
+    m.innerHTML = `<div class="lbl">${esc(label)}</div>` + items.map((p, i) => {
+      const pad = `style="--c:${p.color};padding-left:${10 + (p.level || 0) * 14}px"`;
+      const body = `<span class="dot"></span><span class="nm">${esc(p.name)}</span>`;
+      // A current row is a div, not a button: it takes no focus and arrow keys step over it.
+      return p.current ? `<div class="ritem cur" role="menuitem" aria-disabled="true" ${pad}>${body}<span class="ct">current</span></div>`
+        : `<button class="ritem" type="button" role="menuitem" data-i="${i}" ${pad}>${body}</button>`;
+    }).join("");
     m.hidden = false;
     const r = anchor.getBoundingClientRect();
     m.style.top = Math.min(r.bottom + 6, innerHeight - m.offsetHeight - 10) + "px";

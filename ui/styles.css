@@ -315,6 +315,8 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .menu { position: fixed; z-index: 20; background: var(--surface); border: 1px solid var(--line); border-radius: 8px; box-shadow: 0 12px 32px rgba(0, 0, 0, .18); padding: 4px; min-width: 200px; max-height: 60vh; overflow-y: auto }
 .menu .lbl { color: var(--ink-3); font-size: 12px; padding: 4px 8px 6px; max-width: 320px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
 .menu .ritem { white-space: nowrap; height: 28px }
+.menu .ritem.cur { color: var(--ink-3); cursor: default }
+.menu .ritem.cur:hover { background: transparent }
 .toast { position: fixed; z-index: 30; bottom: 32px; left: 50%; transform: translateX(-50%); background: var(--surface); color: var(--ink); border: 1px solid var(--line); padding: 8px 14px; border-radius: 8px; box-shadow: 0 8px 24px rgba(0, 0, 0, .18); max-width: min(560px, calc(100% - 32px)); font-size: 13px }
 .foot { display: flex; align-items: center; gap: 14px; height: 24px; padding: 0 10px; border-top: 1px solid var(--line); background: var(--side); color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; flex: none }
 .foot .live { color: var(--amber) }

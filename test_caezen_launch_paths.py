@@ -19,6 +19,12 @@ def _with(api, **values):
     api._alert_settings = lambda: dict(values)
 
 
+def _argv(spawner, i):
+    """The argv of spawned process i without the trailing --session-id=<uuid> every in-app new chat now gets."""
+    argv = spawner.procs[i].argv
+    return argv[:-1] if argv[-1].startswith("--session-id=") else argv
+
+
 def _script(argv):
     return base64.b64decode(argv[argv.index("-EncodedCommand") + 1]).decode("utf-16-le")
 
@@ -31,14 +37,14 @@ def test_in_app_new_chat_gets_the_permission_mode(tmp_path, mode):
     h, spawner, _ = make_api(tmp_path)
     _with(h.api, chat_mode=mode)
     h.api.term_open("new", "alphaapp", "Docs")
-    assert spawner.procs[0].argv == [CLAUDE, "--name=Docs", f"--permission-mode={mode}"]
+    assert _argv(spawner, 0) == [CLAUDE, "--name=Docs", f"--permission-mode={mode}"]
 
 
 def test_in_app_new_chat_gets_all_three_from_the_settings(tmp_path):
     h, spawner, _ = make_api(tmp_path)
     _with(h.api, **ALL)
     h.api.term_open("new", "alphaapp")
-    assert spawner.procs[0].argv == [CLAUDE, *ALL_ARGS]
+    assert _argv(spawner, 0) == [CLAUDE, *ALL_ARGS]
 
 
 @pytest.mark.parametrize("value", ["claude", "dontAsk", "junk", None, 3])
@@ -46,7 +52,7 @@ def test_in_app_new_chat_adds_nothing_for_claude_or_an_invalid_value(tmp_path, v
     h, spawner, _ = make_api(tmp_path)
     _with(h.api, chat_mode=value, chat_model=value, chat_effort=value)
     h.api.term_open("new", "alphaapp")
-    assert spawner.procs[0].argv == [CLAUDE]
+    assert _argv(spawner, 0) == [CLAUDE]
 
 
 def test_a_resumed_or_attached_chat_never_gets_launch_options(tmp_path):
@@ -63,10 +69,10 @@ def test_per_chat_options_override_the_settings_for_that_chat_only(tmp_path):
     h, spawner, _ = make_api(tmp_path)
     _with(h.api, **ALL)
     r = h.api.term_open("new", "alphaapp", "A", {"mode": "auto", "model": "claude", "effort": "low", "junk": "x"})
-    assert spawner.procs[0].argv == [CLAUDE, "--name=A", "--permission-mode=auto", "--effort=low"]
+    assert _argv(spawner, 0) == [CLAUDE, "--name=A", "--permission-mode=auto", "--effort=low"]
     assert r["options"] == {"mode": "auto", "model": "claude", "effort": "low"}
     h.api.term_open("new", "alphaapp", "B")  # the next chat is back to the settings
-    assert spawner.procs[1].argv == [CLAUDE, "--name=B", *ALL_ARGS]
+    assert _argv(spawner, 1) == [CLAUDE, "--name=B", *ALL_ARGS]
     assert h.api.term_list()["data"][1]["options"] == {"mode": "plan", "model": "opus", "effort": "xhigh"}
 
 
@@ -76,7 +82,7 @@ def test_a_chat_started_without_the_dialog_records_the_effective_options(tmp_pat
     r = h.api.term_open("new", "alphaapp")  # ask_chat_name off: nothing picked, the settings apply
     assert r["options"] == {"mode": "auto", "model": "claude", "effort": "max"}
     assert h.api.term_list()["data"][0]["options"] == r["options"]
-    assert spawner.procs[0].argv == [CLAUDE, "--permission-mode=auto", "--effort=max"]
+    assert _argv(spawner, 0) == [CLAUDE, "--permission-mode=auto", "--effort=max"]
     # a pop-out or restart of that tab replays what it started with, even if the settings have changed since
     (tmp_path / "second").mkdir()
     h2 = Harness(tmp_path / "second")
@@ -96,7 +102,7 @@ def test_unknown_override_values_are_ignored(tmp_path):
     _with(h.api, chat_model="sonnet")
     h.api.term_open("new", "alphaapp", "", {"mode": "dontAsk", "model": "gpt", "effort": ["max"]})
     h.api.term_open("new", "alphaapp", "", "not a dict")
-    assert spawner.procs[0].argv == [CLAUDE, "--model=sonnet"] and spawner.procs[1].argv == [CLAUDE, "--model=sonnet"]
+    assert _argv(spawner, 0) == [CLAUDE, "--model=sonnet"] and _argv(spawner, 1) == [CLAUDE, "--model=sonnet"]
     assert h.api.term_list()["data"][0]["options"] == {"mode": "claude", "model": "sonnet", "effort": "claude"}
 
 
@@ -105,7 +111,7 @@ def test_ultracode_is_passed_on_the_in_app_path_and_as_a_per_chat_choice(tmp_pat
     _with(h.api, **ULTRA)
     h.api.term_open("new", "alphaapp")
     h.api.term_open("new", "alphaapp", "", {"effort": "ultracode"})
-    assert spawner.procs[0].argv == [CLAUDE, "--effort=ultracode"] == spawner.procs[1].argv
+    assert _argv(spawner, 0) == [CLAUDE, "--effort=ultracode"] == _argv(spawner, 1)
 
 
 # ----- Windows Terminal pop-out -----

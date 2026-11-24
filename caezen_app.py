@@ -4,7 +4,6 @@
 data and never raises into JS. Data comes from caezen_data; actions start Windows Terminal
 tabs or Explorer with subprocess.Popen and do not wait for them.
 """
-import base64
 import logging
 import re
 import shutil
@@ -12,6 +11,7 @@ import subprocess
 import sys
 import threading
 import time
+import uuid
 from collections import Counter
 from pathlib import Path
 
@@ -50,6 +50,7 @@ from caezen_data import (
 )
 from caezen_git import GitCache
 from caezen_health import HealthCache
+from caezen_wt import command_args as _command_args, tab_title as _tab_title
 from caezen_launch import args_for, effective_options, launch_args
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_model_mix import ModelMix
@@ -66,7 +67,6 @@ from caezen_win import tell_move_in_progress
 
 UI_PATH = APP_DIR / "ui" / "index.html"
 log = logging.getLogger("caezen_app")
-TAB_TITLE_MAX = 40
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
 
 
@@ -84,20 +84,6 @@ def _now_ms() -> int:
 
 def _isdir(path: str) -> bool:
     return bool(path) and Path(path).is_dir()
-
-
-def _command_args(command: str) -> list:
-    """pwsh arguments for a script. Only the plain `claude` goes as text: any script (it may carry a chat name) is sent as
-    -EncodedCommand, base64 of UTF-16, so wt.exe never sees a `;` or `"` of it."""
-    if command == "claude" or command.startswith("claude "):
-        return ["-Command", command]
-    return ["-EncodedCommand", base64.b64encode(command.encode("utf-16-le")).decode("ascii")]
-
-
-def _tab_title(title: str) -> str:
-    # wt.exe reads ';' as a command separator, so it never reaches the command line.
-    clean = " ".join(title.replace(";", "").split())
-    return clean if len(clean) <= TAB_TITLE_MAX else clean[: TAB_TITLE_MAX - 1] + "…"
 
 
 def _close_allowed(api: "Api") -> bool:
@@ -154,6 +140,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._claude_path = claude_path  # None means look claude up on PATH each time
         self._lock = threading.RLock()
         self._loaded = None  # (projects, snapshot) from the last successful load
+        self._loaded_epoch = 0  # bumped whenever _loaded is replaced; a background rescan that began earlier is dropped
+        self._polling = threading.Lock()  # held while a poll_data rescan runs: a second poll does not queue behind it
         self._memory_root = memory_root  # ~/.claude/projects; tests point it at a temp folder
         self._home = home_dir  # None means the real home folder
         self._git, self._browser = git or GitCache(which=lambda name: None), browser  # default: no git runs
@@ -173,6 +161,17 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def get_data(self) -> dict:
         return self._data_or_failure(self._current)
 
+    def poll_data(self) -> dict:
+        """The page's background poll: rescans the chats and live sessions so a chat started since the last load shows
+        up. get_data keeps answering from the last load; refresh also forgets the Git and health caches, which a poll
+        should not. The scan runs outside the lock, so other bridge calls never wait on it; only the swap takes it."""
+        if not self._polling.acquire(blocking=False):
+            return self._data_or_failure(self._current)  # one is already scanning: answer from the cache
+        try:
+            return self._data_or_failure(self._rescan)
+        finally:
+            self._polling.release()
+
     def refresh(self) -> dict:
         self._health.forget()
         return self._git.refresh(lambda: self._data_or_failure(self._reload), lambda: self._data_or_failure(self._current))
@@ -186,11 +185,24 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def _reload(self):
         with self._lock:
             self._loaded = self._load_raw()
+            self._loaded_epoch += 1
+            return self._loaded
+
+    def _rescan(self):
+        with self._lock:
+            epoch = self._loaded_epoch
+        fresh = self._load_raw()
+        with self._lock:
+            if self._loaded is None or epoch == self._loaded_epoch:
+                self._loaded = fresh
+                self._loaded_epoch += 1
+            # else: a refresh, project edit or chat action reloaded while this scan ran: that is newer, so this scan is dropped.
             return self._loaded
 
     def _load_raw(self):
         projects = self._projects_loader()
         snap = self._snapshot_loader()
+        snap = snap.keeping(self._loaded[1]) if self._loaded else snap  # a half that failed keeps what it had
         for err in snap.errors:
             log.warning("%s", err)
         return projects, snap
@@ -354,21 +366,23 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         if not claude:
             raise ActionError("claude was not found on PATH.")
         picked = {}
+        chat_id = ""
         if kind == "new":
             if claude.lower().endswith((".cmd", ".bat")):  # an npm shim runs through cmd.exe
                 name = cmd_safe(clean_chat_name(name))
             picked = effective_options(self._alert_settings(), options)
-            args = [*name_args(name), *launch_args(**picked)]
+            chat_id = str(uuid.uuid4())  # Claude starts the chat under this id, so its transcript can be matched to the tab
+            args = [*name_args(name), *launch_args(**picked), f"--session-id={chat_id}"]
             title = clean_chat_name(name) or project.name
         used = clean_chat_name(name) if kind == "new" else ""
         try:
             session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident,
-                                        name=used, options=picked)
+                                        name=used, options=picked, chat_id=chat_id)
         except Exception as exc:
             log.exception("could not start claude in a terminal")
             raise ActionError(f"Couldn't start Claude Code: {exc}") from exc
         return {"ok": True, "message": f"Opened “{title}”", "session_id": session.id,
-                "title": title, "attached": attached, "name": used, "options": picked}
+                "title": title, "attached": attached, "name": used, "options": picked, "chat_id": chat_id}
 
     def _term_close(self, session_id: str) -> dict:
         if self._terms is None:

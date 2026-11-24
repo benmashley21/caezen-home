@@ -20,6 +20,7 @@ const el = () => ({ addEventListener() {}, setAttribute() {}, style: {}, appendC
 const CZ = { $: () => el(), esc: (s) => s };
 const ctx = { window: { CZ, addEventListener() {} }, document: { createElement: el, addEventListener() {} } };
 vm.createContext(ctx);
+vm.runInContext(fs.readFileSync(require("path").join(require("path").dirname(process.argv[1]), "termorder.js"), "utf8"), ctx);  // term.js uses it
 vm.runInContext(fs.readFileSync(process.argv[1], "utf8"), ctx);
 const T = ctx.window.CZ.term;
 const same = (got, want) => assert.strictEqual(JSON.stringify(got), JSON.stringify(want));

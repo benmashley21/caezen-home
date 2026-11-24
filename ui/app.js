@@ -29,7 +29,6 @@ const CZ = (() => {
     saveCollapsed();
     renderRail();
   }
-
   const isApp = () => !!(window.pywebview && window.pywebview.api);
   const preview = (msg) => ({ ok: true, message: msg + " (preview: the app will do this)" });
   const api = {
@@ -357,7 +356,7 @@ const CZ = (() => {
 
   // The project the user is looking at: a project key, "home", or the project of the open terminal tab.
   const currentProjectKey = () => (view.startsWith("term:") ? (CZ.term.projectOf(view.slice(5)) || "home") : CZ.chats.onArchived(view) || view === "agents" || view === "settings" ? "home" : view);
-  const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project });
+  const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project, focusExisting: true });  // an open chat shows its tab: never a second claude on one session
   // Starts a new chat in an in-app tab; CZNewChat asks for its name first (or skips the question when that is off).
   const openNew = (p) => CZNewChat.start(p, (name, options) => CZ.term.open("new", p.key, { title: name || p.name, name, options, color: p.color, projectKey: p.key }));
   // Move a chat to another project. The picker opens from the chat's ⋯ menu.
@@ -386,16 +385,18 @@ const CZ = (() => {
     }
     CZ.term.renderTabs();
     $("gear").setAttribute("aria-pressed", String(view === "settings"));
+    renderFoot();
+  }
+  function renderFoot() {
     const working = Object.values(data.live || {}).filter((l) => l.status === "busy").length;
-    $("foot").innerHTML = `<span>${data.chats.filter((c) => !c.archived).length} chats · ${data.projects.length} projects</span>` +
+    const html = `<span>${data.chats.filter((c) => !c.archived).length} chats · ${data.projects.length} projects</span>` +
       (working ? `<span class="live">● ${working} working</span>` : "") +
       `<span class="src" id="usrc">${esc(CZ.usageSource || "")}</span>`;
+    if ($("foot").dataset.h !== html) { $("foot").dataset.h = html; $("foot").innerHTML = html; }  // #foot is a live region: write only a change
   }
-
   function showMenu(anchor, label, items, onPick) {
     const m = $("menu");
-    m.dataset.owner = "app";
-    m.setAttribute("role", "menu");
+    m.dataset.owner = "app"; m.setAttribute("role", "menu");
     m.innerHTML = `<div class="lbl">${esc(label)}</div>` + items.map((p, i) => `<button class="ritem" type="button" role="menuitem" data-i="${i}" style="--c:${p.color};padding-left:${10 + (p.level || 0) * 14}px"><span class="dot"></span><span class="nm">${esc(p.name)}</span></button>`).join("");
     m.hidden = false;
     const r = anchor.getBoundingClientRect();
@@ -466,7 +467,7 @@ const CZ = (() => {
       const d = await (isRefresh ? api.refresh() : api.get());
       if (d) { data = d; if (!data.now) data.now = Date.now(); }
       render();
-      CZAlerts.sync();
+      CZAlerts.sync(); CZ.term.linkNew();
       if (d && d.ok === false) toast("Couldn't load chats: " + (d.message || "unknown error"));
       else if (isRefresh) toast("Chats refreshed");
     } catch (e) { toast("Couldn't load chats: " + (e && e.message ? e.message : e)); render(); }
@@ -485,7 +486,7 @@ const CZ = (() => {
   else start();
 
   return {
-    $, esc, ago, api, isApp, toast, run, render, load, pill, pinGlyph, moreBtn, moveChat, showMenu, setSortMode, chatRow, ic,
+    $, esc, ago, api, isApp, toast, run, render, renderRail, renderFoot, load, pill, pinGlyph, moreBtn, moveChat, showMenu, setSortMode, chatRow, ic,
     newChatFromHere, openChat, setFolds, getSortMode: () => sortMode,
     getData: () => data,
     dataLoaded: () => dataLoaded,

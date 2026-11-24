@@ -148,13 +148,15 @@
 
   // Where the meters are clipped by the narrow title bar, fade their last few pixels; where they all fit, leave them be.
   function fade() {
-    const wrap = $("ubtn").querySelector(".uwrap");
+    const btn = $("ubtn");
+    const wrap = btn && btn.querySelector(".uwrap");
     if (wrap) wrap.classList.toggle("clip", wrap.scrollWidth > wrap.clientWidth + 1);
   }
   window.addEventListener("resize", fade);
 
   function renderBanner() {
     const btn = $("ubtn");
+    if (!btn) return; // the page was loaded without the usage button (a bare embed)
     const s = state.snap;
     const now = Date.now();
     if (!s) {
@@ -242,7 +244,7 @@
 
   function setOpen(open) {
     $("upop").hidden = !open;
-    $("ubtn").setAttribute("aria-expanded", String(open));
+    if ($("ubtn")) $("ubtn").setAttribute("aria-expanded", String(open));
     if (open) loadMix();
   }
 
@@ -255,7 +257,7 @@
       `<div class="ufoot"><span id="ucache"></span><button class="ubtn-ref" id="urefresh" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg>Refresh</button></div>`;
   }
 
-  $("ubtn").addEventListener("click", () => setOpen($("upop").hidden));
+  if ($("ubtn")) $("ubtn").addEventListener("click", () => setOpen($("upop").hidden));
   $("upop").addEventListener("click", (e) => {
     const seg = e.target.closest("[data-uwin]");
     if (seg) {

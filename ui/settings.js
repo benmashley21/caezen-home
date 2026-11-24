@@ -1,37 +1,27 @@
 /* Settings: the full Settings page (the gear, or Ctrl+,). The app sends the list of settings already grouped into
    sections (Api.settings_page, built from the registry in caezen_settings.py), so a new setting shows up here with no
    change to this file. Switches and choices save at once through Api.set_setting; Start with Windows and the About
-   buttons have their own calls. The preview uses a stub list and keeps changes in memory.
+   buttons have their own calls. The preview reads CAEZEN_SNAPSHOT.settings_page and keeps changes in memory.
    The page keeps its own state and edits the page in place: re-rendering would lose the search box and the focus. */
 (() => {
   const CZ = window.CZ;
   const { $, esc } = CZ;
-  const state = { data: null, q: "", prev: "home", timers: {}, statusT: 0, seq: 0 };
+  const state = { data: null, q: "", prev: "home", timers: {}, chain: {}, statusT: 0, opener: null, lock: 0 };
 
   // ----- data: the app's answer, or a stub in the preview -----
 
-  const sampleEntry = (key, section, label, help, type, value, extra) => ({ key, section, label, help, type, value, choices: [], ...extra });
-  function sample() {
-    const mode = (window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.reopen_mode) || "auto";
-    const rows = [
-      sampleEntry("start_with_windows", "General", "Start Caezen Home when I sign in", "Adds a shortcut to your Startup folder. Turn it off to remove it.", "startup", false),
-      sampleEntry("reopen_mode", "Chats", "When Caezen Home starts", "What to do with the chats that were open when you last closed it.", "choice", mode,
-        { choices: [{ value: "auto", label: "Reopen my chats" }, { value: "ask", label: "Ask me first" }, { value: "off", label: "Don't reopen" }] }),
-      sampleEntry("needs_input", "Notifications", "When a chat needs you", "A desktop notification when a background chat is waiting for your answer.", "bool", true),
-      sampleEntry("finished", "Notifications", "When a background chat finishes", "A desktop notification when a background chat is done.", "bool", true),
-      sampleEntry("usage", "Notifications", "Usage alerts at 80% and 95%", "A notification when a usage bar crosses either line.", "bool", true),
-      sampleEntry("git_fetch", "Projects & Git", "Check GitHub for new commits in the background", "Fetches your repos every 15 minutes so ahead and behind counts stay current.", "bool", true),
-    ];
-    const names = ["General", "Chats", "Notifications", "Projects & Git", "About"];
-    return {
-      ok: true, message: "",
-      sections: names.map((name) => ({ name, entries: rows.filter((r) => r.section === name) })),
-      about: { version: "preview", data_dir: "(preview) C:\\Users\\you\\.claude\\caezen", log_file: "(preview) caezen_app.log", variant: "" },
-    };
+  // The preview has no app, so the browser tests (and anyone opening index.html) get the page the app would send from
+  // CAEZEN_SNAPSHOT.settings_page, which `python caezen_settings.py --page` generates from the registry.
+  function preview() {
+    const snap = window.CAEZEN_SNAPSHOT || {};
+    if (!snap.settings_page) return { ok: false, message: "No preview data: the snapshot has no settings_page." };
+    const d = JSON.parse(JSON.stringify(snap.settings_page));
+    if (snap.reopen_mode) d.sections.forEach((sec) => sec.entries.forEach((e) => { if (e.key === "reopen_mode") e.value = snap.reopen_mode; }));
+    return d;
   }
 
   const api = {
-    page: () => (CZ.isApp() ? window.pywebview.api.settings_page() : Promise.resolve(sample())),
+    page: () => (CZ.isApp() ? window.pywebview.api.settings_page() : Promise.resolve(preview())),
     set: (key, value) => {
       if (CZ.isApp()) return window.pywebview.api.set_setting(key, value);
       return Promise.resolve({ ok: true, message: "Saved", key, value });
@@ -42,6 +32,7 @@
   };
 
   const find = (key) => {
+    if (!state.data || !state.data.sections) return null;
     for (const s of state.data.sections) for (const e of s.entries) if (e.key === key) return e;
     return null;
   };
@@ -52,6 +43,7 @@
   const textOf = (...parts) => parts.join(" ").toLowerCase();
   const matches = (text) => !state.q || text.includes(state.q);
 
+  const describedBy = (e) => `set-${esc(e.key)}-h${e.disabled_reason ? ` set-${esc(e.key)}-w` : ""}`;
   function describe(e, extra) {
     const reason = e.disabled_reason ? `<p class="shelp swhy" id="set-${esc(e.key)}-w">${esc(e.disabled_reason)}</p>` : "";
     return `<p class="shelp" id="set-${esc(e.key)}-h">${esc(e.help)}</p>${reason}${extra || ""}`;
@@ -62,14 +54,14 @@
     const attr = e.type === "startup" ? "data-setting-startup" : `data-setting="${esc(e.key)}"`;
     return `<div ${rowAttrs(e, textOf(e.label, e.help))}>
       <div class="stext"><label for="set-${esc(e.key)}">${esc(e.label)}</label>${describe(e)}</div>
-      <input class="sw" type="checkbox" role="switch" id="set-${esc(e.key)}" ${attr} aria-describedby="set-${esc(e.key)}-h"${e.value ? " checked" : ""}${e.disabled_reason ? " disabled" : ""}>
+      <input class="sw" type="checkbox" role="switch" id="set-${esc(e.key)}" ${attr} aria-describedby="${describedBy(e)}"${e.value ? " checked" : ""}${e.disabled_reason ? " disabled" : ""}>
     </div>`;
   }
 
   function choiceRow(e) {
     const radios = e.choices.map((c) => `<label class="sopt"><input type="radio" name="set-${esc(e.key)}" value="${esc(c.value)}" data-setting="${esc(e.key)}"${e.value === c.value ? " checked" : ""}${e.disabled_reason ? " disabled" : ""}> <span>${esc(c.label)}</span></label>`).join("");
     const text = textOf(e.label, e.help, e.choices.map((c) => c.label).join(" "));
-    return `<fieldset ${rowAttrs(e, text).replace('class="srow"', 'class="srow schoice"')}>
+    return `<fieldset ${rowAttrs(e, text).replace('class="srow"', 'class="srow schoice"')} aria-describedby="${describedBy(e)}">
       <legend>${esc(e.label)}</legend>${describe(e)}<div class="sradios">${radios}</div>
     </fieldset>`;
   }
@@ -102,7 +94,8 @@
     if (!d) return `<div class="settings-page">${head}<p class="note">Loading settings…</p></div>`;
     if (!d.ok) return `<div class="settings-page">${head}<p class="err">${esc(d.message || "Couldn't read the settings.")}</p></div>`;
     const sections = d.sections.map((s) => ({ s, shown: visibleCount(s) > 0 }));
-    const nav = sections.map(({ s, shown }) => `<button class="snavb" type="button" data-sset-nav="${slug(s.name)}"${shown ? "" : " hidden"}>${esc(s.name)}</button>`).join("");
+    const first = sections.find((x) => x.shown);
+    const nav = sections.map(({ s, shown }) => `<button class="snavb" type="button" data-sset-nav="${slug(s.name)}"${first && first.s === s ? ' aria-current="true"' : ""}${shown ? "" : " hidden"}>${esc(s.name)}</button>`).join("");
     const body = sections.map(({ s, shown }) => `<section class="ssec" id="set-sec-${slug(s.name)}" data-sset-sec="${slug(s.name)}" aria-labelledby="set-sec-${slug(s.name)}-h"${shown ? "" : " hidden"}>
         <h3 id="set-sec-${slug(s.name)}-h">${esc(s.name)}</h3><div class="srows">${sectionRows(s, d.about)}</div></section>`).join("");
     return `<div class="settings-page">${head}<div class="sbody"><nav class="snav" aria-label="Settings sections">${nav}</nav>
@@ -114,12 +107,11 @@
   function ensure() {
     if (state.data || state.loading) return;
     state.loading = true;
-    const seq = ++state.seq;
-    api.page().then((d) => { if (seq === state.seq) state.data = d || { ok: false, message: "No answer from the app." }; })
-      .catch((e) => { if (seq === state.seq) state.data = { ok: false, message: String((e && e.message) || e) }; })
+    api.page().then((d) => { state.data = d || { ok: false, message: "No answer from the app." }; })
+      .catch((e) => { state.data = { ok: false, message: String((e && e.message) || e) }; })
       .finally(() => {
         state.loading = false;
-        if (seq !== state.seq || CZ.getView() !== "settings") return;
+        if (CZ.getView() !== "settings") return;
         CZ.render();
         focusHeading(true);
       });
@@ -133,6 +125,8 @@
 
   function open() {
     if (CZ.getView() !== "settings") {
+      const a = document.activeElement;
+      state.opener = a && a !== document.body ? a : null;
       state.prev = CZ.getView();
       state.data = null;  // read the values afresh each time the page opens
       state.q = "";
@@ -145,8 +139,13 @@
 
   function back() {
     if (CZ.getView() !== "settings") return;
+    Object.keys(state.timers).forEach((k) => clearTimeout(state.timers[k]));
+    state.timers = {};
     CZ.setView(state.prev && state.prev !== "settings" ? state.prev : "home");
     CZ.render();
+    const o = state.opener && state.opener.isConnected && !state.opener.hidden ? state.opener : $("gear");
+    state.opener = null;
+    if (o && o.focus) o.focus({ preventScroll: true });
   }
   const toggle = () => (CZ.getView() === "settings" ? back() : open());
 
@@ -176,8 +175,26 @@
       if (nav) nav.hidden = !shown;
       if (shown) any = true;
     });
+    markCurrent();
     const none = $("set-none");
     if (none) { none.hidden = any; none.textContent = `No settings match “${raw.trim()}”.`; }
+  }
+
+  // ----- the section link for where you are -----
+
+  function markCurrent(slugName) {
+    const secs = [...document.querySelectorAll("[data-sset-sec]")].filter((x) => !x.hidden);
+    let cur = slugName;
+    if (!cur) {
+      const main = $("main");
+      const top = main.getBoundingClientRect().top + 24;
+      const atEnd = main.scrollTop > 0 && main.scrollTop + main.clientHeight >= main.scrollHeight - 2;
+      const hit = atEnd ? secs[secs.length - 1] : secs.filter((x) => x.getBoundingClientRect().top <= top).pop() || secs[0];
+      cur = hit && hit.dataset.ssetSec;
+    }
+    document.querySelectorAll("[data-sset-nav]").forEach((b) => {
+      if (b.dataset.ssetNav === cur) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current");
+    });
   }
 
   // ----- saving -----
@@ -212,7 +229,14 @@
     });
   }
 
-  async function save(key, value) {
+  // One save at a time per setting, in order, so a slow answer can't repaint over a newer choice.
+  function save(key, value) {
+    const run = () => saveNow(key, value);
+    state.chain[key] = (state.chain[key] || Promise.resolve()).then(run, run);
+    return state.chain[key];
+  }
+
+  async function saveNow(key, value) {
     const entry = find(key);
     if (!entry) return;
     rowError(key, "");
@@ -252,17 +276,18 @@
     if (!key) return;
     if (t.type === "radio") { if (t.checked) saveSoon(key, t.value); } else save(key, t.checked);
   });
+  $("main").addEventListener("scroll", () => { if (CZ.getView() === "settings" && Date.now() - state.lock > 400) markCurrent(); }, { passive: true });
   $("main").addEventListener("input", (e) => { if (e.target.id === "set-q") filter(e.target.value); });
   $("main").addEventListener("click", (e) => {
     const nav = e.target.closest("[data-sset-nav]");
     if (nav) {
       const sec = $(`set-sec-${nav.dataset.ssetNav}`);
-      if (sec) { sec.scrollIntoView({ block: "start" }); const h = sec.querySelector("h3"); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
+      if (sec) { sec.scrollIntoView({ block: "start" }); state.lock = Date.now(); markCurrent(nav.dataset.ssetNav); const h = sec.querySelector("h3"); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
       return;
     }
     const act = e.target.closest("[data-sset-open]");
     if (act) openPath(act.dataset.ssetOpen);
   });
 
-  CZ.settings = { page, open, back, toggle, escape, sample };
+  CZ.settings = { page, open, back, toggle, escape };
 })();

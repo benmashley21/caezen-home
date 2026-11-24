@@ -5,9 +5,10 @@
   document.addEventListener("keydown", (e) => {
     const view = CZ.getView();
     if (e.key === "Escape") {
+      const popover = !$("menu").hidden || ($("upop") && !$("upop").hidden); // one Escape closes it and nothing else
       $("menu").hidden = true;
       if (e.target === $("q")) $("q").blur(); // folds the narrow-window search overlay / scope dropdown
-      else if (view === "settings" && CZ.settings.escape(e)) e.preventDefault(); // back to where you were
+      else if (view === "settings" && !popover && CZ.settings.escape(e)) e.preventDefault(); // back to where you were
       return;
     }
     if (e.key === "F5") { e.preventDefault(); CZ.load(true); CZ.usage.refresh(); return; }

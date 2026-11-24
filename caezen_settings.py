@@ -9,11 +9,14 @@ How to add a setting
 Sections are fixed in SECTIONS; put the entry in the one it belongs to. An entry of type "startup" is not stored
 here: it is the Start-with-Windows row, which the page draws and the Startup shortcut (caezen_startup) owns.
 """
+import json
 import subprocess
+import sys
 from pathlib import Path
 
 SECTIONS = ("General", "Chats", "Notifications", "Projects & Git", "About")
 TYPES = ("bool", "choice", "startup")
+VARIANT_REASON = "Set by the main Caezen Home window."
 
 SETTINGS = [
     {"key": "start_with_windows", "section": "General", "label": "Start Caezen Home when I sign in",
@@ -23,6 +26,9 @@ SETTINGS = [
      "help": "What to do with the chats that were open when you last closed it.",
      "type": "choice", "default": "auto", "variants": True,
      "choices": [("auto", "Reopen my chats"), ("ask", "Ask me first"), ("off", "Don't reopen")]},
+    {"key": "ask_chat_name", "section": "Chats", "label": "Ask for a name when starting a new chat",
+     "help": "Name a chat before it opens, so it shows that name everywhere.",
+     "type": "bool", "default": True, "variants": True},
     {"key": "needs_input", "section": "Notifications", "label": "When a chat needs you",
      "help": "A desktop notification when a background chat is waiting for your answer.",
      "type": "bool", "default": True, "variants": True},
@@ -80,3 +86,37 @@ def app_version(folder: Path, run=subprocess.run) -> str:
         return "unknown"
     text = (done.stdout or "").strip()
     return text if done.returncode == 0 and text else "unknown"
+
+
+def page_layout(values: dict, startup=(False, ""), variant: str = "", about: dict = None) -> dict:
+    """What the Settings page shows: every registry entry grouped by section, with its current value.
+
+    values is the stored settings dict; startup is (on, reason it can't be changed or ""). Pure, so the app, the
+    browser tests (`python caezen_settings.py --page`) and the unit tests all build the page the same way.
+    """
+    sections = []
+    for name in SECTIONS:
+        rows = []
+        for e in (e for e in SETTINGS if e["section"] == name):
+            row = {"key": e["key"], "label": e["label"], "help": e["help"], "type": e["type"],
+                   "choices": [{"value": v, "label": t} for v, t in e.get("choices", ())]}
+            if e["type"] == "startup":
+                row["value"], reason = bool(startup[0]), startup[1]
+            else:
+                row["value"], reason = values.get(e["key"], e["default"]), ""
+            if variant and not e["variants"]:
+                reason = VARIANT_REASON
+            if reason:
+                row["disabled_reason"] = reason
+            rows.append(row)
+        sections.append({"name": name, "entries": rows})
+    return {"ok": True, "message": "", "sections": sections, "about": about or {"variant": variant}}
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] == ["--page"]:  # the browser tests inject this as CAEZEN_SNAPSHOT.settings_page
+        about = {"version": "preview", "data_dir": "(preview) C:/Users/you/.claude/caezen",
+                 "log_file": "(preview) caezen_app.log", "variant": ""}
+        print(json.dumps(page_layout(DEFAULT_SETTINGS, about=about)))
+    else:
+        sys.exit("usage: python caezen_settings.py --page")

@@ -44,3 +44,4 @@
   .snav { position: static; flex-direction: row; flex-wrap: wrap }
   .sfind { margin-left: 0; width: 100% }
 }
+.snavb[aria-current="true"] { background: var(--sel); color: var(--accent-text); font-weight: 600 }

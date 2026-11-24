@@ -89,7 +89,7 @@ class HealthCache:
 
     def __init__(self, which=shutil.which, run=subprocess.run, clock=time.monotonic):
         self._which, self._run, self._clock = which, run, clock
-        self.auto_fetch = lambda: True  # the app points this at the gear-menu setting
+        self.auto_fetch = lambda: True  # the app points this at the Settings page switch
         self._lock = threading.Lock()
         self._facts = {}    # folder -> (checked at, facts)
         self._fetched = {}  # folder -> when a fetch was last tried, kept across forget()

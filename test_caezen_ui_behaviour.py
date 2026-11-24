@@ -81,7 +81,7 @@ def test_ui_behaviour_in_a_headless_browser():
     node = _node()
     if not node:
         _skip_or_fail("node is not installed")
-    env = {**os.environ, "NODE_PATH": _node_path()}
+    env = {**os.environ, "NODE_PATH": _node_path(), "CAEZEN_PYTHON": sys.executable}
     try:
         code, output = _run(node, env)
     except subprocess.TimeoutExpired as exc:

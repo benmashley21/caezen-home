@@ -1,5 +1,5 @@
 """Health methods for the Caezen Home bridge, mixed into caezen_app.Api: the Git health shown on each project
-(changes, ahead and behind, open pull requests). The fetch switch is one of the gear-menu settings in settings.json.
+(changes, ahead and behind, open pull requests). The fetch switch is one of the Settings page switches (settings.json).
 
 Uses Api's _health, _git and _alert_settings, so it does not import caezen_app, which would be circular.
 """

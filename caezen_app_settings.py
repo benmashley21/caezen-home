@@ -5,58 +5,42 @@ alerts watcher sees a change at once. How settings are added is explained at the
 import logging
 import os
 import sys
+import threading
 from pathlib import Path
 
 from caezen_data import APP_DIR, DATA_DIR
-from caezen_settings import SECTIONS, SETTINGS, app_version, check, entry
+from caezen_settings import VARIANT_REASON, app_version, check, page_layout
 from caezen_win import LOG_PATH
 
 log = logging.getLogger("caezen_app")
-VARIANT_REASON = "Set by the main Caezen Home window."
 
 
 class SettingsActions:
+    _version = None  # git describe of the app folder, read once
+    _version_lock = threading.Lock()
+
     def settings_page(self) -> dict:
-        return self._guarded(self._settings_page)
+        return self._run(self._settings_page)  # read-only: nothing to share
 
     def set_setting(self, key, value) -> dict:
         reason = check(key, value)
         if reason:
             return {"ok": False, "message": reason}
-        if self._variant and not entry(key)["variants"]:
-            return {"ok": False, "message": VARIANT_REASON}
         saved = self._guarded(self._save_alert_settings, {key: value})
         if not saved["ok"]:
             return {"ok": False, "message": saved["message"]}
         return {"ok": True, "message": "Saved", "key": key, "value": saved["settings"][key]}
 
     def open_data_folder(self) -> dict:
-        return self._guarded(self._open_app_path, DATA_DIR, "the data folder")
+        return self._run(self._open_app_path, DATA_DIR, "the data folder")
 
     def open_log(self) -> dict:
-        return self._guarded(self._open_app_path, self._log_path(), "the log")
+        return self._run(self._open_app_path, self._log_path(), "the log")
 
     def _settings_page(self) -> dict:
-        values = self._alert_settings()
-        sections = []
-        for name in SECTIONS:
-            rows = []
-            for e in (e for e in SETTINGS if e["section"] == name):
-                row = {"key": e["key"], "label": e["label"], "help": e["help"], "type": e["type"],
-                       "choices": [{"value": v, "label": t} for v, t in e.get("choices", ())]}
-                if e["type"] == "startup":
-                    row["value"], reason = self._startup_state()
-                else:
-                    row["value"], reason = values.get(e["key"], e["default"]), ""
-                if self._variant and not e["variants"]:
-                    reason = VARIANT_REASON
-                if reason:
-                    row["disabled_reason"] = reason
-                rows.append(row)
-            sections.append({"name": name, "entries": rows})
         about = {"version": self._app_version(), "data_dir": str(DATA_DIR), "log_file": str(self._log_path()),
                  "variant": self._variant}
-        return {"ok": True, "message": "", "sections": sections, "about": about}
+        return page_layout(self._alert_settings(), self._startup_state(), self._variant, about)
 
     def _startup_state(self):
         if sys.platform != "win32":
@@ -67,9 +51,14 @@ class SettingsActions:
         return DATA_DIR / f"caezen_app-{self._variant}.log" if self._variant else LOG_PATH
 
     def _app_version(self) -> str:
-        if getattr(self, "_version", None) is None:
-            self._version = app_version(APP_DIR)
-        return self._version
+        with self._version_lock:
+            if self._version is None:
+                self._version = app_version(APP_DIR)
+            return self._version
+
+    def warm_version(self) -> None:
+        """Reads the git version in the background, so opening Settings never waits on git."""
+        threading.Thread(target=self._app_version, daemon=True).start()
 
     def _open_app_path(self, path: Path, what: str) -> dict:  # only ever the exact paths above, never one from the page
         if not Path(path).exists():

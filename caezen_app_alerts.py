@@ -5,7 +5,7 @@ import logging
 from pathlib import Path
 
 from caezen_alerts import DEFAULT_SETTINGS, Alerts
-from caezen_settings import STORED, valid
+from caezen_settings import STORED, VARIANT_REASON, entry, valid
 from caezen_data import DATA_DIR, load_live
 
 log = logging.getLogger("caezen_app")
@@ -35,9 +35,11 @@ class AlertActions:
         if self._alerts is None:
             return {"ok": False, "message": "Alerts are not running.", "settings": None}
         clean = {}
-        for e in STORED:  # a toggle takes any truthy value; a choice takes only its own values, else changes nothing
-            if e["key"] in changes and (e["type"] == "bool" or valid(e, changes[e["key"]])):
-                clean[e["key"]] = bool(changes[e["key"]]) if e["type"] == "bool" else changes[e["key"]]
+        for e in STORED:  # a toggle takes only a real bool, a choice only its own values; anything else changes nothing
+            if e["key"] in changes and valid(e, changes[e["key"]]):
+                clean[e["key"]] = changes[e["key"]]
+        if self._variant and any(not entry(k)["variants"] for k in clean):
+            return {"ok": False, "message": VARIANT_REASON, "settings": None}
         saved = self._alerts.save(clean)
         return {"ok": True, "message": "Saved", "settings": saved}
 

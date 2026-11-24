@@ -228,6 +228,63 @@ const cases = [
     ok(!bad.length, `these names are undefined or empty on the page: ${bad.map((n) => `${n} (${names.get(n)})`).join(", ")}`);
   } },
   // Unit cases for the runner's own helpers; they need no page.
+  { name: "settings: the section link for where you are is marked, on click and on scroll", async run({ page }) {
+    await page.click("#gear");
+    await page.waitForSelector(".settings-page .ssec");
+    const current = () => page.$$eval('.snavb[aria-current="true"]', (e) => e.map((x) => x.textContent.trim()));
+    same(await current(), ["General"], "first section at the start");
+    await page.click('[data-sset-nav="notifications"]');
+    same(await current(), ["Notifications"], "after a click");
+    await page.evaluate(() => { document.getElementById("main").scrollTop = 0; document.getElementById("main").dispatchEvent(new Event("scroll")); });
+    await page.waitForTimeout(500);
+    await page.evaluate(() => { document.getElementById("main").dispatchEvent(new Event("scroll")); });
+    same(await current(), ["General"], "after scrolling back to the top");
+    const style = await page.$eval('.snavb[aria-current="true"]', (e) => getComputedStyle(e).fontWeight);
+    ok(Number(style) >= 600, "the current link is bold: " + style);
+  } },
+  { name: "settings: closing the page returns focus to the gear, not the body", async run({ page }) {
+    await page.click("#gear");
+    await page.waitForSelector(".settings-page .ssec");
+    await page.keyboard.press("Escape");
+    same(await page.evaluate(() => document.activeElement.id), "gear", "after Escape");
+    await page.keyboard.press("Control+,");
+    await page.waitForSelector(".settings-page .ssec");
+    await page.click("#gear");
+    same(await page.evaluate(() => document.activeElement.id), "gear", "after the gear");
+  } },
+  { name: "settings: Escape on an open menu closes only the menu and stays on the page", async run({ page }) {
+    await page.click("#gear");
+    await page.waitForSelector(".settings-page .ssec");
+    await page.evaluate(() => { const m = document.getElementById("menu"); m.hidden = false; });
+    await page.keyboard.press("Escape");
+    ok(await page.$eval("#menu", (e) => e.hidden), "menu closed");
+    same(await page.evaluate(() => CZ.getView()), "settings", "still on Settings");
+    await page.keyboard.press("Escape");
+    ok(await page.evaluate(() => CZ.getView()) !== "settings", "a second Escape leaves");
+  } },
+  { name: "settings: the page lists the new-chat naming switch from the registry, and says so when the preview has no data", async run({ page }) {
+    await page.click("#gear");
+    await page.waitForSelector('input[data-setting="ask_chat_name"]');
+    ok(await page.isChecked('input[data-setting="ask_chat_name"]'), "on by default");
+    await page.evaluate(() => { CZ.settings.back(); });
+    await page.addInitScript(() => { delete window.CAEZEN_SNAPSHOT.settings_page; });
+    await page.reload();
+    await page.click("#gear");
+    await page.waitForSelector(".settings-page .err");
+    ok((await page.$eval(".settings-page .err", (e) => e.textContent)).includes("No preview data"), "message");
+  } },
+  { name: "usage banner: a page loaded without the usage button does not throw", load: false, async run({ page, url }) {
+    await page.route("**/index.html", async (route) => {
+      const res = await route.fetch();
+      const html = (await res.text()).replace(/<button class="ubtn"[\s\S]*?<\/button>/, "");
+      await route.fulfill({ response: res, body: html });
+    });
+    await page.goto(url);
+    await page.waitForSelector("#rail .ritem");
+    ok(await page.$("#ubtn") === null, "the button should be gone");
+    await page.evaluate(() => { window.dispatchEvent(new Event("resize")); return CZ.usage.refresh(); });
+    await page.waitForTimeout(150);
+  } },
   { name: "runner helpers: which launch errors mean 'no browser installed'", load: false, async run() {
     const yes = ["browserType.launch: Executable doesn't exist at C:\\x\\chrome.exe",
       "browserType.launch: Chromium distribution 'chrome' is not found at C:\\Program Files\\Google\\Chrome\\chrome.exe",

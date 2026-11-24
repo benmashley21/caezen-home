@@ -158,8 +158,13 @@ def save_settings(path: Path, settings: dict) -> dict:
             clean[e["key"]] = bool(value)
         elif valid(e, value):
             clean[e["key"]] = value
-    merged = {**DEFAULT_SETTINGS, **clean}
     path = Path(path)
+    try:
+        existing = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        existing = {}
+    unknown = {k: v for k, v in existing.items() if k not in DEFAULT_SETTINGS} if isinstance(existing, dict) else {}
+    merged = {**unknown, **DEFAULT_SETTINGS, **clean}  # keys another build wrote are kept, not dropped
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(merged, indent=2), encoding="utf-8")

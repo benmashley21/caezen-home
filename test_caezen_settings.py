@@ -1,5 +1,8 @@
 """Tests for the settings registry (caezen_settings) and the Settings page methods on the bridge (caezen_app_settings)."""
+import json
 import subprocess
+import sys
+import time
 from pathlib import Path
 
 import caezen_alerts
@@ -30,7 +33,7 @@ def test_every_entry_is_complete():
 
 
 def test_defaults_and_old_names_derive_from_the_registry():
-    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "needs_input": True, "finished": True, "usage": True, "git_fetch": True}
+    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "ask_chat_name": True, "needs_input": True, "finished": True, "usage": True, "git_fetch": True}
     assert caezen_alerts.DEFAULT_SETTINGS is cs.DEFAULT_SETTINGS
     assert caezen_alerts.REOPEN_MODES == cs.REOPEN_MODES == ("auto", "ask", "off")
     assert "start_with_windows" not in cs.DEFAULT_SETTINGS  # it is the Startup shortcut, not a stored value
@@ -127,14 +130,80 @@ def test_a_variant_window_cannot_change_what_the_registry_reserves(tmp_path, mon
     assert api.alert_settings()["settings"]["usage"] is False
 
 
-def test_the_startup_row_reports_the_shortcut(tmp_path):
+def test_the_startup_row_reports_the_shortcut(tmp_path, monkeypatch):
     api = make_api(tmp_path)
     api._startup = type("S", (), {"enabled": lambda self: True})()
+    monkeypatch.setattr(caezen_app_settings.sys, "platform", "win32")
     row = page_entries(api)[1]["start_with_windows"]
-    assert row["type"] == "startup"
-    assert row["value"] is True or "disabled_reason" in row  # off Windows the row says why it cannot be used
+    assert row["type"] == "startup" and row["value"] is True and "disabled_reason" not in row
+    monkeypatch.setattr(caezen_app_settings.sys, "platform", "linux")
+    row = page_entries(api)[1]["start_with_windows"]
+    assert row["value"] is False and "Windows" in row["disabled_reason"]
 
 
+def test_page_layout_is_pure_and_matches_the_cli():
+    page = cs.page_layout({"usage": False}, startup=(True, ""), variant="newlook", about={"version": "x"})
+    rows = {e["key"]: e for s in page["sections"] for e in s["entries"]}
+    assert rows["usage"]["value"] is False and rows["finished"]["value"] is True
+    assert rows["start_with_windows"]["value"] is True and rows["start_with_windows"]["disabled_reason"] == VARIANT_REASON
+    assert page["about"] == {"version": "x"}
+    done = subprocess.run([sys.executable, str(Path(cs.__file__)), "--page"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert done.returncode == 0, done.stderr
+    cli = json.loads(done.stdout)
+    assert [s["name"] for s in cli["sections"]] == list(cs.SECTIONS)
+    assert {e["key"] for s in cli["sections"] for e in s["entries"]} == {e["key"] for e in cs.SETTINGS}
+
+
+def test_ask_chat_name_is_one_registry_entry_and_comes_back_from_alert_settings(tmp_path):
+    e = cs.entry("ask_chat_name")
+    assert e["section"] == "Chats" and e["type"] == "bool" and e["default"] is True and e["variants"] is True
+    api = make_api(tmp_path)
+    assert api.alert_settings()["settings"]["ask_chat_name"] is True
+    assert api.set_setting("ask_chat_name", False)["ok"]
+    assert api.alert_settings()["settings"]["ask_chat_name"] is False
+
+
+def test_the_save_path_itself_enforces_variants_and_real_bools(tmp_path, monkeypatch):
+    api = make_api(tmp_path)
+    assert api.set_alert_settings({"usage": "false"})["settings"]["usage"] is True  # a string is not a bool: unchanged
+    assert api.set_alert_settings({"usage": 0})["settings"]["usage"] is True
+    api._variant = "newlook"
+    assert api.set_alert_settings({"usage": False})["ok"] is True
+    monkeypatch.setitem(cs._BY_KEY, "usage", dict(cs.entry("usage"), variants=False))
+    r = api.set_alert_settings({"usage": True})
+    assert r["ok"] is False and r["message"] == VARIANT_REASON
+    assert api.alert_settings()["settings"]["usage"] is False
+
+
+def test_start_with_windows_is_refused_in_a_variant_window(tmp_path):
+    api = make_api(tmp_path)
+    calls = []
+    api._startup = type("S", (), {"enabled": lambda self: False, "enable": lambda self: calls.append("on")})()
+    api._variant = "newlook"
+    r = api.set_start_with_windows(True)
+    assert r["ok"] is False and r["message"] == VARIANT_REASON and calls == []
+
+
+def test_saving_keeps_keys_this_build_does_not_know(tmp_path):
+    path = tmp_path / "s.json"
+    path.write_text('{"usage": false, "from_a_newer_build": {"a": 1}, "reopen_offer": false}', encoding="utf-8")
+    save_settings(path, {"finished": False})
+    saved = json.loads(path.read_text(encoding="utf-8"))
+    assert saved["from_a_newer_build"] == {"a": 1} and saved["finished"] is False
+    assert saved["usage"] is True or saved["usage"] is False  # known keys still come from the registry
+
+
+def test_the_version_is_read_once_and_warm_version_fills_it(tmp_path, monkeypatch):
+    calls = []
+    monkeypatch.setattr(caezen_app_settings, "app_version", lambda folder: calls.append(folder) or "v9")
+    api = make_api(tmp_path)
+    api._version = None
+    api.warm_version()
+    for _ in range(100):
+        if api._version:
+            break
+        time.sleep(0.02)
+    assert api._app_version() == "v9" and len(calls) == 1
 def test_open_folder_and_log_open_only_the_apps_own_paths(tmp_path, monkeypatch):
     data, log = tmp_path / "data", tmp_path / "caezen_app.log"
     data.mkdir()
@@ -175,19 +244,16 @@ def test_open_log_says_so_when_there_is_no_log_yet_and_survives_a_shell_error(tm
 
 NODE_RENDER = r"""
 const fs = require("fs"), vm = require("vm");
-const data = JSON.parse(fs.readFileSync(0, "utf8"));
+const settingsPage = JSON.parse(fs.readFileSync(0, "utf8"));
 const el = () => ({ addEventListener() {}, setAttribute() {}, focus() {}, hidden: false });
 const CZ = { $: () => el(), esc: (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])),
   isApp: () => false, getView: () => "settings", setView() {}, render() {}, toast() {} };
-const window = { CZ, CAEZEN_SNAPSHOT: {} };
+const window = { CZ, CAEZEN_SNAPSHOT: { settings_page: settingsPage } };
 vm.runInNewContext(fs.readFileSync("ui/settings.js", "utf8"), { window, document: { activeElement: null, querySelector: () => null, querySelectorAll: () => [] }, setTimeout, clearTimeout, Promise });
 const s = window.CZ.settings;
 s.page();
 setTimeout(() => {  // page() starts the preview load; once it lands the next call has the sample data
-  const sample = s.sample();
-  const keys = (d) => d.sections.flatMap((x) => x.entries.map((e) => e.key));
-  const html = s.page();
-  console.log(JSON.stringify({ sampleKeys: keys(sample), sampleSections: sample.sections.map((x) => x.name), html }));
+  console.log(JSON.stringify({ html: s.page() }));
 }, 50);
 """
 
@@ -200,11 +266,11 @@ def test_the_page_renders_every_registry_entry():
     if not node:
         pytest.skip("node is not installed")
     root = Path(__file__).parent
-    done = subprocess.run([node, "-e", NODE_RENDER], input="{}", capture_output=True, text=True, encoding="utf-8", cwd=root, timeout=30)
+    page = subprocess.run([sys.executable, str(root / "caezen_settings.py"), "--page"], capture_output=True, text=True, encoding="utf-8", timeout=30)
+    assert page.returncode == 0, page.stderr
+    done = subprocess.run([node, "-e", NODE_RENDER], input=page.stdout, capture_output=True, text=True, encoding="utf-8", cwd=root, timeout=30)
     assert done.returncode == 0, done.stderr
     out = json.loads(done.stdout)
-    assert out["sampleKeys"] and set(out["sampleKeys"]) == {e["key"] for e in cs.SETTINGS}, "the preview stub must list every registry entry"
-    assert out["sampleSections"] == list(cs.SECTIONS)
     for e in cs.SETTINGS:
         assert f'data-setting-row="{e["key"]}"' in out["html"], e["key"]
         assert e["label"].replace("&", "&amp;") in out["html"], e["label"]

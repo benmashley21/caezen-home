@@ -1,4 +1,4 @@
-/* Caezen Home: asks for a name before a new chat starts. The name goes to Claude as `claude --name=<name>`, so it is the
+/* Caezen Home: asks for a name (and the model, effort and mode, newchat-options.js) before a new chat starts. The name goes to Claude as `claude --name=<name>`, so it is the
    chat's own name (Claude's prompt box, /resume and the terminal title), not just a label here. Skip or an empty name
    starts the chat unnamed. The quick-task box does not ask: its text already names the job it starts. */
 const CZNewChat = (() => {
@@ -15,7 +15,7 @@ const CZNewChat = (() => {
     return !(window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.ask_chat_name === false);
   }
 
-  // Resolves the name typed ("" for Skip or nothing typed), or null when cancelled.
+  // Resolves {name, options}: the name typed ("" for Skip or nothing typed) and the picked options, or null when cancelled.
   function askName(project) {
     const d = $("ncdlg");
     const input = $("nc-name");
@@ -23,9 +23,11 @@ const CZNewChat = (() => {
     $("nc-title").textContent = `New chat in ${project.name}`;
     input.value = "";
     d.returnValue = "";
+    const filled = CZNewChatOptions.fill();
     return new Promise((resolve) => {
       d.addEventListener("close", () => {
-        const got = d.returnValue === "ok" ? input.value : d.returnValue === "skip" ? "" : null;
+        const got = d.returnValue === "ok" ? { name: input.value, options: CZNewChatOptions.read() }
+          : d.returnValue === "skip" ? { name: "", options: CZNewChatOptions.read() } : null;
         if (d.returnValue !== "ok") restoreFocus(before);
         resolve(got);
       }, { once: true });
@@ -45,15 +47,16 @@ const CZNewChat = (() => {
   // gets the same answer, not a second dialog.
   let pending = null;
 
-  // Asks (unless switched off), then calls go(name). Escape or Cancel starts nothing.
+  // Asks (unless switched off), then calls go(name, options). Escape or Cancel starts nothing; with the question off, go("")
+  // gets no options, so the settings apply.
   function start(project, go) {
     if (pending) return pending;
     pending = (async () => {
       try {
         if (!(await shouldAsk())) return go("");
-        const name = await askName(project);
-        if (name === null) return;
-        return go(name.replace(/\s+/g, " ").trim());
+        const got = await askName(project);
+        if (got === null) return;
+        return go(got.name.replace(/\s+/g, " ").trim(), got.options);
       } finally { pending = null; }
     })();
     return pending;

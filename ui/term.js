@@ -186,7 +186,7 @@
     }
     if (!r || !r.ok) { CZ.toast((r && r.message) || "Couldn't open the terminal."); return null; }
     const tab = addTab({
-      sid: r.session_id, kind, ident, title: r.title || meta.title, name: meta.name || "", color: meta.color,
+      sid: r.session_id, kind, ident, title: r.title || meta.title, name: CZ.isApp() ? r.name || "" : meta.name || "", color: meta.color,
       projectKey: meta.projectKey, attached: !!r.attached, preview: !CZ.isApp(),
     });
     if (meta.background) renderTabs();
@@ -217,8 +217,7 @@
       const chat = row.kind === "chat" ? chats.find((c) => c.id === row.ident) : null;
       const key = chat ? chat.project : row.kind === "new" ? row.ident : null;
       const proj = projects.find((p) => p.key === key);
-      const name = row.kind === "new" && proj && row.title !== proj.name ? row.title : ""; // a named new chat keeps its name
-      addTab({ sid: row.session_id, kind: row.kind, ident: row.ident, title: row.title, name, color: proj ? proj.color : "#5b96ad",
+      addTab({ sid: row.session_id, kind: row.kind, ident: row.ident, title: row.title, name: row.name || "", color: proj ? proj.color : "#5b96ad",
         projectKey: key, attached: !!row.attached, preview: false, adopted: true,
         size: row.cols > 0 && row.rows > 0 ? { cols: row.cols, rows: row.rows } : null });
       n += 1;

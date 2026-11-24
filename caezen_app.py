@@ -354,12 +354,13 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             args = name_args(name)
             title = clean_chat_name(name) or project.name
         try:
-            session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident)
+            session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident,
+                                        name=clean_chat_name(name) if kind == "new" else "")
         except Exception as exc:
             log.exception("could not start claude in a terminal")
             raise ActionError(f"Couldn't start Claude Code: {exc}") from exc
         return {"ok": True, "message": f"Opened “{title}”", "session_id": session.id,
-                "title": title, "attached": attached}
+                "title": title, "attached": attached, "name": session.name}
 
     def _term_close(self, session_id: str) -> dict:
         if self._terms is None:
@@ -388,7 +389,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             return _fail(GROUP_MESSAGE)
         if not _isdir(project.path):
             return _fail(f"Folder not found: {project.path}")
-        clean = clean_chat_name(name)
+        clean = cmd_safe(clean_chat_name(name))  # wt starts pwsh, which hands a claude.cmd shim to cmd.exe
         self._start_tab(clean or project.name, project.path, ps_command(clean))
         return _ok(f"Started a new {project.name} chat")
 

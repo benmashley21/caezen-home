@@ -1,4 +1,4 @@
-/* Caezen Home: asks for a name before a new chat starts. The name goes to Claude as `claude -n <name>`, so it is the
+/* Caezen Home: asks for a name before a new chat starts. The name goes to Claude as `claude --name=<name>`, so it is the
    chat's own name (Claude's prompt box, /resume and the terminal title), not just a label here. Skip or an empty name
    starts the chat unnamed. The quick-task box does not ask: its text already names the job it starts. */
 const CZNewChat = (() => {

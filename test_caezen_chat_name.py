@@ -101,3 +101,28 @@ def test_in_app_name_for_a_cmd_shim_loses_cmd_significant_characters(tmp_path):
     result = h.api.term_open("new", "alphaapp", 'a%PATH% ^ & | < > "b" c')
     assert spawner.procs[0].argv == [shim, "--name=aPATH b c"]
     assert result["title"] == "aPATH b c"
+
+
+def test_pop_out_name_loses_cmd_significant_characters_and_the_title_matches(tmp_path):
+    h, _, _ = make_api(tmp_path)
+    h.api.new_chat("alphaapp", 'q " & echo PWNED2 %USERNAME% ^ | < >')
+    argv, _cwd = h.spawned[0]
+    assert argv[argv.index("--title") + 1] == "q echo PWNED2 USERNAME"
+    assert decode(argv[-1]) == "$n = 'q echo PWNED2 USERNAME'; claude \"--name=$n\""
+
+
+def test_term_open_returns_the_name_actually_used_and_lists_it(tmp_path):
+    shim = r"C:\npm\claude.cmd"
+    h, _, _ = make_api(tmp_path)
+    h.api._claude_path = shim
+    named = h.api.term_open("new", "alphaapp", "a & b")
+    plain = h.api.term_open("new", "alphaapp", "")
+    assert named["name"] == "a b" and plain["name"] == ""
+    rows = {r["session_id"]: r["name"] for r in h.api.term_list()["data"]}
+    assert rows == {named["session_id"]: "a b", plain["session_id"]: ""}
+
+
+def test_a_name_equal_to_the_project_name_is_still_a_name(tmp_path):
+    h, _, _ = make_api(tmp_path)
+    r = h.api.term_open("new", "alphaapp", "AlphaApp")
+    assert r["name"] == "AlphaApp"

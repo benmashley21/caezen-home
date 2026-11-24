@@ -27,6 +27,12 @@ const focused = (page) => page.evaluate(() => { const a = document.activeElement
 const toast = (page) => page.evaluate(() => { const t = document.getElementById("toast"); return t.hidden ? "" : t.textContent; });
 const sortMode = (page) => page.evaluate(() => CZ.getSortMode());
 const chatProject = (page, id) => page.evaluate((i) => CZ.getData().chats.find((c) => c.id === i).project, id);
+// The name dialog is shut AND its New chat call has finished. `dialog.open` goes false inside close(), but the close
+// event (which hands the name on, starts the tab and returns focus) is a later task, so "not open" alone is too early.
+const dialogDone = async (page) => {
+  await page.waitForSelector("#ncdlg:not([open])", { state: "attached" });
+  await page.waitForFunction(() => !CZNewChat.busy());
+};
 const clickItem = (page, label) => page.locator("#menu .ritem", { hasText: label }).first().click();
 const openChatMenu = async (page, sel = C06) => { await page.click(sel); await page.waitForFunction(() => !document.getElementById("menu").hidden); };
 const expectOpen = async (page, owner, label, what) => {
@@ -498,8 +504,24 @@ const cases = [
     same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 0, "no tab before Start");
     await page.keyboard.type("  Tidy   the docs ");
     await page.keyboard.press("Enter");
-    await page.waitForSelector("#ncdlg:not([open])", { state: "attached" });
+    await dialogDone(page);
     same(await page.$$eval("#tabs .tab[data-sid] .tt", (e) => e.map((x) => x.textContent.trim())), ["Tidy the docs"], "tab title is the name");
+  } },
+  { name: "new chat: the dialog reads closed before its chat starts, so cases wait on dialogDone, not on the dialog alone", async run({ page }) {
+    await page.click('#rail [data-view="mid-site"]');
+    await page.click('#main [data-new="mid-site"]');
+    await page.waitForSelector("#ncdlg[open]");
+    await page.keyboard.type("order");
+    // close() clears `open` at once, but the close event that starts the tab is a later task: this is the window that
+    // made the case above flaky when it only waited for "#ncdlg:not([open])".
+    const right = await page.evaluate(() => {
+      document.getElementById("ncdlg").close("ok");
+      return { open: document.getElementById("ncdlg").open, tabs: document.querySelectorAll("#tabs .tab[data-sid]").length, busy: CZNewChat.busy() };
+    });
+    same(right, { open: false, tabs: 0, busy: true }, "straight after close()");
+    await dialogDone(page);
+    same(await page.$$eval("#tabs .tab[data-sid] .tt", (e) => e.map((x) => x.textContent.trim())), ["order"], "tab once done");
+    ok(!(await page.evaluate(() => CZNewChat.busy())), "not busy once done");
   } },
   { name: "new chat: Escape and Cancel start nothing", async run({ page }) {
     await page.click('#rail [data-view="mid-site"]');
@@ -507,12 +529,12 @@ const cases = [
     await page.waitForSelector("#ncdlg[open]");
     await page.keyboard.type("never started");
     await page.keyboard.press("Escape");
-    await page.waitForSelector("#ncdlg:not([open])", { state: "attached" });
+    await dialogDone(page);
     await page.click('#main [data-new="mid-site"]');
     await page.waitForSelector("#ncdlg[open]");
     same(await page.inputValue("#nc-name"), "", "the field is cleared on reopening");
     await page.click("#nc-cancel");
-    await page.waitForSelector("#ncdlg:not([open])", { state: "attached" });
+    await dialogDone(page);
     same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 0, "tabs after Escape and Cancel");
   } },
   { name: "new chat: an empty name or Skip starts the chat unnamed (tab titled with the project)", async run({ page }) {
@@ -567,8 +589,7 @@ const cases = [
     await page.keyboard.press("Control+n");
     same(await page.inputValue("#nc-name"), "keep me", "typed name after Ctrl+N");
     await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length >= 1);
-    await page.waitForTimeout(300);
+    await dialogDone(page);
     same(await page.$$eval("#tabs .tab[data-sid] .tt", (e) => e.map((x) => x.textContent.trim())), ["keep me"], "tabs");
   } },
   { name: "new chat: two quick clicks on New chat open one dialog and start one chat", async run({ page }) {
@@ -576,8 +597,7 @@ const cases = [
     await page.evaluate(() => { const b = document.querySelector('#main [data-new="mid-site"]'); b.click(); b.click(); });
     await page.waitForSelector("#ncdlg[open]");
     await page.keyboard.type("once"); await page.keyboard.press("Enter");
-    await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length >= 1);
-    await page.waitForTimeout(300);
+    await dialogDone(page);
     same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 1, "tabs");
   } },
   { name: "new chat: Cancel and Escape give focus back to where it was", async run({ page }) {
@@ -586,7 +606,7 @@ const cases = [
     await page.keyboard.press("Enter");
     await page.waitForSelector("#ncdlg[open]");
     await page.keyboard.press("Escape");
-    await page.waitForSelector("#ncdlg:not([open])", { state: "attached" });
+    await dialogDone(page);
     ok(await page.evaluate(() => document.activeElement.dataset.new === "mid-site"), "focus is back on the New chat button after Escape");
   } },
   { name: "new chat: turning the Settings switch off stops the dialog (the page's own toggle, not a snapshot edit)", async run({ page }) {

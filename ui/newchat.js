@@ -59,5 +59,9 @@ const CZNewChat = (() => {
     return pending;
   }
 
-  return { start, askName };
+  // True from the moment New chat is called until its chat has started (or it was cancelled). The dialog's own `open`
+  // goes false inside close(), before the close event hands the name on, so the browser cases wait on this instead.
+  const busy = () => pending !== null;
+
+  return { start, askName, busy };
 })();

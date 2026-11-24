@@ -18,10 +18,12 @@
   const shaped = {
     collapsed: (v) => (Array.isArray(v) && v.every((k) => typeof k === "string") ? v : undefined),
     usage_metric: (v) => (v === "raw" || v === "share" ? v : undefined),
+    rail_chats: (v) => (typeof v === "boolean" ? v : undefined),  // a setting (caezen_settings), read with the theme
   };
-  const DEFAULT = { collapsed: [], usage_metric: "share" };
+  const DEFAULT = { collapsed: [], usage_metric: "share", rail_chats: false };
 
   function fromStorage(key) {
+    if (!LS[key]) return undefined;
     try {
       const raw = localStorage.getItem(LS[key]);
       return raw == null ? undefined : shaped[key](key === "collapsed" ? JSON.parse(raw) : raw);
@@ -78,11 +80,12 @@
         Promise.resolve().then(() => api.alert_settings()).catch(() => null),
       ]);
       if (ui && ui.ok) take(ui.state);
-      if (st && st.ok) theme = st.settings.theme;
+      if (st && st.ok) { theme = st.settings.theme; take({ rail_chats: st.settings.rail_chats }); }
     } else if (snap()) {
       // Preview hook for the browser tests: prefs_delay_ms makes the answer slow (-1: it never comes).
       if (snap().prefs_delay_ms) await new Promise((r) => { if (snap().prefs_delay_ms > 0) setTimeout(r, snap().prefs_delay_ms); });
       take(snap().ui_state);
+      take({ rail_chats: snap().rail_chats });
       theme = previewTheme();
     }
     if (theme) CZTheme.apply(theme);

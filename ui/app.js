@@ -161,13 +161,13 @@ const CZ = (() => {
   // Rows for a list of projects and their visible sub-projects, depth first. A folded project keeps its caret but hides its rows.
   function treeRows(list, shown, depth = 0) {
     return list.map((p) => {
-      const kids = childrenOf(p).filter(shown);
+      const kids = childrenOf(p).filter(shown), own = CZRailChats.of(p);
       const open = !collapsed.has(p.key);
-      const caret = kids.length
+      const caret = kids.length || own.length
         ? `<button class="caret" type="button" data-toggle="${p.key}" aria-expanded="${open}" aria-label="${open ? "Fold" : "Unfold"} ${esc(p.name)}">${ic("chev")}</button>`
         : `<span class="caret-sp" aria-hidden="true"></span>`;
       const row = `<div class="trow" style="--d:${Math.min(depth, 5)}"${CZRail.rowAttrs(p, sortMode)}>${caret}<button class="ritem${p.total_chats ? "" : " idle"}" type="button" data-view="${p.key}" style="--c:${p.color}" aria-current="${view === p.key}"><span class="dot"></span><span class="nm">${esc(p.name)}</span><span class="need-dot" data-dot="${p.key}" hidden></span><span class="ct">${p.total_chats || ""}</span></button>${CZRail.moreBtn(p, sortMode)}</div>`;
-      return row + (kids.length && open ? treeRows(kids, shown, depth + 1) : "");
+      return row + (open ? treeRows(kids, shown, depth + 1) + CZRailChats.rows(p, own, depth) : "");
     }).join("");
   }
 

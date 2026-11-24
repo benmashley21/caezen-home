@@ -30,7 +30,7 @@ const own = [
   { name: "Projects menu opens with Sort / Expand / Collapse", async run({ page }) {
     await page.click("[data-railmenu]");
     await expectOpen(page, "options", "Projects", "Projects menu");
-    same((await menu(page)).items, ["Sort: Custom order", "Sort: Recent activity", "Sort: A–Z", "Expand all", "Collapse all"], "Projects menu items");
+    same((await menu(page)).items, ["Sort: Custom order", "Sort: Recent activity", "Sort: A–Z", "Expand all", "Collapse all", "Show chats"], "Projects menu items");
   } },
   { name: "Projects menu: picking a sort changes the order", async run({ page }) {
     await page.click("[data-railmenu]"); await clickItem(page, "Sort: A–Z");
@@ -315,4 +315,4 @@ const own = [
   } },
 ];
 
-module.exports = [...own, ...require("./cases-settings.cjs"), ...require("./cases-newchat.cjs"), ...require("./cases-launch.cjs"), ...require("./cases-levels.cjs"), ...require("./cases-prefs.cjs"), ...require("./cases-refresh.cjs"), ...require("./cases-scan-retry.cjs")];
+module.exports = [...own, ...require("./cases-settings.cjs"), ...require("./cases-newchat.cjs"), ...require("./cases-launch.cjs"), ...require("./cases-levels.cjs"), ...require("./cases-prefs.cjs"), ...require("./cases-refresh.cjs"), ...require("./cases-scan-retry.cjs"), ...require("./cases-railchats.cjs")];

@@ -33,7 +33,7 @@ def test_every_entry_is_complete():
 
 
 def test_defaults_and_old_names_derive_from_the_registry():
-    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "needs_input": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "theme": "system"}
+    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "needs_input": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "theme": "system", "rail_chats": False}
     assert caezen_alerts.DEFAULT_SETTINGS is cs.DEFAULT_SETTINGS
     assert caezen_alerts.REOPEN_MODES == cs.REOPEN_MODES == ("auto", "ask", "off")
     assert "start_with_windows" not in cs.DEFAULT_SETTINGS  # it is the Startup shortcut, not a stored value
@@ -333,3 +333,10 @@ def test_page_layout_takes_label_overrides_and_the_page_shows_the_current_mode(t
     _, rows = page_entries(make_api(tmp_path))
     assert rows["chat_mode"]["choices"][0]["label"] == "Use my Claude Code setting (Plan first)"
     assert rows["chat_model"]["choices"][0]["label"] == "Use my Claude Code setting"
+
+
+def test_rail_chats_is_one_general_switch_off_by_default():
+    e = cs.entry("rail_chats")
+    assert (e["section"], e["type"], e["default"], e["label"]) == ("General", "bool", False, "Show chats in the sidebar")
+    assert e["help"] == "List each project's chats under it in the sidebar."
+    assert cs.check("rail_chats", True) == "" and cs.check("rail_chats", "yes") != ""

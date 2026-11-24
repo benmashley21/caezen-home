@@ -62,6 +62,7 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
   /* opaque cover for the 2px gap after Home and an 8px apron with a hairline, so scrolled tabs pass cleanly underneath */
   box-shadow: -2px 0 0 var(--side), 8px 0 0 var(--side), 9px 0 0 var(--line) }
 .rail-toggle:hover { background: var(--hover); color: var(--ink) }
+.rail-toggle:disabled { opacity: .55; cursor: default; background: var(--side); color: var(--ink-2) }
 .rail-toggle[aria-pressed="true"] { background: var(--sel); color: var(--accent-text) }
 .tab.home { font-weight: 600; position: sticky; left: 0; z-index: 3; width: 60px; justify-content: center; padding: 0; background: var(--side) }
 .tab.home[aria-selected="true"] { color: var(--ink) }

@@ -279,9 +279,9 @@ const S = {
     h.T.renderTabs();
     assert.strictEqual(h.tabsEl.tabEls.some((t) => t.main === h.doc.activeElement), false, "stole focus");
   },
-  async toggle_absent_on_home() {
+  async toggle_kept_but_disabled_on_home() {
     const h = setup(); h.T.renderTabs();
-    assert.ok(!/data-rail-show/.test(h.tabsEl.html), "toggle on Home view");
+    assert.ok(/data-rail-show[^>]* disabled/.test(h.tabsEl.html), "toggle missing or enabled on Home view");
   },
   async toggle_sits_right_after_home_and_is_not_a_tab() {
     const h = setup(); h.T.renderTabs(); h.T.show("preview-fake-1"); h.T.renderTabs();
@@ -335,7 +335,7 @@ SCENARIOS = [
     "keyboard_at_ends_no_false_announcement", "keyboard_move_then_tab_closed",
     "reopen_keeps_position", "preview_ids_do_not_collide", "preview_hook_off_in_app",
     "click_keeps_focus_on_the_tab", "render_keeps_focus_inside_the_bar", "render_does_not_steal_focus",
-    "toggle_absent_on_home", "toggle_sits_right_after_home_and_is_not_a_tab", "toggle_flips_panel_and_aria", "drag_left_past_first_tab_lands_at_index_0", "toggle_keeps_focus_across_render",
+    "toggle_kept_but_disabled_on_home", "toggle_sits_right_after_home_and_is_not_a_tab", "toggle_flips_panel_and_aria", "drag_left_past_first_tab_lands_at_index_0", "toggle_keeps_focus_across_render",
 ]
 
 

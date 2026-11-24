@@ -5,40 +5,9 @@ const fs = require("fs");
 const path = require("path");
 const { notInstalled, playwrightMissing, stripNonCode } = require("./helpers.cjs");
 
-const CUSTOM = ["Zeta Works", "Alpha Group", "Mid Site", "Misc"];
-const AZ = ["Alpha Group", "Mid Site", "Zeta Works", "Misc"];
-// Recent ranks a project by its newest chat, pinned or not: Mid Site 20 min (c06), Zeta Works 4 h (pinned c01), Misc 1 d.
-const RECENT = ["Mid Site", "Zeta Works", "Alpha Group", "Misc"];
-const C06 = '[data-chatmenu="c06"]';
-const C06_TITLE = "Write the release notes";
+const { CUSTOM, AZ, RECENT, C06, C06_TITLE, ok, same, topProjects, menu, focused, toast, sortMode, chatProject, clickItem, openChatMenu, expectOpen, LAST_CHAT, LAST_TITLE } = require("./case-helpers.cjs");
 
-const ok = (cond, msg) => { if (!cond) throw new Error(msg); };
-const same = (got, want, what) => ok(JSON.stringify(got) === JSON.stringify(want), `${what}: expected ${JSON.stringify(want)}, got ${JSON.stringify(got)}`);
-
-const topProjects = (page) => page.$$eval("#rail .trow", (rows) =>
-  rows.filter((r) => r.style.getPropertyValue("--d") === "0").map((r) => r.querySelector(".nm").textContent.trim()));
-const menu = (page) => page.evaluate(() => {
-  const m = document.getElementById("menu");
-  const lbl = m.querySelector(".lbl");
-  return { open: !m.hidden, owner: m.dataset.owner || "", label: lbl ? lbl.textContent.trim() : "",
-    items: [...m.querySelectorAll(".ritem")].map((b) => b.textContent.trim()) };
-});
-const focused = (page) => page.evaluate(() => { const a = document.activeElement; return { id: a.id || "", chatmenu: a.dataset ? a.dataset.chatmenu || "" : "" }; });
-const toast = (page) => page.evaluate(() => { const t = document.getElementById("toast"); return t.hidden ? "" : t.textContent; });
-const sortMode = (page) => page.evaluate(() => CZ.getSortMode());
-const chatProject = (page, id) => page.evaluate((i) => CZ.getData().chats.find((c) => c.id === i).project, id);
-const clickItem = (page, label) => page.locator("#menu .ritem", { hasText: label }).first().click();
-const openChatMenu = async (page, sel = C06) => { await page.click(sel); await page.waitForFunction(() => !document.getElementById("menu").hidden); };
-const expectOpen = async (page, owner, label, what) => {
-  const m = await menu(page);
-  ok(m.open && m.owner === owner, `${what}: expected the ${owner} menu open, got ${JSON.stringify(m)}`);
-  if (label) ok(m.label === label, `${what}: expected menu titled "${label}", got "${m.label}"`);
-};
-// A row near the bottom of the list: its ⋯ stays clear of a menu dropped from the header at the top right.
-const LAST_CHAT = '[data-chatmenu="c10"]';
-const LAST_TITLE = "Brainstorm the newsletter";
-
-const cases = [
+const own = [
   { name: "page loads: footer counts the fixture", async run({ page }) {
     const foot = await page.textContent("#foot");
     ok(foot.includes("10 chats") && foot.includes("7 projects"), `footer should say 10 chats, 7 projects; got "${foot}"`);
@@ -227,7 +196,18 @@ const cases = [
     }), [...names.keys()]);
     ok(!bad.length, `these names are undefined or empty on the page: ${bad.map((n) => `${n} (${names.get(n)})`).join(", ")}`);
   } },
-  // Unit cases for the runner's own helpers; they need no page.
+  { name: "usage banner: a page loaded without the usage button does not throw", load: false, async run({ page, url }) {
+    await page.route("**/index.html", async (route) => {
+      const res = await route.fetch();
+      const html = (await res.text()).replace(/<button class="ubtn"[\s\S]*?<\/button>/, "");
+      await route.fulfill({ response: res, body: html });
+    });
+    await page.goto(url);
+    await page.waitForSelector("#rail .ritem");
+    ok(await page.$("#ubtn") === null, "the button should be gone");
+    await page.evaluate(() => { window.dispatchEvent(new Event("resize")); return CZ.usage.refresh(); });
+    await page.waitForTimeout(150);
+  } },
   { name: "runner helpers: which launch errors mean 'no browser installed'", load: false, async run() {
     const yes = ["browserType.launch: Executable doesn't exist at C:\\x\\chrome.exe",
       "browserType.launch: Chromium distribution 'chrome' is not found at C:\\Program Files\\Google\\Chrome\\chrome.exe",
@@ -307,17 +287,6 @@ const cases = [
     await page.waitForSelector("#reopenbanner:not([hidden])");
     same(await page.$$eval("#tabs .tab[data-sid]", (e) => e.length), 0, "tabs opened without a click");
   } },
-  { name: "settings: When Caezen Home starts is a labelled three-way choice, Reopen my chats by default, keyboard selectable", async run({ page }) {
-    await page.click("#gear");
-    const group = page.locator('fieldset[data-reopen-set]');
-    ok((await group.locator("legend").textContent()).trim() === "When Caezen Home starts", "legend");
-    same(await group.locator("label").allTextContents().then((a) => a.map((t) => t.trim())), ["Reopen my chats", "Ask me first", "Don't reopen"], "options");
-    same(await group.locator("input:checked").evaluateAll((e) => e.map((x) => x.value)), ["auto"], "default");
-    await page.locator('input[name="reopen_mode"][value="auto"]').focus();
-    await page.keyboard.press("ArrowDown");
-    same(await group.locator("input:checked").evaluateAll((e) => e.map((x) => x.value)), ["ask"], "arrow key moves the choice");
-    ok(await page.locator('[data-alert-set="reopen_offer"]').count() === 0, "the old checkbox should be gone");
-  } },
   { name: "tab strip: the active tab is scrolled fully into view, clear of the pinned Home and panel toggle", async run({ page }) {
     await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.preview_tabs = Array.from({ length: 8 }, (_, i) => ({ title: "Chat number " + (i + 1) })); });
     await page.reload();
@@ -337,12 +306,6 @@ const cases = [
       ok(c.inBar && c.clearOfPinned && c.topmost, `tab ${n} not fully visible: ${JSON.stringify(c)}`);
     }
   } },
-  { name: "settings: the preview shows the snapshot's reopen_mode as the selected option", async run({ page }) {
-    await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.reopen_mode = "ask"; });
-    await page.reload();
-    await page.click("#gear");
-    same(await page.locator('fieldset[data-reopen-set] input:checked').evaluateAll((e) => e.map((x) => x.value)), ["ask"], "selected mode");
-  } },
   { name: "runner helpers: stripNonCode keeps ${} code, blanks comments, strings, regexes and template text", load: false, async run() {
     const src = ["// CZLine", "/* CZBlock */", 'const a = "CZStr"; const b = \'CZStr2\';', "const t = `CZText ${CZKept} CZText2 ${f({ x: CZNested })} CZEnd`;",
       "const r = /[\"'] CZRegex/; const q = 1 / 2; CZAfter();"].join("\n");
@@ -351,4 +314,5 @@ const cases = [
     same(stripNonCode(src).split("\n").length, src.split("\n").length, "line count");
   } },
 ];
-module.exports = cases;
+
+module.exports = [...own, ...require("./cases-settings.cjs"), ...require("./cases-newchat.cjs")];

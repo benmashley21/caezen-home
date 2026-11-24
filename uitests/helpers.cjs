@@ -1,4 +1,4 @@
-/* Small pure helpers for run.cjs and cases.cjs, so they can be unit-tested without a browser. */
+/* Small pure helpers for run.cjs and the cases*.cjs files, so they can be unit-tested without a browser. */
 
 // A launch error that means "this browser isn't installed" (a skip), as opposed to "it is, but broke" (a failure).
 const notInstalled = (msg) => /Executable doesn't exist/.test(msg) || /distribution '[^']*' is not found/.test(msg);

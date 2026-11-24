@@ -171,7 +171,7 @@
   }
 
   async function open(kind, ident, meta) {
-    // kind "chat": ident is the chat id. kind "new": ident is the project key.
+    // kind "chat": ident is the chat id. kind "new": ident is the project key; meta.name is the name given to the new chat.
     // meta.background: add the tab without bringing it to the front (reopen.js, restoring several at once).
     if (meta.focusExisting) {
       const existing = tabFor(kind, ident);
@@ -179,14 +179,14 @@
     }
     let r;
     if (CZ.isApp()) {
-      r = await window.pywebview.api.term_open(kind, ident);
+      r = await window.pywebview.api.term_open(kind, ident, meta.name || "");
     } else {
       previewN += 1;
       r = { ok: true, session_id: `preview-${previewN}`, title: meta.title, attached: false };
     }
     if (!r || !r.ok) { CZ.toast((r && r.message) || "Couldn't open the terminal."); return null; }
     const tab = addTab({
-      sid: r.session_id, kind, ident, title: r.title || meta.title, color: meta.color,
+      sid: r.session_id, kind, ident, title: r.title || meta.title, name: CZ.isApp() ? r.name || "" : meta.name || "", color: meta.color,
       projectKey: meta.projectKey, attached: !!r.attached, preview: !CZ.isApp(),
     });
     if (meta.background) renderTabs();
@@ -217,7 +217,7 @@
       const chat = row.kind === "chat" ? chats.find((c) => c.id === row.ident) : null;
       const key = chat ? chat.project : row.kind === "new" ? row.ident : null;
       const proj = projects.find((p) => p.key === key);
-      addTab({ sid: row.session_id, kind: row.kind, ident: row.ident, title: row.title, color: proj ? proj.color : "#5b96ad",
+      addTab({ sid: row.session_id, kind: row.kind, ident: row.ident, title: row.title, name: row.name || "", color: proj ? proj.color : "#5b96ad",
         projectKey: key, attached: !!row.attached, preview: false, adopted: true,
         size: row.cols > 0 && row.rows > 0 ? { cols: row.cols, rows: row.rows } : null });
       n += 1;
@@ -245,7 +245,7 @@
   async function reopen(sid) {
     const tab = tabs.get(sid);
     if (!tab) return;
-    const meta = { title: tab.title, color: tab.color, projectKey: tab.projectKey };
+    const meta = { title: tab.title, name: tab.name, color: tab.color, projectKey: tab.projectKey };
     const { kind, ident } = tab;
     const at = order.indexOf(sid);
     discard(sid);
@@ -263,7 +263,7 @@
       r = await CZ.api.open({ id: tab.ident, title: tab.title });
     } else {
       const project = CZ.getData().projects.find((p) => p.key === tab.projectKey) || { key: tab.projectKey, name: tab.title, path: "" };
-      r = await CZ.api.newChat(project);  // a new tab has no chat id yet, so Windows Terminal starts a new chat too
+      r = await CZ.api.newChat(project, tab.name);  // a new tab has no chat id yet, so Windows Terminal starts a new chat too
     }
     if (r && r.message) CZ.toast(r.message);
   }

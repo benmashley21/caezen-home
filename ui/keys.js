@@ -1,19 +1,22 @@
-/* Keyboard for Caezen Home: Ctrl+K search, Ctrl+N new chat (the project on screen, or Misc), Ctrl+W closes the open
+/* Keyboard for Caezen Home: Ctrl+K search, Ctrl+N new chat (the project on screen, or Misc), Ctrl+, opens Settings (Escape goes back), Ctrl+W closes the open
    terminal tab, F5 refreshes, arrow keys move between chat rows and Enter opens one. Escape closes menus. */
 (() => {
   const $ = (id) => document.getElementById(id);
   document.addEventListener("keydown", (e) => {
     const view = CZ.getView();
     if (e.key === "Escape") {
+      const popover = !$("menu").hidden || ($("upop") && !$("upop").hidden); // one Escape closes it and nothing else
       $("menu").hidden = true;
       if (e.target === $("q")) $("q").blur(); // folds the narrow-window search overlay / scope dropdown
+      else if (view === "settings" && !popover && CZ.settings.escape(e)) e.preventDefault(); // back to where you were
       return;
     }
     if (e.key === "F5") { e.preventDefault(); CZ.load(true); CZ.usage.refresh(); return; }
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
+    if (mod && k === ",") { e.preventDefault(); CZ.settings.open(); return; }
     if (mod && k === "k") { e.preventDefault(); $("q").focus(); $("q").select(); return; }
-    if (mod && k === "n") { e.preventDefault(); CZ.newChatFromHere($("newchat")); return; }
+    if (mod && k === "n") { e.preventDefault(); if (!document.querySelector("dialog[open]")) CZ.newChatFromHere($("newchat")); return; }
     if (mod && k === "w" && view.startsWith("term:")) {
       e.preventDefault();
       const close = document.querySelector(`[data-close-tab="${view.slice(5)}"]`);

@@ -433,7 +433,7 @@ function fakeOpen(p, failIds = []) {
   {
     const p = page({ offer: autoOffer }); load(p);
     await wait(50);
-    p.els.gpop = p.els.gpop || p.CZ.$("gpop"); p.els.gpop.hidden = false;  // the settings popover is open
+    p.els.upop = p.els.upop || p.CZ.$("upop"); p.els.upop.hidden = false;  // the usage popover is open
     await wait(1500);
     assert.ok(!p.view.v.startsWith("term:"), "an open popover also stops the jump");
   }

@@ -4,6 +4,7 @@
 data and never raises into JS. Data comes from caezen_data; actions start Windows Terminal
 tabs or Explorer with subprocess.Popen and do not wait for them.
 """
+import base64
 import logging
 import re
 import shutil
@@ -26,9 +27,11 @@ from caezen_app_open_tabs import OpenTabActions
 from caezen_app_projects import ProjectActions
 from caezen_app_relocate import RelocateActions
 from caezen_app_search import SearchActions
+from caezen_app_settings import SettingsActions
 from caezen_app_startup import StartupActions
 from caezen_app_tasks import TaskActions
 from caezen_app_usage import UsageActions
+from caezen_chat_name import clean_chat_name, cmd_safe, name_args, ps_command
 from caezen_chats import ChatError, chat_rows, load_state
 from caezen_data import (
     ASSIGN_FILE,
@@ -79,6 +82,14 @@ def _isdir(path: str) -> bool:
     return bool(path) and Path(path).is_dir()
 
 
+def _command_args(command: str) -> list:
+    """pwsh arguments for a script. Only the plain `claude` goes as text: any script (it may carry a chat name) is sent as
+    -EncodedCommand, base64 of UTF-16, so wt.exe never sees a `;` or `"` of it."""
+    if command == "claude" or command.startswith("claude "):
+        return ["-Command", command]
+    return ["-EncodedCommand", base64.b64encode(command.encode("utf-16-le")).decode("ascii")]
+
+
 def _tab_title(title: str) -> str:
     # wt.exe reads ';' as a command separator, so it never reaches the command line.
     clean = " ".join(title.replace(";", "").split())
@@ -114,7 +125,7 @@ def _project_json(p: Project) -> dict:
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
           ChatActions, AgentActions, AgentWriteActions, AlertActions, TaskActions, RelocateActions, FormatActions,
-          OpenTabActions):
+          OpenTabActions, SettingsActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
@@ -239,8 +250,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def open_chat(self, chat_id: str) -> dict:
         return self._guarded(self._open_chat, chat_id)
 
-    def new_chat(self, project_key: str) -> dict:
-        return self._guarded(self._new_chat, project_key)
+    def new_chat(self, project_key: str, name: str = "") -> dict:
+        return self._guarded(self._new_chat, project_key, name)
 
     def open_folder(self, project_key: str) -> dict:
         return self._guarded(self._open_folder, project_key)
@@ -248,8 +259,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def move_chat(self, chat_id: str, project_key: str) -> dict:
         return self._guarded(self._move_chat, chat_id, project_key)
 
-    def term_open(self, kind: str, ident: str) -> dict:
-        return self._guarded(self._term_open, kind, ident)
+    def term_open(self, kind: str, ident: str, name: str = "") -> dict:
+        return self._guarded(self._term_open, kind, ident, name)
 
     def term_close(self, session_id: str) -> dict:
         return self._guarded(self._term_close, session_id)
@@ -318,7 +329,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._start_tab(title, cwd, "claude " + " ".join(args))
         return _ok(f"Opened “{title}” in a new tab")
 
-    def _term_open(self, kind: str, ident: str) -> dict:
+    def _term_open(self, kind: str, ident: str, name: str = "") -> dict:
         if self._terms is None:
             raise ActionError("The terminal is not available in this session.")
         if kind == "chat":
@@ -331,19 +342,26 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
                 raise ActionError(GROUP_MESSAGE)
             if not _isdir(project.path):
                 raise ActionError(f"Folder not found: {project.path}")
-            args, cwd, title, attached = [], project.path, project.name, False
+            args, cwd, attached, title = [], project.path, False, project.name
         else:
             raise ActionError("Unknown terminal kind.")
         claude = self._claude_path or shutil.which("claude")
         if not claude:
             raise ActionError("claude was not found on PATH.")
+        if kind == "new":
+            if claude.lower().endswith((".cmd", ".bat")):  # an npm shim runs through cmd.exe
+                name = cmd_safe(clean_chat_name(name))
+            args = name_args(name)
+            title = clean_chat_name(name) or project.name
+        used = clean_chat_name(name) if kind == "new" else ""
         try:
-            session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident)
+            session = self._terms.start(kind, title, [claude, *args], self._trusted(cwd), attached=attached, ident=ident,
+                                        name=used)
         except Exception as exc:
             log.exception("could not start claude in a terminal")
             raise ActionError(f"Couldn't start Claude Code: {exc}") from exc
         return {"ok": True, "message": f"Opened “{title}”", "session_id": session.id,
-                "title": title, "attached": attached}
+                "title": title, "attached": attached, "name": used}
 
     def _term_close(self, session_id: str) -> dict:
         if self._terms is None:
@@ -364,7 +382,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             return _fail("The terminal server is not running.")
         return {"ok": True, "message": "", "port": self._term_server.port, "token": self._term_server.token}
 
-    def _new_chat(self, project_key: str) -> dict:
+    def _new_chat(self, project_key: str, name: str = "") -> dict:
         project = self._project(project_key)
         if project is None:
             return _fail("Couldn't find that project. Try Refresh.")
@@ -372,7 +390,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             return _fail(GROUP_MESSAGE)
         if not _isdir(project.path):
             return _fail(f"Folder not found: {project.path}")
-        self._start_tab(project.name, project.path, "claude")
+        clean = cmd_safe(clean_chat_name(name))  # wt starts pwsh, which hands a claude.cmd shim to cmd.exe
+        self._start_tab(clean or project.name, project.path, ps_command(clean))
         return _ok(f"Started a new {project.name} chat")
 
     def _open_folder(self, project_key: str) -> dict:
@@ -434,7 +453,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def _start_tab(self, title: str, cwd: str, command: str) -> None:
         argv = [
             "wt.exe", "-w", "0", "nt", "--title", _tab_title(title), "--suppressApplicationTitle",
-            "-d", cwd, "pwsh", "-NoLogo", "-NoExit", "-Command", command,
+            "-d", cwd, "pwsh", "-NoLogo", "-NoExit", *_command_args(command),
         ]
         self._launch(argv, cwd=self._trusted(cwd))
 

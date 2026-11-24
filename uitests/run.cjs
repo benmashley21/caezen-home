@@ -7,6 +7,7 @@
    Env CAEZEN_UI_TEST_BROWSER_PATH (testing the runner itself) launches only that executable.
    Usage: node run.cjs [substring of a case name]. */
 const fs = require("fs");
+const { execFileSync } = require("child_process");
 const http = require("http");
 const path = require("path");
 const { notInstalled, playwrightMissing } = require("./helpers.cjs");
@@ -60,6 +61,10 @@ function stampedFixture() {
   const now = noon.getTime();
   for (const c of f.chats) c.mtime = now - (f.now - c.mtime);
   f.now = now;
+  // The Settings page's data comes from the registry itself (caezen_settings.py), so a new setting needs no test stub.
+  const py = process.env.CAEZEN_PYTHON || "python";
+  try { f.settings_page = JSON.parse(execFileSync(py, [path.join(__dirname, "..", "caezen_settings.py"), "--page"], { encoding: "utf8" })); }
+  catch (e) { console.log(`FAIL  could not generate the settings page data with "${py}" (set CAEZEN_PYTHON): ${e.message}`); process.exit(1); }
   return JSON.stringify(f);
 }
 const fixture = stampedFixture();

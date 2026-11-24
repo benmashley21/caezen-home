@@ -2,7 +2,7 @@
 fixed fake snapshot in uitests/fixture.json) and clicked through, so bugs the static string tests miss are caught:
 a module that is undefined, a menu that closes the moment it opens, focus that goes to the wrong button.
 
-The cases live in uitests/cases.cjs and are run by uitests/run.cjs under Node with Playwright. When node, Playwright
+The cases live in uitests/cases*.cjs and are run by uitests/run.cjs under Node with Playwright. When node, Playwright
 or a browser isn't available the test is skipped, so the suite still passes on a machine without them. Only a
 missing node, a playwright that node can't find, or no installed browser skips; a browser that fails to launch, a
 failing case or a timeout fails. Set CAEZEN_UI_TESTS_REQUIRED=1 (CI) to fail instead of skipping."""
@@ -81,7 +81,7 @@ def test_ui_behaviour_in_a_headless_browser():
     node = _node()
     if not node:
         _skip_or_fail("node is not installed")
-    env = {**os.environ, "NODE_PATH": _node_path()}
+    env = {**os.environ, "NODE_PATH": _node_path(), "CAEZEN_PYTHON": sys.executable}
     try:
         code, output = _run(node, env)
     except subprocess.TimeoutExpired as exc:

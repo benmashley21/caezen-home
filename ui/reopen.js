@@ -208,7 +208,7 @@ const CZReopen = (() => {
 
   // A menu or popover is open, or something other than the page itself has the keyboard.
   function busyUi() {
-    const open = ["menu", "gpop", "upop"].some((id) => { const e = $(id); return !!e && !e.hidden; });
+    const open = ["menu", "upop"].some((id) => { const e = $(id); return !!e && !e.hidden; });
     const a = document.activeElement;
     return open || !!(a && a !== document.body && a !== document.documentElement);
   }

@@ -77,6 +77,7 @@ def main(argv: list = None) -> int:
               git=GitCache(), health=HealthCache(), startup=startup, sync=sync, variant=variant.name)
     api._trust_projects_at_start()  # underscore: not published to the page
     api._start_usage_polling()  # underscore: not published to the page
+    api.warm_version()  # git describe for the Settings page, off the UI thread
     api._start_alerts(_no_toast if variant.is_variant else ToastNotifier(ICON_PATH).show)  # 30 s job poll, usage toasts
     where = {"x": OFFSCREEN[0], "y": OFFSCREEN[1], "focus": False} if smoke else {}  # never steals focus
     window = webview.create_window(

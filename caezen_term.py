@@ -28,11 +28,12 @@ def default_spawner(argv, cwd=None, env=None, dimensions=DEFAULT_SIZE):
 
 
 class Session:
-    def __init__(self, sid: str, title: str, kind: str, proc, attached: bool, ident: str = ""):
+    def __init__(self, sid: str, title: str, kind: str, proc, attached: bool, ident: str = "", name: str = ""):
         self.id = sid
         self.title = title
         self.kind = kind
         self.attached = attached
+        self.name = name  # the name given to a new chat ("" when unnamed), kept apart from the title
         self.ident = ident  # the chat id or project key this tab was opened for
         self.rows, self.cols = DEFAULT_SIZE  # the size the pty was last given, so a page that re-adopts the session can match it
         self.status = "running"
@@ -108,9 +109,9 @@ class TermManager:
         self._sessions = {}
         self._lock = threading.Lock()
 
-    def start(self, kind: str, title: str, argv: list, cwd: str, attached: bool = False, ident: str = "") -> Session:
+    def start(self, kind: str, title: str, argv: list, cwd: str, attached: bool = False, ident: str = "", name: str = "") -> Session:
         proc = self._spawner(argv, cwd=cwd, env=self._env, dimensions=DEFAULT_SIZE)
-        session = Session(uuid.uuid4().hex[:12], title, kind, proc, attached, ident)
+        session = Session(uuid.uuid4().hex[:12], title, kind, proc, attached, ident, name)
         with self._lock:
             self._sessions[session.id] = session
         threading.Thread(target=self._read_loop, args=(session,), name=f"pty-{session.id}", daemon=True).start()
@@ -126,7 +127,7 @@ class TermManager:
             sessions = list(self._sessions.values())
         return [
             {"session_id": s.id, "title": s.title, "kind": s.kind, "status": s.status, "attached": s.attached,
-             "ident": s.ident, "cols": s.cols, "rows": s.rows}
+             "ident": s.ident, "name": s.name, "cols": s.cols, "rows": s.rows}
             for s in sessions
         ]
 

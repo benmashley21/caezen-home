@@ -3,6 +3,7 @@ shortcut and turning it on or off. Refusals come back as ok: false with the reas
 """
 import sys
 
+from caezen_settings import VARIANT_REASON
 from caezen_startup import StartupError
 
 
@@ -14,6 +15,8 @@ class StartupActions:
         return self._guarded(self._set_start_with_windows, bool(on))
 
     def _set_start_with_windows(self, on: bool) -> dict:
+        if self._variant:
+            return {"ok": False, "message": VARIANT_REASON, "enabled": self._startup.enabled()}
         if sys.platform != "win32":
             return {"ok": False, "message": "Start with Windows works only on Windows.", "enabled": False}
         try:

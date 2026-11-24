@@ -1,5 +1,5 @@
 /* Caezen Home alerts on the page: the Needs you row on Home, in-app toasts for new items, the red dots on projects,
-   the gear menu with the alert toggles, and the usage pill's pulse. Reads CZ.getData() for the data it shows.
+   the gear button that opens Settings, and the usage pill's pulse. Reads CZ.getData() for the data it shows.
    The toasts from the desktop come from the app itself (caezen_alerts); these are the in-window ones. */
 const CZAlerts = (() => {
   const $ = (id) => document.getElementById(id);
@@ -68,58 +68,6 @@ const CZAlerts = (() => {
     markDots();
   }
 
-  // ----- the gear menu: the three alert toggles, kept per computer -----
-
-  const TOGGLES = [
-    ["needs_input", "Notify when a chat needs me"],
-    ["finished", "Notify when a chat finishes"],
-    ["usage", "Usage alerts at 80% and 95%"],
-    ["git_fetch", "Fetch Git repos in the background every 15 min"],
-  ];
-
-  const REOPEN = [["auto", "Reopen my chats"], ["ask", "Ask me first"], ["off", "Don't reopen"]];
-
-  // Arrowing through the radios changes the choice at every step: save once it settles, and show what was saved.
-  let modeTimer = 0;
-  let modeSeq = 0;
-  function saveMode(value) {
-    clearTimeout(modeTimer);
-    const seq = ++modeSeq;
-    modeTimer = setTimeout(() => {
-      call("set_alert_settings", { reopen_mode: value }).then((r) => {
-        const saved = r && r.settings && r.settings.reopen_mode;
-        if (saved && seq === modeSeq) $("gpop").querySelectorAll("[data-reopen-mode]").forEach((x) => { x.checked = x.value === saved; });
-      });
-    }, 300);
-  }
-
-  function gearHtml() {
-    const reopen = `<fieldset class="rset" data-reopen-set><legend>When Caezen Home starts</legend>` +
-      REOPEN.map(([v, t]) => `<label class="tog"><input type="radio" name="reopen_mode" value="${v}" data-reopen-mode> <span>${t}</span></label>`).join("") +
-      `</fieldset>`;
-    return TOGGLES.map(([key, text]) => `<label class="tog"><input type="checkbox" data-alert-set="${key}"> <span>${text}</span></label>`).join("") + reopen +
-      `<label class="tog" data-startup-row><input type="checkbox" data-startup-set> <span>Start Caezen Home when I sign in</span></label>` +
-      `<p class="note" data-variant-note hidden>Start with Windows is set by the main Caezen Home window.</p>` +
-      `<p class="note">Saved on this computer only.</p>`;
-  }
-
-  async function openGear(open) {
-    const pop = $("gpop");
-    pop.hidden = !open;
-    $("gear").setAttribute("aria-expanded", String(open));
-    if (!open) return;
-    const r = await call("alert_settings");
-    const s = (r && r.settings) || { needs_input: true, finished: true, usage: true, reopen_mode: (window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.reopen_mode) || "auto" };
-    pop.querySelectorAll("[data-alert-set]").forEach((box) => { box.checked = !!s[box.dataset.alertSet]; });
-    pop.querySelectorAll("[data-reopen-mode]").forEach((r) => { r.checked = r.value === (s.reopen_mode || "auto"); });
-    const st = await call("start_with_windows");
-    // A variant window leaves Start with Windows to the main window, so the toggle is replaced by a note.
-    const variant = !!CZ.getData().variant;
-    pop.querySelector("[data-startup-row]").hidden = variant;
-    pop.querySelector("[data-variant-note]").hidden = !variant;
-    pop.querySelector("[data-startup-set]").checked = !!(st && st.enabled);
-  }
-
   async function pollUsage() {
     if (!isApp()) return;
     try {
@@ -143,27 +91,16 @@ const CZAlerts = (() => {
   }
 
   function init() {
-    const wrap = document.createElement("span");
-    wrap.className = "gearwrap";
-    wrap.innerHTML = `<button class="btn ghost gear" id="gear" type="button" aria-haspopup="dialog" aria-expanded="false" aria-controls="gpop" aria-label="Settings" title="Settings"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg></button>
-      <div class="upop gpop" id="gpop" role="dialog" aria-label="Settings" hidden>${gearHtml()}</div>`;
-    $("newchat").before(wrap);
-    $("gear").addEventListener("click", () => openGear($("gpop").hidden));
-    $("gpop").addEventListener("change", (e) => {
-      const box = e.target.closest("[data-alert-set]");
-      if (box) call("set_alert_settings", { [box.dataset.alertSet]: box.checked });
-      const mode = e.target.closest("[data-reopen-mode]");
-      if (mode && mode.checked) saveMode(mode.value);
-      const startup = e.target.closest("[data-startup-set]");
-      if (startup) {
-        call("set_start_with_windows", startup.checked).then((r) => {
-          if (!r || r.ok) return;
-          startup.checked = !!r.enabled; // the shortcut was not changed, so the box shows what is true
-          CZ.toast(r.message || "Couldn't change Start with Windows.");
-        });
-      }
-    });
-    document.addEventListener("keydown", (e) => { if (e.key === "Escape") openGear(false); });
+    const gear = document.createElement("button");
+    gear.className = "btn ghost gear";
+    gear.id = "gear";
+    gear.type = "button";
+    gear.setAttribute("aria-pressed", "false");
+    gear.setAttribute("aria-label", "Settings");
+    gear.title = "Settings (Ctrl+,)";
+    gear.innerHTML = `<svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-sliders"/></svg>`;
+    $("newchat").before(gear);
+    gear.addEventListener("click", () => CZ.settings.toggle()); // the page lives in settings.js
     document.addEventListener("click", (e) => {
       const open = e.target.closest("[data-need-open]");
       if (open) { openNeed(open.dataset.needOpen); return; }

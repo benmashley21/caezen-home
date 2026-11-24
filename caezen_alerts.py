@@ -13,13 +13,12 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from caezen_data import FINISHED_STATES, Job
+from caezen_settings import DEFAULT_SETTINGS, REOPEN_MODES, STORED, entry, valid  # noqa: F401  (names re-exported)
 
 log = logging.getLogger("caezen_alerts")
 NEEDS_STATES = ("blocked", "needs-input")
 DAY_SECONDS = 24 * 60 * 60
 USAGE_THRESHOLDS = (80, 95)
-DEFAULT_SETTINGS = {"needs_input": True, "finished": True, "usage": True, "git_fetch": True, "reopen_mode": "auto"}
-REOPEN_MODES = ("auto", "ask", "off")  # reopen chats on start: do it, ask first, or leave them
 
 
 @dataclass(frozen=True)
@@ -143,22 +142,29 @@ def load_settings(path: Path) -> dict:
     except (OSError, ValueError):
         return settings
     if isinstance(data, dict):
-        for key in DEFAULT_SETTINGS:
-            if isinstance(DEFAULT_SETTINGS[key], bool) and isinstance(data.get(key), bool):
-                settings[key] = data[key]
-        if data.get("reopen_mode") in REOPEN_MODES:
-            settings["reopen_mode"] = data["reopen_mode"]
-        elif data.get("reopen_offer") is False:  # the checkbox this setting replaced: its "off" still means off
-            settings["reopen_mode"] = "off"
+        for e in STORED:
+            if valid(e, data.get(e["key"])):
+                settings[e["key"]] = data[e["key"]]
+        if not valid(entry("reopen_mode"), data.get("reopen_mode")) and data.get("reopen_offer") is False:
+            settings["reopen_mode"] = "off"  # the checkbox this setting replaced: its "off" still means off
     return settings
 
 
 def save_settings(path: Path, settings: dict) -> dict:
-    clean = {k: bool(settings[k]) for k in DEFAULT_SETTINGS if k in settings and isinstance(DEFAULT_SETTINGS[k], bool)}
-    if settings.get("reopen_mode") in REOPEN_MODES:
-        clean["reopen_mode"] = settings["reopen_mode"]
-    merged = {**DEFAULT_SETTINGS, **clean}
+    clean = {}
+    for e in STORED:
+        value = settings.get(e["key"])
+        if e["type"] == "bool" and e["key"] in settings:
+            clean[e["key"]] = bool(value)
+        elif valid(e, value):
+            clean[e["key"]] = value
     path = Path(path)
+    try:
+        existing = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        existing = {}
+    unknown = {k: v for k, v in existing.items() if k not in DEFAULT_SETTINGS} if isinstance(existing, dict) else {}
+    merged = {**unknown, **DEFAULT_SETTINGS, **clean}  # keys another build wrote are kept, not dropped
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(merged, indent=2), encoding="utf-8")

@@ -65,6 +65,7 @@ from caezen_usage_feed import default_feed
 from caezen_win import tell_move_in_progress
 from caezen_wt import command_args as _command_args, tab_title as _tab_title
 
+from caezen_app_util import _fail, _isdir, _memory_result, _now_ms, _ok, _project_json  # noqa: F401  (also used by other modules via caezen_app)
 UI_PATH = APP_DIR / "ui" / "index.html"
 log = logging.getLogger("caezen_app")
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -78,39 +79,12 @@ class ActionError(Exception):
     """An action was refused before anything started; the message is user-facing."""
 
 
-def _now_ms() -> int:
-    return int(time.time() * 1000)
-
-
-def _isdir(path: str) -> bool:
-    return bool(path) and Path(path).is_dir()
-
-
 def _close_allowed(api: "Api") -> bool:
     """False while a project move runs: the window stays open and says why, because a move cannot stop half-way."""
     if not api.move_in_flight():
         return True
     tell_move_in_progress()
     return False
-
-
-def _ok(message: str) -> dict:
-    return {"ok": True, "message": message}
-
-
-def _fail(message: str) -> dict:
-    return {"ok": False, "message": message}
-
-
-def _memory_result(message: str) -> dict:
-    return {"ok": False, "message": message, "dir": "", "index_md": "", "files": [], "claude_md": []}
-
-
-def _project_json(p: Project) -> dict:
-    return {
-        "key": p.key, "name": p.name, "path": p.path, "color": p.color,
-        "sub": p.sub, "misc": p.misc, "keywords": list(p.keywords), "archived": p.archived,
-    }
 
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
@@ -201,8 +175,9 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
 
     def _kept(self, loaded):
         """For a scan being kept (under the lock): tabs whose claude moved on (/clear, /resume) follow it. A dropped older scan never gets here."""
-        if self._terms is not None and loaded[1].live_ok:
-            self._terms.relink(loaded[1].interactive)
+        relink = getattr(self._terms, "relink", None)  # a stand-in terminal manager may not have one
+        if relink and loaded[1].live_ok:
+            relink(loaded[1].interactive)
         return loaded
 
     def _load_raw(self):

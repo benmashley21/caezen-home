@@ -75,3 +75,15 @@ def test_the_ui_mark_is_a_64_px_copy_of_the_icon(built):
 
     assert img.size == (64, 64) and img.mode == "RGBA"
     assert img.getpixel((0, 0))[3] == 0 and white_share(img) > 0.08
+
+
+def test_the_badge_icon_is_an_orange_dot_with_a_white_ring_at_16_and_32_px(built):
+    entries = ico_entries(built / "caezen-badge.ico")
+
+    assert [w for w, _, _ in entries] == [16, 32]
+    for w, _, img in entries:
+        assert img.getpixel((0, 0))[3] == 0  # the corner is outside the dot
+        r, g, b, a = img.getpixel((w // 2, w // 2))
+        assert a == 255 and (r, g, b) == (232, 89, 12)
+        edge = img.getpixel((w // 2, 0))  # the top of the ring
+        assert edge[3] > 200 and min(edge[:3]) >= 200

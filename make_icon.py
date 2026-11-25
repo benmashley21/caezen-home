@@ -1,4 +1,4 @@
-"""Draws the Caezen Home app icon: the CZ monogram in Caezen steel-teal on a rounded cream square.
+"""Draws the Caezen Home app icon: a white CZ monogram on a rounded Caezen steel-teal square.
 
 The letter shapes come from assets/cz-mark.png (a greyscale mask cut from the user's monogram artwork).
 Every size is drawn on its own at 8x and reduced once, so the 16 px image is not a shrunken 256 px;
@@ -18,8 +18,8 @@ HOME = Path(__file__).resolve().parent
 DEFAULT_OUT = HOME
 MARK = HOME / "assets" / "cz-mark.png"
 SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
-CREAM = (241, 238, 225, 255)  # the artwork's paper colour
 TEAL = (100, 157, 174, 255)  # #649DAE, Caezen steel-teal
+WHITE = (255, 255, 255, 255)
 SUPERSAMPLE = 8
 
 
@@ -31,11 +31,11 @@ def mark_width(size: int) -> float:
 def draw(size: int, mark: Image.Image) -> Image.Image:
     big = size * SUPERSAMPLE
     img = Image.new("RGBA", (big, big), (0, 0, 0, 0))
-    ImageDraw.Draw(img).rounded_rectangle((0, 0, big - 1, big - 1), radius=round(big * 0.22), fill=CREAM)
+    ImageDraw.Draw(img).rounded_rectangle((0, 0, big - 1, big - 1), radius=round(big * 0.22), fill=TEAL)
     w = round(big * mark_width(size))
     h = round(w * mark.height / mark.width)
     letters = mark.resize((w, h), Image.Resampling.LANCZOS)
-    img.paste(Image.new("RGBA", (w, h), TEAL), ((big - w) // 2, (big - h) // 2), letters)
+    img.paste(Image.new("RGBA", (w, h), WHITE), ((big - w) // 2, (big - h) // 2), letters)
     return img.resize((size, size), Image.Resampling.LANCZOS)
 
 

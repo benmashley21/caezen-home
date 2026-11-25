@@ -51,21 +51,20 @@ def test_png_is_a_256_px_rgba_image(built):
     assert img.mode == "RGBA"
 
 
-def teal_share(img) -> float:
-    """The share of the image's pixels that are close to Caezen steel-teal (#649DAE)."""
+def white_share(img) -> float:
+    """The share of the image's pixels that are near-white (the letters)."""
     px = list(img.convert("RGBA").get_flattened_data())
-    near = [p for p in px if p[3] > 200 and abs(p[0] - 100) < 30 and abs(p[1] - 157) < 30 and abs(p[2] - 174) < 30]
-    return len(near) / len(px)
+    return sum(1 for p in px if p[3] > 200 and min(p[:3]) >= 225) / len(px)
 
 
-def test_corners_are_transparent_and_the_body_is_cream(built):
+def test_corners_are_transparent_and_the_body_is_steel_teal(built):
     img = dict((w, im) for w, _, im in ico_entries(built / "caezen.ico"))[256]
 
     assert img.getpixel((0, 0))[3] == 0  # outside the rounded corner
     r, g, b, a = img.getpixel((20, 128))  # inside the square, left of the letters
-    assert a == 255 and (r, g, b) == (241, 238, 225)
+    assert a == 255 and (r, g, b) == (100, 157, 174)
 
 
-def test_the_letters_are_steel_teal_at_every_size(built):
+def test_the_letters_are_white_at_every_size(built):
     for w, _, img in ico_entries(built / "caezen.ico"):
-        assert teal_share(img) > 0.08, f"the {w} px icon has almost no steel-teal letters"
+        assert white_share(img) > 0.08, f"the {w} px icon has almost no white letters"

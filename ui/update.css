@@ -1,0 +1,4 @@
+/* Caezen Home: the "was updated, restart" banner (update.js). Reuses the .fmt banner look from formatcheck.css. */
+#updbanner { flex: none; padding: 8px 12px 0; background: var(--surface) }
+#updbanner[hidden] { display: none }
+#updbanner .fmt { align-items: center }

@@ -77,6 +77,7 @@ def main(argv: list = None) -> int:
               git=GitCache(), health=HealthCache(), startup=startup, sync=sync, variant=variant.name)
     api._trust_projects_at_start()  # underscore: not published to the page
     api._start_usage_polling()  # underscore: not published to the page
+    api._start_update_watch()  # the code version this window runs, for the "was updated" banner
     api.warm_version()  # git describe for the Settings page, off the UI thread
     api._start_alerts(_no_toast if variant.is_variant else ToastNotifier(ICON_PATH).show)  # 30 s job poll, usage toasts
     where = {"x": OFFSCREEN[0], "y": OFFSCREEN[1], "focus": False} if smoke else {}  # never steals focus
@@ -88,6 +89,7 @@ def main(argv: list = None) -> int:
     )
     if smoke:
         Smoke(window, smoke[0], smoke[1], api=api)
+    api._close_window = window.destroy  # the update banner's Restart closes the window
     api._folder_picker = lambda start: window.create_file_dialog(webview.FOLDER_DIALOG, directory=start)
     window.events.loaded += lambda: _on_loaded(window)
     window.events.shown += lambda: _on_shown(window, variant.title)

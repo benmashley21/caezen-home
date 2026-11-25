@@ -1,0 +1,69 @@
+/* Caezen Home update notice: a slim banner under the top bar when the app's code on disk is newer than the code this
+   window started with (a PR was merged under it). Polls window.pywebview.api.update_status() every 60 s and on window
+   focus. Restart calls restart_app(); Later hides it until the version changes again. In the preview it shows nothing
+   unless window.CAEZEN_SNAPSHOT.update is set, e.g. {updated: true, from: "a", to: "b"}. */
+const CZUpdate = (() => {
+  const $ = (id) => document.getElementById(id);
+  const isApp = () => !!(window.pywebview && window.pywebview.api);
+  const POLL_MS = 60 * 1000;
+  let status = null;
+  let later = null;     // the "to" version Later was pressed for
+  let painted = "";
+
+  async function fetchStatus() {
+    if (isApp()) return window.pywebview.api.update_status();
+    return (window.CAEZEN_SNAPSHOT && window.CAEZEN_SNAPSHOT.update) || null;
+  }
+
+  function paint() {
+    const host = $("updbanner");
+    if (!host) return;
+    const show = !!(status && status.updated && status.to !== later);
+    const sig = show ? String(status.to) : "";
+    if (sig === painted) return;
+    painted = sig;
+    host.hidden = !show;
+    host.innerHTML = show ? `<div class="fmt warn" role="status">
+      <svg class="i fmt-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-alert"/></svg>
+      <div class="fmt-body"><p class="fmt-head">Caezen Home was updated — restart to use the new version.</p></div>
+      <div class="fmt-actions">
+        <button class="btn sm" type="button" data-upd="restart">Restart</button>
+        <button class="btn sm ghost" type="button" data-upd="later">Later</button>
+      </div></div>` : "";
+  }
+
+  async function refresh() {
+    try { status = await fetchStatus(); } catch (e) { return; }
+    paint();
+  }
+
+  async function restart() {
+    const btn = $("updbanner").querySelector('[data-upd="restart"]');
+    if (btn) btn.disabled = true;
+    let r = null;
+    try { r = isApp() ? await window.pywebview.api.restart_app() : null; } catch (e) { r = null; }
+    if (r && r.ok) return; // the window is about to close
+    if (btn) btn.disabled = false;
+    if (window.CZ && CZ.toast) CZ.toast((r && r.message) || "Couldn't restart.");
+  }
+
+  function onClick(ev) {
+    const b = ev.target.closest("[data-upd]");
+    if (!b) return;
+    if (b.dataset.upd === "later") { later = status && status.to; paint(); }
+    else restart();
+  }
+
+  function start() {
+    const host = $("updbanner");
+    if (host) host.addEventListener("click", onClick);
+    refresh();
+    setInterval(refresh, POLL_MS);
+    window.addEventListener("focus", refresh); // the backend caches, so this is cheap
+  }
+
+  if (isApp() || window.CAEZEN_SNAPSHOT) start();
+  else window.addEventListener("pywebviewready", start);
+  return { refresh, paint };
+})();
+window.CZUpdate = CZUpdate;

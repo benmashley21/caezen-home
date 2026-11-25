@@ -217,7 +217,7 @@ def test_a_bar_without_a_number_is_skipped():
 
 def test_missing_settings_file_gives_the_defaults(tmp_path):
     assert load_settings(tmp_path / "settings.json") == DEFAULT_SETTINGS
-    assert DEFAULT_SETTINGS == {"needs_input": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "theme": "system", "rail_chats": False}
+    assert DEFAULT_SETTINGS == {"needs_input": True, "taskbar_badge": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "theme": "system", "rail_chats": False}
 
 
 def test_settings_round_trip_through_the_file(tmp_path):
@@ -375,3 +375,81 @@ def test_reopen_mode_saves_only_known_values(tmp_path):
     assert save_settings(path, {"reopen_mode": "bogus"})["reopen_mode"] == "auto"
     saved = json.loads(path.read_text(encoding="utf-8"))
     assert "reopen_offer" not in saved and saved["needs_input"] is True
+
+
+# ----- the taskbar badge -----
+
+
+def make_badged(tmp_path, live, settings=None, badge=None):
+    counts = []
+    path = tmp_path / "settings.json"
+    if settings is not None:
+        save_settings(path, settings)
+    alerts = Alerts(load_live=live, usage_windows=lambda: [], titles=lambda: {}, notify=Recorder(), settings_path=path,
+                    focused_chat=lambda: None, now_ms=lambda: 1_000_000, badge=badge or counts.append)
+    return alerts, counts
+
+
+def test_the_badge_is_told_how_many_chats_need_you_after_each_tick(tmp_path):
+    live = FakeLive({"a": busy("a"), "b": busy("b")}, {"a": blocked("a"), "b": blocked("b")},
+                    {"a": blocked("a"), "b": busy("b")}, {"a": busy("a"), "b": busy("b")})
+    alerts, counts = make_badged(tmp_path, live)
+
+    for _ in range(4):
+        alerts.tick()
+
+    assert counts == [0, 2, 1, 0]
+
+
+def test_finished_chats_do_not_count_towards_the_badge(tmp_path):
+    live = FakeLive({"a": busy("a")}, {"a": done("a")})
+    alerts, counts = make_badged(tmp_path, live)
+
+    alerts.tick()
+    alerts.tick()
+
+    assert counts == [0, 0] and [r["kind"] for r in alerts.needs()] == ["finished"]
+
+
+def test_switching_the_setting_off_clears_the_badge_at_once_and_on_restores_it(tmp_path):
+    live = FakeLive({"a": blocked("a")})
+    alerts, counts = make_badged(tmp_path, live)
+    alerts.tick()
+
+    alerts.save({"taskbar_badge": False})
+    alerts.tick()
+    alerts.save({"taskbar_badge": True})
+
+    assert counts == [1, 0, 0, 1]
+
+
+def test_dismissing_a_need_updates_the_badge(tmp_path):
+    live = FakeLive({"a": blocked("a")})
+    alerts, counts = make_badged(tmp_path, live)
+    alerts.tick()
+
+    alerts.dismiss("a")
+
+    assert counts == [1, 1]  # a chat still waiting stays counted
+
+
+def test_a_badge_that_raises_never_breaks_the_tick(tmp_path):
+    def boom(count):
+        raise RuntimeError("taskbar gone")
+
+    live = FakeLive({"a": busy("a")}, {"a": blocked("a")})
+    alerts, _ = make_badged(tmp_path, live, badge=boom)
+    alerts.tick()
+    alerts.tick()
+
+    assert [r["sid"] for r in alerts.needs()] == ["a"]
+
+
+def test_a_failed_listing_leaves_the_badge_as_it_was(tmp_path):
+    live = FakeLive({"a": blocked("a")}, None)
+    alerts, counts = make_badged(tmp_path, live)
+
+    alerts.tick()
+    alerts.tick()
+
+    assert counts == [1, 1]

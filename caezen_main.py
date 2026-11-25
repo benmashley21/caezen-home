@@ -21,6 +21,7 @@ from caezen_smoke import OFFSCREEN, Smoke, SmokeError, parse_smoke
 from caezen_startup import Startup, default_paths
 from caezen_sync import default_sync
 from caezen_term import TermManager
+from caezen_taskbar import set_badge
 from caezen_term_server import TermServer
 from caezen_variant import VariantError, parse_variant
 from caezen_win import (
@@ -33,6 +34,11 @@ log = logging.getLogger("caezen_app")
 
 def _no_toast(title: str, body: str) -> bool:
     """A variant does not raise Windows toasts; the main window does."""
+    return False
+
+
+def _no_badge(count: int) -> bool:
+    """A variant shows no taskbar badge; the main window does."""
     return False
 
 
@@ -79,7 +85,8 @@ def main(argv: list = None) -> int:
     api._start_usage_polling()  # underscore: not published to the page
     api._start_update_watch()  # the code version this window runs, for the "was updated" banner
     api.warm_version()  # git describe for the Settings page, off the UI thread
-    api._start_alerts(_no_toast if variant.is_variant else ToastNotifier(ICON_PATH).show)  # 30 s job poll, usage toasts
+    api._start_alerts(_no_toast if variant.is_variant else ToastNotifier(ICON_PATH).show,  # 30 s job poll, usage toasts
+                      badge=_no_badge if variant.is_variant else set_badge)  # the taskbar dot while a chat needs you
     where = {"x": OFFSCREEN[0], "y": OFFSCREEN[1], "focus": False} if smoke else {}  # never steals focus
     theme = api._alert_settings().get("theme", "system")  # applied by ui/theme.js before the first paint
     window = webview.create_window(

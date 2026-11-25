@@ -62,7 +62,7 @@ class AlertActions:
         return (session.chat_id or session.ident) if session is not None and session.kind == "chat" else None  # the chat its claude is on now
 
     def _start_alerts(self, notify, *, load_live=load_live, settings_path: Path = SETTINGS_FILE,
-                      start: bool = True) -> None:  # underscore: not published to the page
+                      start: bool = True, badge=None) -> None:  # underscore: not published to the page
         self._alerts = Alerts(
             load_live=load_live,
             usage_windows=lambda: self._usage.snapshot()["windows"],
@@ -71,6 +71,7 @@ class AlertActions:
             settings_path=settings_path,
             focused_chat=self._focused_chat,
             now_ms=self._now,
+            badge=badge,
         )
         if start:
             self._alerts.start()

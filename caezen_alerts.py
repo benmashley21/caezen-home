@@ -185,11 +185,13 @@ class Alerts:
 
     load_live() returns (live, jobs, error) as caezen_data.load_live does. usage_windows() returns the last usage
     windows. titles() maps a session id to its chat title. notify(title, body) shows one toast. focused_chat()
-    returns the chat id of the terminal tab in front, which is not toasted.
+    returns the chat id of the terminal tab in front, which is not toasted. badge(count) is told how many chats
+    need you after every poll (0 clears it), unless the taskbar_badge setting is off; it must not raise, but a
+    failure is caught and logged here all the same.
     """
 
     def __init__(self, *, load_live, usage_windows, titles, notify, settings_path: Path, focused_chat,
-                 now_ms, interval: int = 30):
+                 now_ms, interval: int = 30, badge=None):
         self._load_live = load_live
         self._usage_windows = usage_windows
         self._titles = titles
@@ -198,6 +200,7 @@ class Alerts:
         self._focused_chat = focused_chat
         self._now = now_ms
         self._interval = interval
+        self._badge = badge
         self._watch = Watcher()
         self._usage = UsageWatch()        # always against USAGE_THRESHOLDS: it drives the pill pulse
         self._usage_toasts = UsageWatch()  # against the chosen levels: it drives the toasts
@@ -213,11 +216,27 @@ class Alerts:
 
     def save(self, changes: dict) -> dict:
         with self._lock:
-            return save_settings(self._settings_path, {**self.settings(), **changes})
+            saved = save_settings(self._settings_path, {**self.settings(), **changes})
+        self.update_badge()  # switching the badge off (or on) shows at once, not at the next poll
+        return saved
 
     def tick(self) -> None:
         self._tick_usage()
         self._tick_jobs()
+        self.update_badge()
+
+    def update_badge(self) -> None:
+        """Tells the badge how many chats need you now: none when the taskbar_badge setting is off."""
+        if self._badge is None:
+            return
+        try:
+            with self._lock:
+                count = sum(1 for r in self._board.list() if r["kind"] == "needs_input")
+                if not self.settings()["taskbar_badge"]:
+                    count = 0
+            self._badge(count)
+        except Exception:
+            log.exception("could not update the taskbar badge")
 
     # The loaders run outside the lock: `claude agents` can take a while, and the page reads needs() meanwhile.
 
@@ -265,6 +284,7 @@ class Alerts:
     def dismiss(self, sid: str) -> None:
         with self._lock:
             self._board.dismiss(sid)
+        self.update_badge()
 
     def usage_alert_at(self) -> int:
         with self._lock:

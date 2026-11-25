@@ -51,19 +51,27 @@ def test_png_is_a_256_px_rgba_image(built):
     assert img.mode == "RGBA"
 
 
-def test_corners_are_transparent_and_the_body_is_brand_blue(built):
+def white_share(img) -> float:
+    """The share of the image's pixels that are near-white (the letters)."""
+    px = list(img.convert("RGBA").get_flattened_data())
+    return sum(1 for p in px if p[3] > 200 and min(p[:3]) >= 225) / len(px)
+
+
+def test_corners_are_transparent_and_the_body_is_steel_teal(built):
     img = dict((w, im) for w, _, im in ico_entries(built / "caezen.ico"))[256]
 
     assert img.getpixel((0, 0))[3] == 0  # outside the rounded corner
-    r, g, b, a = img.getpixel((20, 128))  # left of centre, clear of the diamond
-    assert a == 255 and (r, g, b) == (0, 98, 204)
+    r, g, b, a = img.getpixel((20, 128))  # inside the square, left of the letters
+    assert a == 255 and (r, g, b) == (100, 157, 174)
 
 
-def test_the_16_px_icon_keeps_a_white_diamond_on_brand_blue(built):
-    img = dict((w, im) for w, _, im in ico_entries(built / "caezen.ico"))[16]
+def test_the_letters_are_white_at_every_size(built):
+    for w, _, img in ico_entries(built / "caezen.ico"):
+        assert white_share(img) > 0.08, f"the {w} px icon has almost no white letters"
 
-    centre = img.getpixel((8, 8))
-    assert min(centre[:3]) >= 240 and centre[3] == 255  # the diamond is white
-    edge = img.getpixel((1, 8))  # inside the square, outside the diamond
-    assert edge[2] > 150 and edge[0] < 40  # brand blue
 
+def test_the_ui_mark_is_a_64_px_copy_of_the_icon(built):
+    img = Image.open(built / "ui" / "caezen-mark.png")
+
+    assert img.size == (64, 64) and img.mode == "RGBA"
+    assert img.getpixel((0, 0))[3] == 0 and white_share(img) > 0.08

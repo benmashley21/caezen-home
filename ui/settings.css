@@ -45,3 +45,6 @@ input.sw:disabled { opacity: .5; cursor: default }
   .sfind { margin-left: 0; width: 100% }
 }
 .snavb[aria-current="true"] { background: var(--sel); color: var(--accent-text); font-weight: 600 }
+.skeys { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 4px; max-width: 55%; color: var(--ink-3) }
+.skeys kbd { color: var(--ink-2); background: var(--hover); font-size: 12px; padding: 1px 6px }
+.sor { margin: 0 4px; font-size: 12px }

@@ -15,7 +15,30 @@ import subprocess
 import sys
 from pathlib import Path
 
-SECTIONS = ("General", "Chats", "Notifications", "Projects & Git", "About")
+SECTIONS = ("General", "Chats", "Notifications", "Projects & Git", "Shortcuts", "About")
+
+# Every keyboard and mouse shortcut the app has, shown read-only in Settings > Shortcuts (the page sends it as "shortcuts").
+# keys are alternatives, each written "Ctrl+K" and drawn as one chip per part. Keep in step with ui/keys.js, ui/tabkeys.js,
+# ui/termorder.js, ui/term.js, ui/chatdrag.js and ui/railorder.js: list a shortcut only when it works.
+SHORTCUTS = (
+    {"keys": ["Ctrl+K"], "what": "Search chats", "where": "Anywhere"},
+    {"keys": ["Ctrl+N"], "what": "New chat in the project on screen (or Misc)", "where": "Anywhere"},
+    {"keys": ["Ctrl+,"], "what": "Open Settings; again to leave", "where": "Anywhere"},
+    {"keys": ["F5"], "what": "Refresh chats and usage", "where": "Anywhere"},
+    {"keys": ["Esc"], "what": "Close a menu or popover; clear the search box; leave Settings", "where": "Anywhere"},
+    {"keys": ["Up", "Down"], "what": "Move between chat rows, or between items in an open menu", "where": "Chat lists and menus"},
+    {"keys": ["Enter"], "what": "Open the chat", "where": "A focused chat row"},
+    {"keys": ["Ctrl+Tab", "Ctrl+Shift+Tab"], "what": "Next or previous chat tab", "where": "Chat tabs"},
+    {"keys": ["Ctrl+1"], "what": "Jump to the 1st to 8th chat tab (Ctrl+1 to Ctrl+8)", "where": "Chat tabs"},
+    {"keys": ["Ctrl+9"], "what": "Jump to the last chat tab", "where": "Chat tabs"},
+    {"keys": ["Ctrl+W"], "what": "Close the chat tab in front", "where": "Chat tabs"},
+    {"keys": ["F2"], "what": "Rename the chat in front", "where": "Chat tabs"},
+    {"keys": ["Ctrl+Shift+Left", "Ctrl+Shift+Right"], "what": "Move the focused tab one place left or right", "where": "Chat tabs"},
+    {"keys": ["Middle-click"], "what": "Close the tab", "where": "Chat tabs"},
+    {"keys": ["Drag"], "what": "Drag a tab to reorder the tabs (Esc cancels)", "where": "Chat tabs"},
+    {"keys": ["Drag"], "what": "Drag a chat onto a project to move it there", "where": "Rail and chat lists"},
+    {"keys": ["Drag"], "what": "Drag a project to reorder it among its siblings", "where": "Rail"},
+)
 TYPES = ("bool", "choice", "startup")
 VARIANT_REASON = "Set by the main Caezen Home window."
 
@@ -183,7 +206,8 @@ def page_layout(values: dict, startup=(False, ""), variant: str = "", about: dic
                 row["disabled_reason"] = reason
             rows.append(row)
         sections.append({"name": name, "entries": rows})
-    return {"ok": True, "message": "", "sections": sections, "about": about or {"variant": variant}}
+    return {"ok": True, "message": "", "sections": sections, "shortcuts": [dict(x) for x in SHORTCUTS],
+            "about": about or {"variant": variant}}
 
 
 if __name__ == "__main__":

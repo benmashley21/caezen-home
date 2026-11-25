@@ -94,6 +94,7 @@ class Snapshot:
     errors: list = field(default_factory=list)
     chats_ok: bool = True  # False when the chat list could not be read (its chats are then empty, not "none")
     live_ok: bool = True   # False when `claude agents` failed (live and jobs are then empty, not "none")
+    interactive: dict = field(default_factory=dict)  # claude process id -> the session id it is on now, for every interactive claude
 
     @property
     def scan_failed(self) -> bool:
@@ -105,9 +106,9 @@ class Snapshot:
         A failed chat list keeps the old chats (the live sessions are still read). A failed `claude agents` keeps the whole
         old snapshot: the fresh chats were read without the job records that name background chats."""
         if not self.live_ok:
-            return Snapshot(old.chats, old.live, old.jobs, self.errors, old.chats_ok, old.live_ok)
+            return Snapshot(old.chats, old.live, old.jobs, self.errors, old.chats_ok, old.live_ok)  # no process map: the old one is stale
         if not self.chats_ok:
-            return Snapshot(old.chats, self.live, self.jobs, self.errors, False, True)
+            return Snapshot(old.chats, self.live, self.jobs, self.errors, False, True, self.interactive)
         return self
 
 
@@ -257,9 +258,16 @@ def load_chats(run: Runner = subprocess.run, jobs: dict = None) -> tuple:
     return chats, None
 
 
+class Agents(tuple):
+    """What load_live returns: the (live, jobs, error) triple, plus `interactive` ({claude pid: session id} for each
+    interactive claude, from the same `claude agents` call). A plain triple (a test's fake) reads as having none."""
+    interactive: dict = {}
+
+
 def load_live(run: Runner = subprocess.run) -> tuple:
     """Returns ({session id: Live} for running background sessions, {session id: Job} for every background
-    record, error or None). --all includes the finished ones, so a stopped chat can be removed from the list."""
+    record, error or None). --all includes the finished ones, so a stopped chat can be removed from the list.
+    An interactive claude's row carries its pid and its CURRENT session id (it follows /clear and /resume)."""
     try:
         proc = run(["claude", "agents", "--json", "--all"], capture_output=True, text=True, encoding="utf-8",
                    errors="replace", timeout=30, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
@@ -273,8 +281,10 @@ def load_live(run: Runner = subprocess.run) -> tuple:
         rows = json.loads(proc.stdout)
     except ValueError:
         return {}, {}, "claude agents --json returned invalid JSON"
-    live, jobs = {}, {}
+    live, jobs, interactive = {}, {}, {}
     for row in rows if isinstance(rows, list) else []:
+        if isinstance(row, dict) and row.get("kind") == "interactive" and row.get("sessionId") and isinstance(row.get("pid"), int):
+            interactive[row["pid"]] = str(row["sessionId"])
         if isinstance(row, dict) and row.get("kind") == "background" and row.get("sessionId"):
             sid = str(row["sessionId"])
             job = Job(str(row.get("id") or ""), str(row.get("status") or ""), str(row.get("state") or ""),
@@ -282,14 +292,18 @@ def load_live(run: Runner = subprocess.run) -> tuple:
             jobs[sid] = job
             if job.running:
                 live[sid] = Live(job.short_id, job.status)
-    return live, jobs, None
+    result = Agents((live, jobs, None))
+    result.interactive = interactive
+    return result
 
 
 def load_snapshot() -> Snapshot:
-    live, jobs, live_err = load_live()
+    agents = load_live()
+    live, jobs, live_err = agents
     chats, chat_err = load_chats(jobs=jobs)  # the job records name the background chats with no prompt
     return Snapshot(chats=chats, live=live, jobs=jobs, errors=[e for e in (chat_err, live_err) if e],
-                    chats_ok=chat_err is None, live_ok=live_err in (None, CLAUDE_MISSING))
+                    chats_ok=chat_err is None, live_ok=live_err in (None, CLAUDE_MISSING),
+                    interactive=dict(getattr(agents, "interactive", {})))
 
 
 def load_overrides(path: Path = ASSIGN_FILE) -> tuple:

@@ -66,6 +66,7 @@ from caezen_usage_feed import default_feed
 from caezen_win import tell_move_in_progress
 from caezen_wt import command_args as _command_args, tab_title as _tab_title
 
+from caezen_app_util import _fail, _isdir, _memory_result, _now_ms, _ok, _project_json  # noqa: F401  (also used by other modules via caezen_app)
 UI_PATH = APP_DIR / "ui" / "index.html"
 log = logging.getLogger("caezen_app")
 SAFE_ID = re.compile(r"^[A-Za-z0-9_-]+$")
@@ -79,39 +80,12 @@ class ActionError(Exception):
     """An action was refused before anything started; the message is user-facing."""
 
 
-def _now_ms() -> int:
-    return int(time.time() * 1000)
-
-
-def _isdir(path: str) -> bool:
-    return bool(path) and Path(path).is_dir()
-
-
 def _close_allowed(api: "Api") -> bool:
     """False while a project move runs: the window stays open and says why, because a move cannot stop half-way."""
     if not api.move_in_flight():
         return True
     tell_move_in_progress()
     return False
-
-
-def _ok(message: str) -> dict:
-    return {"ok": True, "message": message}
-
-
-def _fail(message: str) -> dict:
-    return {"ok": False, "message": message}
-
-
-def _memory_result(message: str) -> dict:
-    return {"ok": False, "message": message, "dir": "", "index_md": "", "files": [], "claude_md": []}
-
-
-def _project_json(p: Project) -> dict:
-    return {
-        "key": p.key, "name": p.name, "path": p.path, "color": p.color,
-        "sub": p.sub, "misc": p.misc, "keywords": list(p.keywords), "archived": p.archived,
-    }
 
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
@@ -180,12 +154,12 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def _current(self):
         with self._lock:
             if self._loaded is None:
-                self._loaded = self._load_raw()
+                self._loaded = self._kept(self._load_raw())
             return self._loaded
 
     def _reload(self):
         with self._lock:
-            self._loaded = self._load_raw()
+            self._loaded = self._kept(self._load_raw())
             self._loaded_epoch += 1
             return self._loaded
 
@@ -195,10 +169,17 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         fresh = self._load_raw()
         with self._lock:
             if self._loaded is None or epoch == self._loaded_epoch:
-                self._loaded = fresh
+                self._loaded = self._kept(fresh)
                 self._loaded_epoch += 1
             # else: a refresh, project edit or chat action reloaded while this scan ran: that is newer, so this scan is dropped.
             return self._loaded
+
+    def _kept(self, loaded):
+        """For a scan being kept (under the lock): tabs whose claude moved on (/clear, /resume) follow it. A dropped older scan never gets here."""
+        relink = getattr(self._terms, "relink", None)  # a stand-in terminal manager may not have one
+        if relink and loaded[1].live_ok:
+            relink(loaded[1].interactive)
+        return loaded
 
     def _load_raw(self):
         projects = self._projects_loader()
@@ -245,6 +226,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
             "now": self._now(),
             "variant": self._variant,
             "scan_failed": snap.scan_failed,  # the page asks again soon instead of waiting for the 30 s poll
+            "term_chats": self._terms.chat_ids() if self._terms is not None else {},  # tab session id -> the chat its claude is on now
         }
 
     def _git_facts(self, p: Project) -> dict:
@@ -368,7 +350,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         if not claude:
             raise ActionError("claude was not found on PATH.")
         picked = {}
-        chat_id = ""
+        chat_id = ident if kind == "chat" and not attached else ""  # a resumed chat is followed too, in case it moves on with /clear or /resume
         if kind == "new":
             if claude.lower().endswith((".cmd", ".bat")):  # an npm shim runs through cmd.exe
                 name = cmd_safe(clean_chat_name(name))

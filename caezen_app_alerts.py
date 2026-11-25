@@ -59,7 +59,7 @@ class AlertActions:
         if self._focused_session is None or self._terms is None:
             return None
         session = self._terms.get(self._focused_session)
-        return session.ident if session is not None and session.kind == "chat" else None
+        return (session.chat_id or session.ident) if session is not None and session.kind == "chat" else None  # the chat its claude is on now
 
     def _start_alerts(self, notify, *, load_live=load_live, settings_path: Path = SETTINGS_FILE,
                       start: bool = True) -> None:  # underscore: not published to the page

@@ -201,6 +201,7 @@ class Alerts:
         self._now = now_ms
         self._interval = interval
         self._badge = badge
+        self._badge_lock = threading.Lock()  # not the data lock: held while the count is read AND delivered
         self._watch = Watcher()
         self._usage = UsageWatch()        # always against USAGE_THRESHOLDS: it drives the pill pulse
         self._usage_toasts = UsageWatch()  # against the chosen levels: it drives the toasts
@@ -230,11 +231,12 @@ class Alerts:
         if self._badge is None:
             return
         try:
-            with self._lock:
-                count = sum(1 for r in self._board.list() if r["kind"] == "needs_input")
-                if not self.settings()["taskbar_badge"]:
-                    count = 0
-            self._badge(count)
+            with self._badge_lock:  # so the last count delivered is the newest one, whichever thread got here
+                with self._lock:
+                    count = sum(1 for r in self._board.list() if r["kind"] == "needs_input")
+                    if not self.settings()["taskbar_badge"]:
+                        count = 0
+                self._badge(count)
         except Exception:
             log.exception("could not update the taskbar badge")
 

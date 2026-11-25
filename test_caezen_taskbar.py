@@ -32,14 +32,62 @@ def test_a_count_shows_the_badge_with_its_description(icon):
     assert calls == [(42, str(icon), "3 chats need you")]
 
 
-def test_com_is_only_called_when_the_state_changes(icon):
+def test_nothing_is_sent_while_the_badge_is_off_and_stays_off(icon):
     calls = Overlay()
     badge = Badge(lambda: 42, calls, icon)
 
-    for count in (0, 0, 2, 2, 2, 5, 5):
+    for count in (0, 0, 0):
         badge.set(count)
+    badge.set(2)
+    badge.set(0)
+    badge.set(0)
 
-    assert [c[2] for c in calls] == ["2 chats need you", "5 chats need you"]
+    assert [c[2] for c in calls] == ["2 chats need you", ""]
+
+
+def test_a_showing_badge_is_re_applied_every_call_so_a_lost_overlay_comes_back(icon):
+    calls = Overlay()
+    badge = Badge(lambda: 42, calls, icon)
+
+    for _ in range(3):
+        badge.set(2)
+
+    assert len(calls) == 3
+
+
+def test_a_new_window_handle_gets_the_overlay(icon):
+    calls = Overlay()
+    hwnd = [1]
+    badge = Badge(lambda: hwnd[0], calls, icon)
+    badge.set(1)
+    hwnd[0] = 2  # the taskbar button was recreated
+
+    badge.set(1)
+
+    assert [c[0] for c in calls] == [1, 2]
+
+
+def test_two_threads_setting_the_badge_end_on_the_newest_state(icon):
+    import threading
+    entered, release, calls = threading.Event(), threading.Event(), []
+
+    def slow(hwnd, icon_path, description):
+        if not calls:
+            entered.set()
+            release.wait(5)  # the first call is mid-COM while the second thread arrives
+        calls.append(description)
+
+    badge = Badge(lambda: 42, slow, icon)
+    first = threading.Thread(target=badge.set, args=(1,))
+    first.start()
+    assert entered.wait(5)
+    second = threading.Thread(target=badge.set, args=(0,))
+    second.start()
+    release.set()
+    first.join(5)
+    second.join(5)
+
+    assert calls == ["1 chat needs you", ""] and badge._shown == 0
 
 
 def test_zero_clears_the_badge_with_no_icon(icon):

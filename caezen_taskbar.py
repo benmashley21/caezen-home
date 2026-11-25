@@ -2,12 +2,15 @@
 the user. `set_badge(count)` is the whole interface; it never raises, so a taskbar problem can't break an alert tick.
 
 ITaskbarList3::SetOverlayIcon is called through raw ctypes COM (no comtypes needed). Badge holds the last state and
-only touches COM when it changes; when the window is not there yet, or the call fails, the state is left alone so
-the next tick tries again. Real COM is not unit tested: the tests inject fakes, and the smoke run starts it.
+only skips COM when nothing is shown and nothing should be; while a count is showing it re-applies the overlay on
+every call, so a restarted Explorer or a taskbar button that did not exist yet cannot leave the badge lost. When the
+window is not there yet, or the call fails, the state is left alone so the next tick tries again. Real COM is not
+unit tested: the tests inject fakes.
 """
 import ctypes
 import logging
 import sys
+import threading
 import uuid
 from ctypes import wintypes
 from pathlib import Path
@@ -21,6 +24,7 @@ CLSID_TASKBAR_LIST = "{56FDF344-FD6D-11D0-958A-006097C9A090}"
 IID_TASKBAR_LIST3 = "{EA1AFB91-9E28-4B86-90E9-9E9F8A5EEFAF}"
 VTABLE_RELEASE, VTABLE_HR_INIT, VTABLE_SET_OVERLAY_ICON = 2, 3, 18
 CLSCTX_INPROC_SERVER = 1
+RPC_E_CHANGED_MODE = -2147417850  # 0x80010106: the thread is already in another COM mode; usable, but not ours to undo
 IMAGE_ICON, LR_LOADFROMFILE = 1, 0x0010
 SM_CXSMICON, SM_CYSMICON = 49, 50
 
@@ -63,7 +67,11 @@ def com_overlay(hwnd, icon_path, description: str) -> None:
                                   ctypes.c_uint]
     user32.LoadImageW.restype = ctypes.c_void_p
     user32.DestroyIcon.argtypes = [ctypes.c_void_p]
-    ole32.CoInitialize(None)  # S_FALSE when this thread already did: fine, and each call is paired with CoUninitialize
+    ole32_raw = ctypes.windll.ole32  # returns the HRESULT instead of raising
+    hr = ole32_raw.CoInitialize(None)  # S_FALSE when this thread already did: fine, and paired with CoUninitialize
+    owns_init = hr != RPC_E_CHANGED_MODE
+    if hr < 0 and owns_init:
+        raise OSError(f"CoInitialize failed: {hr:#x}")
     try:
         ptr = ctypes.c_void_p()
         ole32.CoCreateInstance(ctypes.byref(_Guid.parse(CLSID_TASKBAR_LIST)), None, CLSCTX_INPROC_SERVER,
@@ -84,7 +92,8 @@ def com_overlay(hwnd, icon_path, description: str) -> None:
             if icon:
                 user32.DestroyIcon(icon)  # the shell keeps its own copy
     finally:
-        ole32.CoUninitialize()
+        if owns_init:
+            ole32_raw.CoUninitialize()
 
 
 class Badge:
@@ -96,12 +105,26 @@ class Badge:
         self._icon = BADGE_PATH if icon_path is None else icon_path
         self._shown = 0
         self._logged = False
+        self._lock = threading.Lock()  # the tick thread and the page's thread both set the badge
 
     def set(self, count) -> bool:
         """True when the taskbar now shows `count` (0 means no badge); False when it could not be set. Never raises."""
         try:
             count = max(int(count), 0)
-            if count == self._shown:
+            with self._lock:
+                return self._set(count)
+        except Exception:
+            return self._failed()
+
+    def _failed(self) -> bool:
+        if not self._logged:
+            self._logged = True
+            log.exception("could not set the taskbar badge")
+        return False
+
+    def _set(self, count: int) -> bool:
+        try:
+            if count == 0 and self._shown == 0:
                 return True
             hwnd = self._find()
             if not hwnd:
@@ -113,10 +136,7 @@ class Badge:
             self._logged = False
             return True
         except Exception:
-            if not self._logged:
-                self._logged = True
-                log.exception("could not set the taskbar badge")
-            return False
+            return self._failed()
 
 
 _default = Badge()

@@ -433,6 +433,29 @@ def test_dismissing_a_need_updates_the_badge(tmp_path):
     assert counts == [1, 1]  # a chat still waiting stays counted
 
 
+def test_a_save_during_a_slow_delivery_waits_so_the_newest_count_is_delivered_last(tmp_path):
+    import threading
+    entered, release, counts = threading.Event(), threading.Event(), []
+
+    def slow(count):
+        if not counts:
+            entered.set()
+            release.wait(5)
+        counts.append(count)
+
+    alerts, _ = make_badged(tmp_path, FakeLive({"a": blocked("a")}), badge=slow)
+    ticker = threading.Thread(target=alerts.tick)
+    ticker.start()
+    assert entered.wait(5)
+    saver = threading.Thread(target=alerts.save, args=({"taskbar_badge": False},))
+    saver.start()
+    release.set()
+    ticker.join(5)
+    saver.join(5)
+
+    assert counts == [1, 0]
+
+
 def test_a_badge_that_raises_never_breaks_the_tick(tmp_path):
     def boom(count):
         raise RuntimeError("taskbar gone")

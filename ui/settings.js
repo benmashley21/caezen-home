@@ -70,13 +70,14 @@
   }
 
   function aboutRows(a) {
-    const row = (key, label, value, button) => {
+    const row = (key, label, value, button, lead) => {
       const text = textOf(label, value);
       return `<div class="srow sabout" data-setting-row="about-${key}" data-text="${esc(text)}"${matches(text) ? "" : " hidden"}>
-        <div class="stext"><span class="slabel">${esc(label)}</span><p class="shelp sval" data-about="${key}">${esc(value)}</p></div>${button || ""}</div>`;
+        ${lead || ""}<div class="stext"><span class="slabel">${esc(label)}</span><p class="shelp sval" data-about="${key}">${esc(value)}</p></div>${button || ""}</div>`;
     };
     const open = (act, text) => `<button class="btn sm" type="button" data-sset-open="${act}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-external"/></svg>${text}</button>`;
-    return row("version", "Version", a.version || "unknown") +
+    const mark = `<img class="sabout-mark" src="caezen-mark.png" alt="" width="40" height="40">`;  // the app icon, from make_icon.py
+    return row("version", "Caezen Home", a.version ? `Version ${a.version}` : "Version unknown", "", mark) +
       (a.variant ? row("variant", "Window", `Variant: ${a.variant}`) : "") +
       row("data", "Data folder", a.data_dir || "", open("folder", "Open folder")) +
       row("log", "Log file", a.log_file || "", open("log", "Open log"));

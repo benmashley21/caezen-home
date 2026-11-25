@@ -106,6 +106,15 @@ const cases = [
     await page.click('[data-sset-open="log"]');
     await page.waitForFunction(() => document.getElementById("toast").textContent.includes("log"));
   } },
+  { name: "settings: the app's CZ mark shows in the title bar and beside the version in About", async run({ page }) {
+    const chip = await page.$eval(".chip", (e) => getComputedStyle(e, "::before").backgroundImage);
+    ok(/caezen-mark\.png/.test(chip), chip);
+    await page.click("#gear");
+    await page.click('[data-sset-nav="about"]');
+    const mark = page.locator("#set-sec-about img.sabout-mark");
+    await page.waitForFunction(() => document.querySelector("#set-sec-about img.sabout-mark").complete);
+    same(await mark.evaluate((e) => e.naturalWidth), 64, "the mark loaded");
+  } },
   { name: "settings: the Shortcuts section lists the keys as kbd chips and search matches their keys and words", async run({ page }) {
     await page.click("#gear");
     await page.click('[data-sset-nav="shortcuts"]');

@@ -68,3 +68,10 @@ def test_corners_are_transparent_and_the_body_is_steel_teal(built):
 def test_the_letters_are_white_at_every_size(built):
     for w, _, img in ico_entries(built / "caezen.ico"):
         assert white_share(img) > 0.08, f"the {w} px icon has almost no white letters"
+
+
+def test_the_ui_mark_is_a_64_px_copy_of_the_icon(built):
+    img = Image.open(built / "ui" / "caezen-mark.png")
+
+    assert img.size == (64, 64) and img.mode == "RGBA"
+    assert img.getpixel((0, 0))[3] == 0 and white_share(img) > 0.08

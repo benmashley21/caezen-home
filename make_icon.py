@@ -3,7 +3,8 @@
 The letter shapes come from assets/cz-mark.png (a greyscale mask cut from the user's monogram artwork).
 Every size is drawn on its own at 8x and reduced once, so the 16 px image is not a shrunken 256 px;
 the smallest sizes give the letters a little more of the square so they stay readable in the tray.
-Writes caezen.ico (16 to 256 px, one PNG-encoded entry per size) and caezen.png (256 px).
+Writes caezen.ico (16 to 256 px, one PNG-encoded entry per size), caezen.png (256 px), and ui/caezen-mark.png
+(64 px, the logo in the title bar and Settings > About).
 
 Run: .venv\\Scripts\\python.exe make_icon.py
 """
@@ -18,6 +19,7 @@ HOME = Path(__file__).resolve().parent
 DEFAULT_OUT = HOME
 MARK = HOME / "assets" / "cz-mark.png"
 SIZES = [16, 20, 24, 32, 40, 48, 64, 128, 256]
+UI_MARK_SIZE = 64  # shown at 20 to 40 css px, so sharp up to 150% display scaling
 TEAL = (100, 157, 174, 255)  # #649DAE, Caezen steel-teal
 WHITE = (255, 255, 255, 255)
 SUPERSAMPLE = 8
@@ -61,8 +63,10 @@ def main(out_dir: Path = DEFAULT_OUT) -> None:
     images = [draw(size, mark) for size in SIZES]
     write_ico(out_dir / "caezen.ico", images)
     images[-1].save(out_dir / "caezen.png", "PNG")
+    (out_dir / "ui").mkdir(exist_ok=True)
+    draw(UI_MARK_SIZE, mark).save(out_dir / "ui" / "caezen-mark.png", "PNG")
 
 
 if __name__ == "__main__":
     main()
-    print("wrote caezen.ico and caezen.png to", DEFAULT_OUT, file=sys.stdout)
+    print("wrote caezen.ico, caezen.png and ui/caezen-mark.png to", DEFAULT_OUT, file=sys.stdout)

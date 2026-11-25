@@ -51,19 +51,21 @@ def test_png_is_a_256_px_rgba_image(built):
     assert img.mode == "RGBA"
 
 
-def test_corners_are_transparent_and_the_body_is_brand_blue(built):
+def teal_share(img) -> float:
+    """The share of the image's pixels that are close to Caezen steel-teal (#649DAE)."""
+    px = list(img.convert("RGBA").get_flattened_data())
+    near = [p for p in px if p[3] > 200 and abs(p[0] - 100) < 30 and abs(p[1] - 157) < 30 and abs(p[2] - 174) < 30]
+    return len(near) / len(px)
+
+
+def test_corners_are_transparent_and_the_body_is_cream(built):
     img = dict((w, im) for w, _, im in ico_entries(built / "caezen.ico"))[256]
 
     assert img.getpixel((0, 0))[3] == 0  # outside the rounded corner
-    r, g, b, a = img.getpixel((20, 128))  # left of centre, clear of the diamond
-    assert a == 255 and (r, g, b) == (0, 98, 204)
+    r, g, b, a = img.getpixel((20, 128))  # inside the square, left of the letters
+    assert a == 255 and (r, g, b) == (241, 238, 225)
 
 
-def test_the_16_px_icon_keeps_a_white_diamond_on_brand_blue(built):
-    img = dict((w, im) for w, _, im in ico_entries(built / "caezen.ico"))[16]
-
-    centre = img.getpixel((8, 8))
-    assert min(centre[:3]) >= 240 and centre[3] == 255  # the diamond is white
-    edge = img.getpixel((1, 8))  # inside the square, outside the diamond
-    assert edge[2] > 150 and edge[0] < 40  # brand blue
-
+def test_the_letters_are_steel_teal_at_every_size(built):
+    for w, _, img in ico_entries(built / "caezen.ico"):
+        assert teal_share(img) > 0.08, f"the {w} px icon has almost no steel-teal letters"

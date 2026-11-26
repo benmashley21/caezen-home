@@ -235,7 +235,30 @@ def test_load_live_reads_the_job_name_and_folder_from_the_record():
     assert jobs["s1"].cwd == r"C:\Users\Jane Smith\Misc"
 
 
-def test_load_live_keeps_running_background_sessions_and_lists_every_background_record():
+def test_load_live_runs_the_claude_found_on_path_so_an_npm_shim_works(monkeypatch):
+    """Windows runs only an .exe from a bare name, so npm's claude.cmd is found through PATH first."""
+    import caezen_data
+    shim = r"C:\Users\x\AppData\Roaming\npm\claude.CMD"
+    monkeypatch.setattr(caezen_data.shutil, "which", lambda name: shim if name == "claude" else None)
+    seen = []
+
+    def fake(cmd, **kw):
+        seen.append(cmd)
+        return subprocess.CompletedProcess(cmd, 0, stdout="[]", stderr="")
+
+    load_live(run=fake)
+    assert seen == [[shim, "agents", "--json", "--all"]]
+
+
+def test_claude_command_is_the_bare_name_when_claude_is_not_on_path(monkeypatch):
+    import caezen_data
+    monkeypatch.setattr(caezen_data.shutil, "which", lambda name: None)
+    assert caezen_data.claude_command() == "claude"
+
+
+def test_load_live_keeps_running_background_sessions_and_lists_every_background_record(monkeypatch):
+    import caezen_data
+    monkeypatch.setattr(caezen_data.shutil, "which", lambda name: None)
     rows = [
         {"id": "540cfc33", "sessionId": "s1", "kind": "background", "status": "busy", "state": "working"},
         {"id": "9fc45b77", "sessionId": "s2", "kind": "interactive", "status": "busy", "state": "working"},

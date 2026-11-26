@@ -17,7 +17,8 @@ from caezen_data import PROJECTS_FILE, load_projects
 from caezen_tree import TreeError, check_parent, descendants
 
 log = logging.getLogger("caezen_projects")
-AUTO_APPS_PARTS = ("ExampleCloud", "ExampleCloud - Documents", "Studio", "Apps")  # under the home folder
+AUTO_FOLDER_NAME = "Projects"  # the automatic projects folder, under the home folder, when it exists
+MEMORY_APPS_ENV = "CAEZEN_HOME_MEMORY_APPS_DIR"  # what {apps} means in a claude-memory repo (optional)
 CLAUDE_CONFIG = Path.home() / ".claude.json"
 NAME_MAX = 60
 KEYWORD_MAX = 40
@@ -236,26 +237,50 @@ def _place(rows: list, row: dict, parent: str) -> None:
 
 
 def automatic_folder(home=None) -> Path:
-    """The projects folder when none is chosen: the synced Apps folder under home if it exists, else home itself."""
+    """The projects folder when none is chosen: %USERPROFILE%\\Projects if it exists, else the home folder itself."""
     home = Path(home) if home is not None else Path.home()
-    auto = home.joinpath(*AUTO_APPS_PARTS)
+    auto = home / AUTO_FOLDER_NAME
     return auto if auto.is_dir() else home
 
 
-def custom_folder(settings=None):
-    """The Projects folder setting as a Path when it is an absolute path to an existing folder, else None (unset)."""
+def is_home_or_above(path, home=None) -> bool:
+    """True when path is the home folder or a folder above it (C:\\Users, C:\\): too wide to be a projects folder."""
+    home = os.path.normcase(os.path.normpath(str(home if home is not None else Path.home())))
+    folder = os.path.normcase(os.path.normpath(str(path)))
+    return home == folder or home.startswith(folder.rstrip("\\/") + os.sep)
+
+
+def custom_folder(settings=None, home=None):
+    """The Projects folder setting as a Path when it is an absolute path to an existing folder that is not the home
+    folder or above it, else None (unset)."""
     custom = (settings or {}).get("projects_folder")
     if isinstance(custom, str) and custom.strip():
         path = Path(custom)
-        if path.is_absolute() and path.drive and path.is_dir():
+        if path.is_absolute() and path.drive and path.is_dir() and not is_home_or_above(path, home):
             return path
     return None
+
+
+def memory_apps_override(environ=None):
+    """The folder named by CAEZEN_HOME_MEMORY_APPS_DIR as a Path when it is an absolute path, else None. It need not
+    exist, so a fresh computer still maps {apps} to it and back."""
+    value = (environ if environ is not None else os.environ).get(MEMORY_APPS_ENV, "").strip()
+    path = Path(value) if value else None
+    return path if path is not None and path.is_absolute() and path.drive else None
+
+
+def folder_configured(settings=None, home=None) -> bool:
+    """True when the Projects folder is known: the setting names an existing folder, or %USERPROFILE%\\Projects exists.
+    When it is not, the projects folder falls back to the home folder, and anything that would treat that as a
+    place to look in or write to (folder suggestions, project sync, claude-memory {apps} links) stays out."""
+    home = Path(home) if home is not None else Path.home()
+    return custom_folder(settings, home) is not None or (home / AUTO_FOLDER_NAME).is_dir()
 
 
 def projects_folder(settings=None, home=None) -> Path:
     """Where projects live on this computer: the Projects folder setting when it names an existing folder, else the
     automatic folder. `settings` is the settings dict (load_settings); read live, so a change needs no restart."""
-    return custom_folder(settings) or automatic_folder(home)
+    return custom_folder(settings, home) or automatic_folder(home)
 
 
 def suggestions(apps_root: Path, projects: list) -> list:

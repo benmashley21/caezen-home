@@ -7,7 +7,7 @@ import subprocess
 from caezen_health import FETCH_EVERY, FETCH_TIMEOUT, HealthCache, STALE, open_prs, status_facts
 
 FOLDER = "C:\\Apps\\Repo"
-GITHUB = {"is_repo": True, "host": "github.com", "owner": "benmashley21", "repo": "repo"}
+GITHUB = {"is_repo": True, "host": "github.com", "owner": "example-owner", "repo": "repo"}
 
 
 class Fake:
@@ -101,10 +101,10 @@ def test_a_failed_status_is_unknown_not_zero():
 def test_open_prs_are_listed_with_title_url_and_draft_flag():
     gh = (0, '[{"number": 7, "title": "Add health", "url": "https://github.com/a/b/pull/7", "isDraft": true}]')
     fake = Fake(gh=gh)
-    prs = open_prs("benmashley21", "repo", fake.which, fake.run)
+    prs = open_prs("example-owner", "repo", fake.which, fake.run)
     assert prs == [{"number": 7, "title": "Add health", "url": "https://github.com/a/b/pull/7", "draft": True}]
     argv = fake.calls[0][0]
-    assert argv[:3] == ["gh", "pr", "list"] and "benmashley21/repo" in argv and "20" in argv
+    assert argv[:3] == ["gh", "pr", "list"] and "example-owner/repo" in argv and "20" in argv
 
 
 def test_a_pr_with_an_unsafe_link_is_dropped():

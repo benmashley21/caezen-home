@@ -70,16 +70,28 @@ def _memory_style(old_value: str, new_path: str, apps, home) -> str:
     return new_path
 
 
+def memory_apps_for(roots):
+    """What {apps} means in claude-memory: roots.memory_apps (CAEZEN_HOME_MEMORY_APPS_DIR), else the Projects folder.
+    Never the home folder or above it (it would swallow every ~ path); %USERPROFILE%\\Projects then."""
+    apps = roots.memory_apps or roots.apps_root
+    if same_or_under(roots.home, apps):
+        return Path(roots.home) / "Projects"
+    return apps
+
+
 def memory_changes(roots, updates, warnings: list = None) -> list:
     """(name, old value, new value) for each memory link that points at a moved folder exactly."""
     data = _read_json(roots.memory_projects, warnings if warnings is not None else [], "Claude memory links")
     if not isinstance(data, dict):
         return []
     changes = []
+    unresolved = not getattr(roots, "memory_apps_known", True)  # no Projects folder: {apps} means nothing here
+    if unresolved and warnings is not None and any(isinstance(v, str) and v.startswith("{apps}/") for v in data.values()):
+        warnings.append("claude-memory links that use {apps} weren't updated: choose a Projects folder in Settings.")
     for name, value in data.items():
-        if not isinstance(value, str):
+        if not isinstance(value, str) or (unresolved and value.startswith("{apps}/")):
             continue
-        memory_apps = roots.memory_apps or roots.apps_root  # {apps} in claude-memory is fixed
+        memory_apps = memory_apps_for(roots)
         resolved = _memory_path(value, memory_apps, roots.home)
         for _, old, new in updates:
             if resolved and norm_key(resolved) == norm_key(old):

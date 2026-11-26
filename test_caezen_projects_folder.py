@@ -1,14 +1,14 @@
 """Tests for the projects folder resolver in caezen_projects."""
 from pathlib import Path
 
-from caezen_projects import AUTO_APPS_PARTS, automatic_folder, projects_folder
+from caezen_projects import AUTO_FOLDER_NAME, automatic_folder, projects_folder
 
 
 # ----- the projects folder -----
 
-def test_automatic_folder_is_the_synced_apps_folder_when_it_exists_else_home(tmp_path):
+def test_automatic_folder_is_the_projects_folder_under_home_when_it_exists_else_home(tmp_path):
     assert automatic_folder(tmp_path) == tmp_path
-    apps = tmp_path.joinpath(*AUTO_APPS_PARTS)
+    apps = (tmp_path / AUTO_FOLDER_NAME)
     apps.mkdir(parents=True)
     assert automatic_folder(tmp_path) == apps
 
@@ -16,7 +16,7 @@ def test_automatic_folder_is_the_synced_apps_folder_when_it_exists_else_home(tmp
 def test_projects_folder_prefers_an_existing_custom_folder(tmp_path):
     custom = tmp_path / "Work"
     custom.mkdir()
-    tmp_path.joinpath(*AUTO_APPS_PARTS).mkdir(parents=True)
+    (tmp_path / AUTO_FOLDER_NAME).mkdir(parents=True)
     assert projects_folder({"projects_folder": str(custom)}, tmp_path) == custom
 
 
@@ -25,7 +25,7 @@ def test_projects_folder_falls_back_when_the_custom_folder_is_empty_or_gone(tmp_
         assert projects_folder({"projects_folder": value}, tmp_path) == tmp_path
     assert projects_folder({}, tmp_path) == tmp_path
     assert projects_folder(None, tmp_path) == tmp_path
-    apps = tmp_path.joinpath(*AUTO_APPS_PARTS)
+    apps = (tmp_path / AUTO_FOLDER_NAME)
     apps.mkdir(parents=True)
     assert projects_folder({"projects_folder": str(tmp_path / "Gone")}, tmp_path) == apps
     assert projects_folder({"projects_folder": ""}, tmp_path) == apps

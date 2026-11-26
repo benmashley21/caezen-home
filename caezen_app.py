@@ -54,8 +54,7 @@ from caezen_health import HealthCache
 from caezen_launch import args_for, effective_options, launch_args
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_model_mix import ModelMix
-from caezen_projects import ProjectError, ProjectStore, projects_folder
-from caezen_projects import suggestions as find_suggestions
+from caezen_projects import ProjectError, ProjectStore, folder_configured, projects_folder
 from caezen_startup import Startup
 from caezen_ui_state import UiState, path_for
 from caezen_tasks import GROUP_MESSAGE
@@ -130,6 +129,10 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._startup = startup or Startup()  # the Startup shortcut; a session with none cannot change it
         self._variant = variant  # "" for the main window; the page hides what a variant leaves out
         self._ui_state = UiState(ui_state_path or path_for(DATA_DIR, variant))  # folded projects, usage meter style
+
+    def _folder_known(self) -> bool:
+        """A Projects folder is chosen (an injected one counts), or %USERPROFILE%\\Projects exists."""
+        return self._apps_root_fixed is not None or folder_configured(self._alert_settings(), self._home)
 
     @property
     def _apps_root(self) -> Path:
@@ -228,7 +231,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
                           "health": self._health_facts(p), "agent_count": self._agent_count(p)} for p in projects],
             "chats": chats,
             "live": live,
-            "suggestions": find_suggestions(apps_root, projects),
+            "suggestions": self._suggestion_rows(projects),
             "projects_folder": str(apps_root),  # the default location for a new project or group
             "needs": self._needs(),
             "now": self._now(),

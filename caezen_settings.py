@@ -73,19 +73,19 @@ SETTINGS = [
     # runs commands and edits files without asking. dontAsk is deliberately left out. Only these fixed values are ever
     # passed to claude (see caezen_launch.launch_args), whatever settings.json holds. chat_model and chat_effort the same.
     {"key": "chat_mode", "section": "Chats", "label": "Mode for new chats",
-     "help": "How new chats and quick tasks start. Chats you reopen keep their own mode. "
+     "help": "How new chats start. Chats you reopen keep their own mode. "
              "“Bypass permissions” means Claude runs commands and edits files without asking you first.",
      "type": "choice", "default": "claude", "variants": True,
      "choices": [("claude", "Use my Claude Code setting"), ("manual", "Ask before acting"),
                  ("acceptEdits", "Accept edits"), ("plan", "Plan first"), ("auto", "Auto"),
                  ("bypassPermissions", "Bypass permissions (no checks)")]},
     {"key": "chat_model", "section": "Chats", "label": "Model for new chats",
-     "help": "Which model new chats and quick tasks use. Chats you reopen keep their own.",
+     "help": "Which model new chats use. Chats you reopen keep their own.",
      "type": "choice", "default": "claude", "variants": True,
      "choices": [("claude", "Use my Claude Code setting"), ("fable", "Fable"), ("opus", "Opus"),
                  ("sonnet", "Sonnet"), ("haiku", "Haiku")]},
     {"key": "chat_effort", "section": "Chats", "label": "Effort for new chats",
-     "help": "How hard Claude thinks in new chats and quick tasks. Chats you reopen keep their own. "
+     "help": "How hard Claude thinks in new chats. Chats you reopen keep their own. "
              "Ultracode uses far more tokens, and Claude Code only honours it when dynamic workflows are on in /config "
              "and the model supports it.",
      "type": "choice", "default": "claude", "variants": True,

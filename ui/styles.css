@@ -436,8 +436,6 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .nrow .ndot { width: 6px; height: 6px; border-radius: 50%; background: var(--red); flex: none }
 .nrow.finished .ndot { background: var(--green) }
 
-/* Git: repo line on project tiles, Repository row in the project header */
-
 /* Agents page and the project's Agents tab */
 .agents-page { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
 .ahead { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap }

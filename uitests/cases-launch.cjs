@@ -25,13 +25,21 @@ const cases = [
       const base = JSON.parse(JSON.stringify(window.CAEZEN_SNAPSHOT.settings_page));
       window.__cur = {};
       const data = () => { const d = JSON.parse(JSON.stringify(base)); d.sections.forEach((s) => s.entries.forEach((e) => { if (window.__cur[e.key] !== undefined) e.value = window.__cur[e.key]; })); return d; };
-      // A slow app: the answer takes 300 ms, so the dialog must wait for it rather than open on stale selects.
-      window.pywebview = { api: { alert_settings: async () => ({ ok: true, settings: { ask_chat_name: true } }), settings_page: () => { const d = data(); return new Promise((r) => setTimeout(() => r(d), 300)); } } };
+      // A slow app: the first answer is held until the test releases it (no timing race on a busy runner), and later
+      // answers take 300 ms, so the dialog must wait for them rather than open on stale selects.
+      let held = true;
+      window.pywebview = { api: { alert_settings: async () => ({ ok: true, settings: { ask_chat_name: true } }), settings_page: () => {
+        const d = data();
+        if (held) { held = false; return new Promise((r) => { window.__releaseSettings = () => r(d); }); }
+        return new Promise((r) => setTimeout(() => r(d), 300));
+      } } };
     });
     try {
       await page.click('#main [data-new="mid-site"]');
+      await page.waitForFunction(() => typeof window.__releaseSettings === "function");
       await page.waitForTimeout(100);
       ok(await page.$eval("#ncdlg", (e) => !e.open), "still closed while the settings are being read");
+      await page.evaluate(() => window.__releaseSettings());
       await page.waitForSelector("#ncdlg[open]");
       same(await values(page), ["claude", "claude", "claude"], "first open");
       await page.selectOption("#nc-mode", "bypassPermissions");
@@ -44,7 +52,7 @@ const cases = [
       // read at once, with no wait: the first thing the dialog ever shows must already be the current settings
       same(await values(page), ["claude", "claude", "plan"], "second open shows the new setting, not the old picks");
       same(await page.textContent("#nc-note"), "", "and no note left over from the old picks");
-    } finally { await page.evaluate(() => { delete window.pywebview; }); }
+    } finally { await page.evaluate(() => { delete window.pywebview; delete window.__releaseSettings; }); }
   } },
   { name: "launch dialog: every select is described by the note region", async run({ page }) {
     await openDialog(page);

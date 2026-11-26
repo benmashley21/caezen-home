@@ -1,8 +1,12 @@
 """The registry of Caezen Home's settings: one list, read by the loader, the validator and the Settings page.
 
 How to add a setting
-    1. Add ONE entry to SETTINGS below: key, section, label, help, type ("bool" or "choice"), default, and for a
-       choice its `choices` [(value, label), ...]. Set variants=False if a --variant window must not change it.
+    1. Add ONE entry to SETTINGS below: key, section, label, help, type ("bool", "choice" or "folder"), default, and
+       for a choice its `choices` [(value, label), ...]. Set variants=False if a --variant window must not change it.
+       A "folder" is a plain string, "" meaning automatic; clean_folder checks it (an existing absolute folder) and
+       the page draws it with Change... and Use default buttons. The page also shows the folder in effect, which the
+       app passes to page_layout as `resolved` (Api._settings_page), so a folder needs a resolver of its own, like
+       caezen_projects.projects_folder.
     2. Read it in code with `settings.get(key)` on the dict from caezen_alerts.load_settings / Api._alert_settings().
     3. Nothing else. DEFAULT_SETTINGS, validation, saving (settings.json in the data folder, per machine) and the
        Settings page (switch or radio group, search, "Saved" status) all follow from the entry.
@@ -10,6 +14,7 @@ Sections are fixed in SECTIONS; put the entry in the one it belongs to. An entry
 here: it is the Start-with-Windows row, which the page draws and the Startup shortcut (caezen_startup) owns.
 """
 import json
+import os
 import re
 import subprocess
 import sys
@@ -39,7 +44,7 @@ SHORTCUTS = (
     {"keys": ["Drag"], "what": "Drag a chat onto a project to move it there", "where": "Rail and chat lists"},
     {"keys": ["Drag"], "what": "Drag a project to reorder it among its siblings", "where": "Rail"},
 )
-TYPES = ("bool", "choice", "startup")
+TYPES = ("bool", "choice", "folder", "startup")
 VARIANT_REASON = "Set by the main Caezen Home window."
 
 SETTINGS = [
@@ -104,10 +109,15 @@ SETTINGS = [
      "help": "Fetches your repos in the background so ahead and behind counts stay current.",
      "type": "choice", "default": "15", "variants": True,
      "choices": [("off", "Never"), ("5", "Every 5 minutes"), ("15", "Every 15 minutes"), ("60", "Every hour")]},
+    {"key": "projects_folder", "section": "Projects & Git", "label": "Projects folder",
+     "help": "Where new projects and groups go, and where Caezen Home looks for folders to suggest. "
+             "Each computer has its own. "
+             "Projects already in the old folder keep their paths; changing this doesn't move anything.",
+     "type": "folder", "default": "", "variants": False},  # "" = automatic: see caezen_projects.projects_folder
 ]
 
 _BY_KEY = {e["key"]: e for e in SETTINGS}
-STORED = [e for e in SETTINGS if e["type"] in ("bool", "choice")]  # what settings.json holds
+STORED = [e for e in SETTINGS if e["type"] in ("bool", "choice", "folder")]  # what settings.json holds
 DEFAULT_SETTINGS = {e["key"]: e["default"] for e in STORED}
 REOPEN_MODES = tuple(v for v, _ in _BY_KEY["reopen_mode"]["choices"])  # reopen chats on start: do it, ask first, or leave them
 
@@ -121,10 +131,29 @@ def choice_values(e) -> tuple:
     return tuple(v for v, _ in e.get("choices", ()))
 
 
+def clean_folder(value):
+    """(folder, reason) for a folder value: the text without quotes or spaces round it, as a normalised Windows path,
+    or "" to go back to automatic. reason is "" when it is acceptable, else what to tell the user."""
+    if not isinstance(value, str):
+        return "", "Choose a folder."
+    text = value.strip().strip("\"'").strip()
+    if not text:
+        return "", ""
+    path = Path(os.path.normpath(text))
+    if not path.is_absolute() or not path.drive:
+        return "", "That isn't a full folder path, such as C:\\Users\\you\\Projects."
+    if not path.is_dir():
+        return "", "That folder doesn't exist."
+    return str(path), ""
+
+
 def valid(e, value) -> bool:
-    """Whether value is acceptable for this stored entry: a real bool, or one of the choices."""
+    """Whether value is acceptable for this stored entry: a real bool, one of the choices, or a folder string (a folder
+    that has since gone missing stays as written and is simply not used; clean_folder checks it on the way in)."""
     if e["type"] == "bool":
         return isinstance(value, bool)
+    if e["type"] == "folder":
+        return isinstance(value, str)
     if e["type"] == "choice":
         return isinstance(value, str) and value in choice_values(e)
     return False
@@ -135,6 +164,8 @@ def check(key, value) -> str:
     e = _BY_KEY.get(key) if isinstance(key, str) else None
     if e is None or e["type"] == "startup":
         return "That setting doesn't exist." if e is None else "Start with Windows has its own switch."
+    if e["type"] == "folder":
+        return clean_folder(value)[1]
     if not valid(e, value):
         return f"That isn't a valid value for {e['label']}."
     return ""
@@ -185,12 +216,13 @@ def app_version(folder: Path, run=subprocess.run) -> str:
 
 
 def page_layout(values: dict, startup=(False, ""), variant: str = "", about: dict = None,
-                labels: dict = None) -> dict:
+                labels: dict = None, resolved: dict = None) -> dict:
     """What the Settings page shows: every registry entry grouped by section, with its current value.
 
     values is the stored settings dict; startup is (on, reason it can't be changed or ""). Pure, so the app, the
     browser tests (`python caezen_settings.py --page`) and the unit tests all build the page the same way. labels
-    is {key: {choice value: label}} to show a choice's label with something only known at page-build time.
+    is {key: {choice value: label}} to show a choice's label with something only known at page-build time; resolved
+    is {key: folder in effect} for the folder entries (their value "" means automatic).
     """
     sections = []
     for name in SECTIONS:
@@ -199,6 +231,8 @@ def page_layout(values: dict, startup=(False, ""), variant: str = "", about: dic
             row = {"key": e["key"], "label": e["label"], "help": e["help"], "type": e["type"],
                    "choices": [{"value": v, "label": (labels or {}).get(e["key"], {}).get(v, t)}
                            for v, t in e.get("choices", ())]}
+            if e["type"] == "folder":
+                row["resolved"] = str((resolved or {}).get(e["key"], ""))
             if e["type"] == "startup":
                 row["value"], reason = bool(startup[0]), startup[1]
             else:
@@ -217,6 +251,7 @@ if __name__ == "__main__":
     if sys.argv[1:] == ["--page"]:  # the browser tests inject this as CAEZEN_SNAPSHOT.settings_page
         about = {"version": "preview", "data_dir": "(preview) C:/Users/you/.claude/caezen",
                  "log_file": "(preview) caezen_app.log", "variant": ""}
-        print(json.dumps(page_layout(DEFAULT_SETTINGS, about=about)))
+        print(json.dumps(page_layout(DEFAULT_SETTINGS, about=about,
+                                     resolved={"projects_folder": "(preview) C:/Users/you/ExampleCloud/Apps"})))
     else:
         sys.exit("usage: python caezen_settings.py --page")

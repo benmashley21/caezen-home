@@ -262,3 +262,71 @@ def test_a_successful_action_shares_the_data_and_a_failed_one_does_not():
     assert sync.exports == 1
     assert api.term_info()["ok"] is False  # no terminal server running: refused
     assert sync.exports == 1
+
+
+# ----- a custom projects folder on this machine -----
+
+CUSTOM_B = r"E:\Work\Projects"
+
+
+def test_apps_means_this_machines_own_projects_folder():
+    assert tokenise(CUSTOM_B + r"\Foo", HOME_B, CUSTOM_B) == APPS_TOKEN + r"\Foo"
+    assert detokenise(APPS_TOKEN + r"\Foo", HOME_B, CUSTOM_B) == CUSTOM_B + r"\Foo"
+    assert detokenise(tokenise(CUSTOM_B + r"\Foo", HOME_B, CUSTOM_B), HOME_B, CUSTOM_B) == CUSTOM_B + r"\Foo"
+    assert tokenise(HOME_B + r"\dotfiles", HOME_B, CUSTOM_B) == HOME_TOKEN + r"\dotfiles"
+    assert tokenise(APPS_B + r"\Foo", HOME_B, CUSTOM_B) == HOME_TOKEN + r"\ExampleCloud\ExampleCloud - Documents\Studio\Apps\Foo"
+
+
+def test_a_project_synced_from_machine_a_lands_under_machine_bs_custom_folder(tmp_path):
+    repo = make_repo(tmp_path)
+    write_local(tmp_path / "a", APPS_A, HOME_A)
+    syncer(tmp_path / "a", repo, HOME_A, "A", T1).export()
+
+    b = CaezenSync(data_dir=tmp_path / "b", repo_dir=repo, home=Path(HOME_B), machine="B", clock=lambda: T2, apps=CUSTOM_B)
+    assert b.reconcile() == "imported"
+
+    rows = json.loads((tmp_path / "b" / "projects.json").read_text(encoding="utf-8"))
+    assert rows[1]["path"] == CUSTOM_B + r"\Caezen\CaezenHome"
+    assert rows[2]["path"] == HOME_B + r"\dotfiles"
+    # and back: B's own export tokenises its custom folder as {apps} again
+    (tmp_path / "b" / "projects.json").write_text(json.dumps(rows[:2] + [{"key": "n", "name": "N", "path": CUSTOM_B + r"\New"}]), encoding="utf-8")
+    assert b.export() is True
+    synced = json.loads((sync_dir(repo) / "projects.json").read_text(encoding="utf-8"))
+    assert synced[1]["path"] == APPS_TOKEN + r"\Caezen\CaezenHome" and synced[2]["path"] == APPS_TOKEN + r"\New"
+
+
+def test_a_fresh_machine_without_an_apps_folder_round_trips_apps_unchanged():
+    # nothing chosen: {apps} is the automatic path under home, whether or not it exists
+    real = detokenise(APPS_TOKEN + r"\Caezen\CaezenHome", HOME_B, None)
+    assert real == APPS_B + r"\Caezen\CaezenHome"
+    assert tokenise(real, HOME_B, None) == APPS_TOKEN + r"\Caezen\CaezenHome"
+
+
+def test_a_custom_folder_that_is_home_or_above_it_falls_back_to_the_automatic_path():
+    for bad in (HOME_B, HOME_B + "\\", r"D:\Users", "D:\\"):
+        assert detokenise(APPS_TOKEN + r"\X", HOME_B, bad) == APPS_B + r"\X", bad
+        assert tokenise(APPS_B + r"\X", HOME_B, bad) == APPS_TOKEN + r"\X", bad
+        assert tokenise(HOME_B + r"\dotfiles", HOME_B, bad) == HOME_TOKEN + r"\dotfiles", bad
+
+
+def test_a_custom_folder_beside_home_round_trips():
+    assert detokenise(APPS_TOKEN + r"\X", HOME_B, r"D:\Users\other") == r"D:\Users\other\X"
+    assert tokenise(r"D:\Users\other\X", HOME_B, r"D:\Users\other") == APPS_TOKEN + r"\X"
+
+
+def test_the_apps_folder_may_be_a_function_so_a_settings_change_applies_at_once(tmp_path):
+    folders = [CUSTOM_B]
+    s = CaezenSync(data_dir=tmp_path / "d", repo_dir=make_repo(tmp_path), home=Path(HOME_B), apps=lambda: folders[0])
+    assert s.apps == CUSTOM_B
+    folders[0] = r"F:\Elsewhere"
+    assert s.apps == r"F:\Elsewhere"
+
+
+def test_default_sync_follows_the_projects_folder_setting(tmp_path):
+    data = tmp_path / "data"
+    data.mkdir()
+    custom = tmp_path / "Work"
+    custom.mkdir()
+    (data / "settings.json").write_text(json.dumps({"projects_folder": str(custom)}), encoding="utf-8")
+    s = default_sync(data_dir=data, repo_dir=tmp_path / "claude-memory")
+    assert Path(s.apps) == custom

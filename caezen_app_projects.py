@@ -104,7 +104,7 @@ class ProjectActions:
     def _move_roots(self):
         if self._move_roots_cfg is not None:
             return self._move_roots_cfg
-        return default_roots(self._store.path if self._store is not None else PROJECTS_FILE)
+        return default_roots(self._store.path if self._store is not None else PROJECTS_FILE, self._apps_root)
 
     def _add_project(self, name, path, color, keywords, create_folder, init_git, parent) -> dict:
         with self._lock:

@@ -213,3 +213,17 @@ def test_undo_puts_back_what_the_new_key_held_before_the_move(short_tmp):
     data = json.loads(roots.claude_config.read_text(encoding="utf-8"))
     assert data["projects"][new.as_posix()] == before
     assert data["projects"][old.as_posix()] == {"hasTrustDialogAccepted": True}
+
+
+def test_memory_apps_token_keeps_its_fixed_meaning_with_a_custom_projects_folder(short_tmp):
+    roots = _roots(short_tmp)
+    fixed = roots.home / "ExampleCloud" / "Apps"
+    roots.apps_root = short_tmp / "Work"  # the custom Projects folder
+    roots.memory_apps = fixed             # what {apps} means in claude-memory
+    _write(roots.memory_projects, {"Foo": "{apps}/Foo", "Bar": "~/Bar"})
+    updates = [("foo", str(fixed / "Foo"), str(fixed / "Grp" / "Foo")),
+               ("w", str(roots.apps_root / "W"), str(roots.apps_root / "V"))]
+    assert memory_changes(roots, updates) == [("Foo", "{apps}/Foo", "{apps}/Grp/Foo")]  # read as the fixed folder
+    # a path in the custom folder is never written as {apps}/...
+    _write(roots.memory_projects, {"W": str(roots.apps_root / "W")})
+    assert memory_changes(roots, updates) == [("W", str(roots.apps_root / "W"), str(roots.apps_root / "V"))]

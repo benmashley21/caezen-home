@@ -79,10 +79,11 @@ def memory_changes(roots, updates, warnings: list = None) -> list:
     for name, value in data.items():
         if not isinstance(value, str):
             continue
-        resolved = _memory_path(value, roots.apps_root, roots.home)
+        memory_apps = roots.memory_apps or roots.apps_root  # {apps} in claude-memory is fixed
+        resolved = _memory_path(value, memory_apps, roots.home)
         for _, old, new in updates:
             if resolved and norm_key(resolved) == norm_key(old):
-                changes.append((name, value, _memory_style(value, new, roots.apps_root, roots.home)))
+                changes.append((name, value, _memory_style(value, new, memory_apps, roots.home)))
                 break
     return changes
 

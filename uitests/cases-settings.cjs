@@ -167,4 +167,51 @@ const cases = [
   } },
 ];
 
+// ----- the Projects folder row -----
+
+cases.push(
+  { name: "settings: the Projects folder row shows the folder in effect (automatic), a Change button, and no Use default", async run({ page }) {
+    await page.click("#gear");
+    const row = page.locator('[data-setting-row="projects_folder"]');
+    await row.waitFor();
+    ok((await row.locator(".slabel").textContent()).trim() === "Projects folder", "label");
+    ok(await row.locator(".shelp").first().isVisible(), "help is shown");
+    const path = row.locator(".sfolder");
+    ok((await path.textContent()).includes("(preview) C:/Users/you/ExampleCloud/Apps (automatic)"), "path: " + (await path.textContent()));
+    same(await path.getAttribute("title"), "(preview) C:/Users/you/ExampleCloud/Apps", "full path in the tooltip");
+    same(await row.locator("button").allTextContents().then((a) => a.map((t) => t.trim())), ["Change…"], "buttons");
+  } },
+  { name: "settings: Change picks a folder, saves it, shows it, offers Use default; Use default goes back; the New project form follows", async run({ page }) {
+    await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.preview_pick = "E:\\Laptop\\Projects"; });
+    await page.reload();
+    await page.click("#gear");
+    const row = page.locator('[data-setting-row="projects_folder"]');
+    await row.locator('button:has-text("Change")').click();
+    await page.waitForFunction(() => document.getElementById("set-status").textContent === "Saved");
+    ok((await row.locator(".sfolder").textContent()).trim() === "E:\\Laptop\\Projects", "the chosen folder, no (automatic)");
+    same(await row.locator("button").allTextContents().then((a) => a.map((t) => t.trim())), ["Change…", "Use default"], "buttons after a choice");
+    ok(await page.evaluate(() => document.activeElement && document.activeElement.closest('[data-setting-row="projects_folder"]') !== null), "focus stays in the row after it is redrawn");
+    await page.evaluate(() => CZ.projects.openAdd({}));
+    await page.waitForSelector("#pdlg[open]");
+    same(await page.inputValue("#pf-loc"), "E:\\Laptop\\Projects", "default location follows the setting");
+    await page.click("#pf-cancel");
+    await page.locator('[data-setting-row="projects_folder"] button:has-text("Use default")').click();
+    await page.waitForFunction(() => document.getElementById("set-status").textContent === "Saved");
+    ok((await page.locator(".sfolder").textContent()).includes("(automatic)"), "back to automatic");
+    same(await page.locator('[data-setting-row="projects_folder"] button').count(), 1, "Use default gone");
+  } },
+  { name: "settings: the New project form's default location comes from the backend, not a built-in path", async run({ page }) {
+    await page.evaluate(() => CZ.projects.openAdd({}));
+    await page.waitForSelector("#pdlg[open]");
+    same(await page.inputValue("#pf-loc"), "D:\\Work\\Projects", "location from the fixture's projects_folder");
+    await page.click("#pf-cancel");
+    ok(!(await page.evaluate(() => /Jane Smith/.test(document.documentElement.outerHTML + [...document.scripts].map((s) => s.textContent).join("")))), "no built-in user path in the page");
+  } },
+  { name: "settings: searching finds the Projects folder row", async run({ page }) {
+    await page.click("#gear");
+    await page.fill("#set-q", "suggest");
+    same(await page.$$eval("[data-setting-row]:not([hidden])", (e) => e.map((x) => x.dataset.settingRow)), ["projects_folder"], "rows");
+  } },
+);
+
 module.exports = cases;

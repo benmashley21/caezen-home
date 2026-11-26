@@ -3,6 +3,7 @@
 The real pinned shortcuts are never touched by the test suite.
 """
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -26,6 +27,40 @@ def target_of(path: Path) -> str:
     import win32com.client
 
     return win32com.client.Dispatch("WScript.Shell").CreateShortcut(str(path)).TargetPath
+
+
+def test_a_commit_that_antivirus_briefly_blocks_is_tried_again(tmp_path, monkeypatch):
+    """Just after a .lnk is written, antivirus can hold it, and Commit fails with 0x80070497."""
+    import pywintypes
+
+    lnk = make_lnk(tmp_path)
+    real_write, naps, blocked = ssa._write, [], {"left": 2}
+
+    def briefly_blocked(path, app_id):
+        if blocked["left"]:
+            blocked["left"] -= 1
+            raise pywintypes.com_error(-2147023721, "Unable to remove the file to be replaced.", None, None)
+        real_write(path, app_id)
+
+    monkeypatch.setattr(ssa, "_write", briefly_blocked)
+    monkeypatch.setattr(ssa, "_pause", lambda s: (naps.append(s), time.sleep(s)))  # real: a real lock can follow
+    ssa.stamp(lnk)
+    assert ssa.read_app_id(lnk) == ssa.APP_ID
+    assert len(naps) >= 2
+
+
+def test_a_com_error_that_is_not_a_lock_is_raised_at_once(tmp_path, monkeypatch):
+    import pywintypes
+
+    def broken(path, app_id):
+        raise pywintypes.com_error(-2147024894, "The system cannot find the file specified.", None, None)
+
+    naps = []
+    monkeypatch.setattr(ssa, "_write", broken)
+    monkeypatch.setattr(ssa, "_pause", naps.append)
+    with pytest.raises(pywintypes.com_error):
+        ssa.stamp(tmp_path / "missing.lnk")
+    assert naps == []
 
 
 def test_stamp_writes_the_app_id_and_it_reads_back(tmp_path):

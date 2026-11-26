@@ -155,8 +155,8 @@ def test_chats_inside_a_project_are_newest_first(tmp_path):
 
 # ---------- config and loaders (fake runners) ----------
 
-def test_real_projects_json_is_valid_with_misc_last():
-    # The user adds and archives projects in the app, so check shape, not a fixed count.
+def test_the_example_projects_file_is_valid_with_misc_last():
+    # projects.example.json documents the file format; it is not copied on first run.
     projects = load_projects(PROJECTS_EXAMPLE)
     assert [p.key for p in projects][-1] == "misc"
     assert len(projects) >= 2
@@ -340,17 +340,25 @@ def test_no_production_file_points_at_the_claude_mods_folder():
     assert hits == []
 
 
-def test_ensure_data_dir_seeds_projects_json_from_the_example_on_first_run(tmp_path):
+def test_ensure_data_dir_starts_a_fresh_install_with_only_the_misc_project(tmp_path):
     data = tmp_path / "data"
-    caezen_data.ensure_data_dir(data, PROJECTS_EXAMPLE)
-    assert (data / "projects.json").read_text(encoding="utf-8") == PROJECTS_EXAMPLE.read_text(encoding="utf-8")
+    caezen_data.ensure_data_dir(data, tmp_path / "home")
+    projects = load_projects(data / "projects.json")  # valid: exactly one misc project
+    assert [(p.key, p.misc, p.path) for p in projects] == [("misc", True, str(tmp_path / "home"))]
+    assert data.joinpath("projects.json").read_text(encoding="utf-8") != PROJECTS_EXAMPLE.read_text(encoding="utf-8")
+
+
+def test_a_fresh_install_defaults_misc_to_the_real_home_folder(tmp_path):
+    data = tmp_path / "data"
+    caezen_data.ensure_data_dir(data)
+    assert [p.path for p in load_projects(data / "projects.json")] == [str(Path.home())]
 
 
 def test_ensure_data_dir_never_overwrites_an_existing_projects_json(tmp_path):
     data = tmp_path / "data"
     data.mkdir()
     (data / "projects.json").write_text('[{"key": "mine"}]', encoding="utf-8")
-    caezen_data.ensure_data_dir(data, PROJECTS_EXAMPLE)
+    caezen_data.ensure_data_dir(data, tmp_path / "home")
     assert (data / "projects.json").read_text(encoding="utf-8") == '[{"key": "mine"}]'
 
 

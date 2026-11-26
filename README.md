@@ -54,8 +54,8 @@ Do this before pinning the shortcut to the taskbar, or unpin and pin it again af
 2. Add your projects with the Projects menu. A project is a name, a folder and a colour; chats whose working folder
    is inside a project's folder are listed under it. Anything else goes under Misc.
 
-On the first run the app copies `projects.example.json` into its data folder as a starting point, so edit or
-archive those example projects.
+The app starts with no projects, only the **Misc** bucket (on your user folder) for chats that fit no project.
+`projects.example.json` in this repository is an example of the file format; the app never copies it.
 
 ## Your data
 

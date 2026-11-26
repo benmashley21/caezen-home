@@ -39,7 +39,8 @@ def _repo_with_newer_copy(tmp_path):
     repo = tmp_path / "claude-memory"
     sync = repo / "_caezen-home"
     sync.mkdir(parents=True)
-    (sync / "projects.json").write_text(json.dumps([{"key": "a", "name": "A", "path": "{apps}\\A"}]), encoding="utf-8")
+    rows = [{"key": "a", "name": "A", "path": "{apps}\\A"}]
+    (sync / "projects.json").write_text(json.dumps(rows, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")  # as the app writes it
     (sync / "meta.json").write_text(json.dumps({"saved_at": T2.isoformat(), "machine": "other"}), encoding="utf-8")
     return repo
 
@@ -195,3 +196,77 @@ def test_a_plan_with_the_home_folder_as_projects_folder_shows_the_full_target_pa
     details = [s["detail"] for s in result["steps"]]
     assert f"Create group folder {roots.home / 'Group'}" in details
     assert f"Move folder {roots.home / 'Alpha'} → {roots.home / 'Group' / 'Alpha'}" in details
+
+
+# ----- un-pausing never overwrites a newer synced copy -----
+
+def test_choosing_a_folder_after_a_paused_start_imports_the_newer_copy_before_any_export(tmp_path):
+    repo = _repo_with_newer_copy(tmp_path)
+    synced = repo / "_caezen-home" / "projects.json"
+    synced_text = synced.read_text(encoding="utf-8")
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "projects.json").write_text(json.dumps([{"key": "mine", "name": "Mine", "path": r"C:\Work\Mine"}]),
+                                        encoding="utf-8")
+    chosen = [False]
+    s = CaezenSync(data_dir=data, repo_dir=repo, home=Path(HOME), machine="B", clock=lambda: T1,
+                   apps=r"E:\Work", configured=lambda: chosen[0])
+    assert s.reconcile() == "skipped"  # the start-up reconcile, while paused
+    assert s.export() is False
+    chosen[0] = True  # the user picks a folder; the next successful action calls export()
+    s.export()
+    assert synced.read_text(encoding="utf-8") == synced_text  # not overwritten by the stale local copy
+    assert json.loads((data / "projects.json").read_text(encoding="utf-8")) == [
+        {"key": "a", "name": "A", "path": r"E:\Work\A"}]  # the newer copy was imported
+    assert list((data / "backups").glob("*-sync-import"))  # after the usual backup
+
+
+def test_export_refuses_to_write_when_the_synced_copy_is_newer_than_the_last_agreed_state(tmp_path):
+    repo = _repo_with_newer_copy(tmp_path)
+    sync = repo / "_caezen-home"
+    before = {p.name: p.read_text(encoding="utf-8") for p in sync.iterdir()}
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "projects.json").write_text(json.dumps([{"key": "mine", "name": "Mine", "path": ""}]), encoding="utf-8")
+    s = CaezenSync(data_dir=data, repo_dir=repo, home=Path(HOME), machine="B", clock=lambda: T1)  # no reconcile ran
+    assert s.export() is False  # this computer never agreed with the copy
+    (data / "sync-state.json").write_text(json.dumps({"saved_at": T1.isoformat(), "machine": "B"}), encoding="utf-8")
+    assert s.export() is False  # it agreed with an older one
+    assert {p.name: p.read_text(encoding="utf-8") for p in sync.iterdir()} == before
+
+
+def test_export_still_writes_once_this_computer_agrees_with_the_synced_copy(tmp_path):
+    repo = _repo_with_newer_copy(tmp_path)
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "projects.json").write_text("[]", encoding="utf-8")
+    s = CaezenSync(data_dir=data, repo_dir=repo, home=Path(HOME), machine="B", clock=lambda: T2)
+    assert s.reconcile() == "imported"
+    (data / "projects.json").write_text(json.dumps([{"key": "n", "name": "N", "path": ""}]), encoding="utf-8")
+    assert s.export() is True
+
+
+# ----- the Projects folder is never the home folder or above it -----
+
+def test_clean_folder_refuses_the_home_folder_and_anything_above_it(tmp_path, monkeypatch):
+    from caezen_settings import clean_folder
+    home = tmp_path / "home"
+    (home / "Projects").mkdir(parents=True)
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: home))
+    for folder in (home, str(home) + "\\", home.parent, Path(home.anchor)):
+        value, reason = clean_folder(str(folder))
+        assert value == "" and "not the user folder itself or one above it" in reason, folder
+    assert clean_folder(str(home / "Projects")) == (str(home / "Projects"), "")
+    assert clean_folder(str(tmp_path / "home" / ".." / "home" / "Projects"))[1] == ""
+
+
+def test_a_hand_edited_setting_for_the_home_folder_or_above_does_not_count_as_chosen(tmp_path):
+    from caezen_projects import custom_folder
+    home = tmp_path / "home"
+    (home / "Projects").mkdir(parents=True)
+    other = tmp_path / "Work"
+    other.mkdir()
+    for folder in (home, tmp_path, home.parent):
+        assert custom_folder({"projects_folder": str(folder)}, home) is None, folder
+    assert custom_folder({"projects_folder": str(other)}, home) == other
+    assert custom_folder({"projects_folder": str(home / "Projects")}, home) == home / "Projects"

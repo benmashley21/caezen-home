@@ -111,8 +111,9 @@ Nothing is sent to a Caezen server, and there is no telemetry. The only network 
 If you keep a git repository at `%USERPROFILE%\.claude\claude-memory` to share Claude Code memory between your
 computers, Caezen Home can keep its own project list and chat state in a `_caezen-home` folder inside it, so your
 projects follow you between computers. Without that folder the app does nothing here. The sync is paused (and
-Settings says so under the Projects folder row) until a Projects folder exists on that computer, so an unset
-folder can never overwrite your project list.
+Settings says so under the Projects folder row) until a Projects folder exists on that computer. When you then choose one,
+the app first imports a newer synced copy (after backing up your local files), and it never writes over a synced
+copy that is newer than the last one this computer agreed with.
 
 Paths in the synced copy use two tokens: `~` is your user folder, and `{apps}` is your projects folder. `{apps}` is
 the folder named by the environment variable `CAEZEN_HOME_MEMORY_APPS_DIR` if you set it, otherwise your Projects

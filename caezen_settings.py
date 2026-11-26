@@ -20,6 +20,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from caezen_projects import is_home_or_above
+
 SECTIONS = ("General", "Chats", "Notifications", "Projects & Git", "Shortcuts", "About")
 
 # Every keyboard and mouse shortcut the app has, shown read-only in Settings > Shortcuts (the page sends it as "shortcuts").
@@ -144,6 +146,8 @@ def clean_folder(value):
         return "", "That isn't a full folder path, such as C:\\Users\\you\\Projects."
     if not path.is_dir():
         return "", "That folder doesn't exist."
+    if is_home_or_above(path):
+        return "", "Choose a folder inside your user folder, or on another drive: not the user folder itself or one above it."
     return str(path), ""
 
 

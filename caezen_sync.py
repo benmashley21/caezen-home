@@ -119,6 +119,7 @@ class CaezenSync:
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._missing_logged = False
         self._paused_logged = False
+        self._reconcile_pending = False  # a reconcile was skipped while paused: run it before the next export
         self._configured = configured  # True, False or a function returning one; None means always configured
         self._apps = apps  # this machine's projects folder: a path, a function returning one, or None for automatic
 
@@ -140,6 +141,7 @@ class CaezenSync:
         return not (self._configured() if callable(self._configured) else self._configured)
 
     def _skip_paused(self) -> None:
+        self._reconcile_pending = True
         if not self._paused_logged:
             log.info("Caezen Home data is not shared: no Projects folder is chosen on this computer")
             self._paused_logged = True
@@ -200,11 +202,26 @@ class CaezenSync:
         if self.paused:
             self._skip_paused()
             return False
+        if self._reconcile_pending:  # the start-up reconcile never ran: a newer synced copy may be waiting
+            self._reconcile_pending = False
+            log.info("a Projects folder is chosen now; reconciling with the synced copy first")
+            self.reconcile()
+        if self._synced_is_newer():
+            log.warning("not exporting: the synced copy is newer than this computer's last agreed state")
+            return False
         payload = self._payload()
         if not payload or not self._differs(payload):
             return False
         self._write_synced(payload, self._stamp())
         return True
+
+    def _synced_is_newer(self) -> bool:
+        """True when the synced copy was saved after the last time this computer agreed with it (or never agreed)."""
+        meta = self._read_meta()
+        if not meta:  # no synced copy yet, or an unreadable one: reconcile decides
+            return False
+        local_at = self._local_state_time()
+        return local_at is None or _parse_time(meta["saved_at"]) > local_at
 
     def _payload(self) -> dict:
         """The tokenised text of each local file, keyed by file name."""

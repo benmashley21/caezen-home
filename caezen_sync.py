@@ -220,6 +220,8 @@ class CaezenSync:
         meta = self._read_meta()
         if not meta:  # no synced copy yet, or an unreadable one: reconcile decides
             return False
+        if not any((self.sync_dir / name).exists() for name in FILES):
+            return False  # a meta file alone: there is no data to protect
         local_at = self._local_state_time()
         return local_at is None or _parse_time(meta["saved_at"]) > local_at
 

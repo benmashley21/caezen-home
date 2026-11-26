@@ -270,3 +270,19 @@ def test_a_hand_edited_setting_for_the_home_folder_or_above_does_not_count_as_ch
         assert custom_folder({"projects_folder": str(folder)}, home) is None, folder
     assert custom_folder({"projects_folder": str(other)}, home) == other
     assert custom_folder({"projects_folder": str(home / "Projects")}, home) == home / "Projects"
+
+
+def test_a_sync_folder_with_only_a_meta_file_does_not_block_export_forever(tmp_path):
+    repo = tmp_path / "claude-memory"
+    sync = repo / "_caezen-home"
+    sync.mkdir(parents=True)
+    (sync / "meta.json").write_text(json.dumps({"saved_at": T2.isoformat(), "machine": "other"}), encoding="utf-8")
+    data = tmp_path / "data"
+    data.mkdir()
+    (data / "projects.json").write_text(json.dumps([{"key": "n", "name": "N", "path": ""}]), encoding="utf-8")
+    s = CaezenSync(data_dir=data, repo_dir=repo, home=Path(HOME), machine="B", clock=lambda: T1)
+    assert s.reconcile() == "same"  # nothing to import
+    assert s.export() is True  # and nothing newer to protect
+    assert (sync / "projects.json").exists() and (data / "sync-state.json").exists()
+    restarted = CaezenSync(data_dir=data, repo_dir=repo, home=Path(HOME), machine="B", clock=lambda: T1)
+    assert restarted.reconcile() == "same"

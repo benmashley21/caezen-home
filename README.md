@@ -20,27 +20,30 @@ own computer and keeps its settings in your user folder, outside this repository
 ## Install
 
 Clone the repository, then, from its folder, create an environment outside the repository and install the
-requirements:
+requirements. In PowerShell:
 
-    uv venv "%USERPROFILE%\.claude\caezen\venv" --python 3.13
-    uv pip install --python "%USERPROFILE%\.claude\caezen\venv\Scripts\python.exe" -r requirements.txt
+    uv venv "$env:USERPROFILE\.claude\caezen\venv" --python 3.13
+    uv pip install --python "$env:USERPROFILE\.claude\caezen\venv\Scripts\python.exe" -r requirements.txt
 
 Run the app (`pythonw` gives no console window):
 
-    "%USERPROFILE%\.claude\caezen\venv\Scripts\pythonw.exe" "<repository folder>\caezen_app.py"
+    & "$env:USERPROFILE\.claude\caezen\venv\Scripts\pythonw.exe" "<repository folder>\caezen_app.py"
+
+In cmd, write `%USERPROFILE%` instead of `$env:USERPROFILE` (and leave out the `&`). The rest of this file uses
+PowerShell syntax unless it says otherwise.
 
 ## A shortcut with the icon
 
 Make a shortcut on the desktop or in the Start menu:
 
-- Target: `%USERPROFILE%\.claude\caezen\venv\Scripts\pythonw.exe "<repository folder>\caezen_app.py"`
+- Target: `C:\Users\<you>\.claude\caezen\venv\Scripts\pythonw.exe "<repository folder>\caezen_app.py"` (write the full path: a shortcut does not reliably expand `%USERPROFILE%`)
 - Start in: the repository folder
 - Icon: `caezen.ico` in the repository folder
 
 A taskbar button and the running window only group together when both carry the same AppUserModelID. To stamp
 that ID onto your shortcut (it changes nothing else), run:
 
-    "%USERPROFILE%\.claude\caezen\venv\Scripts\python.exe" set_shortcut_appid.py "C:\path\to\Caezen Home.lnk"
+    & "$env:USERPROFILE\.claude\caezen\venv\Scripts\python.exe" set_shortcut_appid.py "C:\path\to\Caezen Home.lnk"
 
 Do this before pinning the shortcut to the taskbar, or unpin and pin it again afterwards.
 
@@ -77,6 +80,20 @@ Caezen Home works on your computer. It reads:
   memory files) to list, search and open them;
 - the folders you register as projects, and `git` information for them.
 
+It also writes files on your computer, only when you ask it to do something:
+
+- its own data folder (`%USERPROFILE%\.claude\caezen\`: your projects, settings, chat state, backups and log);
+- `~/.claude.json`, to mark a project folder as trusted in Claude Code when you add a project, create a folder or
+  open a chat there, and to follow a folder when you move a project;
+- the history folders under `~/.claude/projects` and the background-chat records under `~/.claude/jobs`, and the
+  Windows Terminal profiles in its `settings.json`, when you move a project (a backup is made first);
+- agent files (`~/.claude/agents` and a project's `.claude/agents`) and the memory notes in a project's Claude
+  memory folder, when you edit them on the Agents and Memory pages;
+- new project folders and, if you ask for it, `git init` in them;
+- the Windows Startup shortcut, if you turn on **Start with Windows**;
+- the optional claude-memory repository, if you use it (see below): `projects.json` links when you move a project,
+  and the `_caezen-home` folder when the sync is on.
+
 Nothing is sent to a Caezen server, and there is no telemetry. The only network use is:
 
 - **Usage figures.** The usage banner uses the figures Claude Code's status line writes to a local file
@@ -93,7 +110,9 @@ Nothing is sent to a Caezen server, and there is no telemetry. The only network 
 
 If you keep a git repository at `%USERPROFILE%\.claude\claude-memory` to share Claude Code memory between your
 computers, Caezen Home can keep its own project list and chat state in a `_caezen-home` folder inside it, so your
-projects follow you between computers. Without that folder the app does nothing here.
+projects follow you between computers. Without that folder the app does nothing here. The sync is paused (and
+Settings says so under the Projects folder row) until a Projects folder exists on that computer, so an unset
+folder can never overwrite your project list.
 
 Paths in the synced copy use two tokens: `~` is your user folder, and `{apps}` is your projects folder. `{apps}` is
 the folder named by the environment variable `CAEZEN_HOME_MEMORY_APPS_DIR` if you set it, otherwise your Projects
@@ -103,11 +122,11 @@ rule applies to `{apps}/Name` entries in the repository's own `projects.json` wh
 
 ## Tests
 
-    "%USERPROFILE%\.claude\caezen\venv\Scripts\python.exe" -m pytest -q -n auto
+    & "$env:USERPROFILE\.claude\caezen\venv\Scripts\python.exe" -m pytest -q -n auto
 
 The tests use temporary folders and never touch your real data. The browser tests need Node and a global
 Playwright with Chromium; without them they are skipped. The smoke test opens the real window off-screen with a
-throwaway data folder when you set `CAEZEN_SMOKE=1`.
+throwaway data folder when you set `CAEZEN_SMOKE=1` (in PowerShell: `$env:CAEZEN_SMOKE = "1"`).
 
 `scripts/merge-ready.sh` merges every open pull request whose checks have passed (oldest first, skipping drafts)
 and updates the local checkout. It needs the GitHub CLI.
@@ -115,3 +134,5 @@ and updates the local checkout. It needs the GitHub CLI.
 ## Licence
 
 MIT. See [LICENSE](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+
+The Caezen name and CZ logo are not covered by the MIT licence.

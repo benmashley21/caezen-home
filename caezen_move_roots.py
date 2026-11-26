@@ -35,6 +35,7 @@ class MoveRoots:
     rename: Callable[[str, str], None] = rename_path
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], datetime] = datetime.now
+    memory_apps_known: bool = True  # False: no Projects folder is chosen, so {apps} links in claude-memory are left alone
     memory_apps: Path = None   # what {apps} means in claude-memory's projects.json; None means apps_root
 
 
@@ -52,8 +53,9 @@ def run_git(args: list, cwd: str):
     return subprocess.run(["git", *args], cwd=cwd, **GIT_QUIET)
 
 
-def default_roots(projects_file: Path = PROJECTS_FILE, apps_root: Path = None) -> MoveRoots:
-    """The real folders. apps_root is the projects folder in effect (the Api passes its live one); None means automatic."""
+def default_roots(projects_file: Path = PROJECTS_FILE, apps_root: Path = None, apps_known: bool = True) -> MoveRoots:
+    """The real folders. apps_root is the projects folder in effect (the Api passes its live one); None means automatic.
+    apps_known says a Projects folder is chosen (see caezen_projects.folder_configured); CAEZEN_HOME_MEMORY_APPS_DIR also counts."""
     home = Path.home()
     local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
     return MoveRoots(
@@ -68,5 +70,6 @@ def default_roots(projects_file: Path = PROJECTS_FILE, apps_root: Path = None) -
         home=home,
         running=claude_agent_rows,
         git=run_git,
+        memory_apps_known=apps_known or memory_apps_override() is not None,
         memory_apps=memory_apps_override(),  # CAEZEN_HOME_MEMORY_APPS_DIR, else the Projects folder in effect
     )

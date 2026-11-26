@@ -104,7 +104,8 @@ class ProjectActions:
     def _move_roots(self):
         if self._move_roots_cfg is not None:
             return self._move_roots_cfg
-        return default_roots(self._store.path if self._store is not None else PROJECTS_FILE, self._apps_root)
+        return default_roots(self._store.path if self._store is not None else PROJECTS_FILE, self._apps_root,
+                             self._folder_known())
 
     def _add_project(self, name, path, color, keywords, create_folder, init_git, parent) -> dict:
         with self._lock:
@@ -151,9 +152,13 @@ class ProjectActions:
         path = picked[0] if isinstance(picked, (list, tuple)) else picked
         return {"ok": True, "path": str(path), "message": "Folder chosen"}
 
+    def _suggestion_rows(self, projects: list) -> list:
+        """Folders to offer as projects: none while no Projects folder is chosen (the fallback is the home folder)."""
+        return find_suggestions(self._apps_root, projects) if self._folder_known() else []
+
     def _suggestions(self) -> dict:
         projects, _ = self._current()
-        return {"ok": True, "message": "", "data": find_suggestions(self._apps_root, projects)}
+        return {"ok": True, "message": "", "data": self._suggestion_rows(projects)}
 
     def _trusted(self, folder: str) -> str:
         """The folder, after marking it trusted in Claude Code so a chat there does not ask. Never raises: a trust

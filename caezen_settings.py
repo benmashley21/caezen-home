@@ -215,14 +215,18 @@ def app_version(folder: Path, run=subprocess.run) -> str:
     return text if done.returncode == 0 and text else "unknown"
 
 
+SYNC_PAUSED_NOTE = "Project sync between computers is paused until you choose a Projects folder."
+
+
 def page_layout(values: dict, startup=(False, ""), variant: str = "", about: dict = None,
-                labels: dict = None, resolved: dict = None) -> dict:
+                labels: dict = None, resolved: dict = None, notes: dict = None) -> dict:
     """What the Settings page shows: every registry entry grouped by section, with its current value.
 
     values is the stored settings dict; startup is (on, reason it can't be changed or ""). Pure, so the app, the
     browser tests (`python caezen_settings.py --page`) and the unit tests all build the page the same way. labels
     is {key: {choice value: label}} to show a choice's label with something only known at page-build time; resolved
-    is {key: folder in effect} for the folder entries (their value "" means automatic).
+    is {key: folder in effect} for the folder entries (their value "" means automatic); notes is {key: one line shown
+    under that row}.
     """
     sections = []
     for name in SECTIONS:
@@ -233,6 +237,8 @@ def page_layout(values: dict, startup=(False, ""), variant: str = "", about: dic
                            for v, t in e.get("choices", ())]}
             if e["type"] == "folder":
                 row["resolved"] = str((resolved or {}).get(e["key"], ""))
+            if (notes or {}).get(e["key"]):
+                row["note"] = str(notes[e["key"]])
             if e["type"] == "startup":
                 row["value"], reason = bool(startup[0]), startup[1]
             else:

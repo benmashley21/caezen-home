@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from caezen_alerts import load_settings
-from caezen_projects import AUTO_FOLDER_NAME, custom_folder, memory_apps_override
+from caezen_projects import AUTO_FOLDER_NAME, custom_folder, folder_configured, memory_apps_override
 
 log = logging.getLogger("caezen_sync")
 SYNC_FOLDER = "_caezen-home"
@@ -37,7 +37,7 @@ APPS_SUFFIX = AUTO_FOLDER_NAME  # the automatic projects folder, under home
 
 def _apps(home: str, apps=None) -> str:
     """What {apps} stands for on this machine, for tokenise and detokenise alike: the custom projects folder when one
-    is given and it is neither the home folder nor above it, else the automatic Apps path under home (whether or not
+    is given and it is neither the home folder nor above it, else the Projects folder under home (whether or not
     it exists, so a fresh machine still maps {apps} to that path and back)."""
     home = home.rstrip("\\/")
     if apps:
@@ -110,7 +110,7 @@ def _free_dir(path: Path) -> Path:
 
 class CaezenSync:
     def __init__(self, data_dir: Path, repo_dir: Path, sync_dir: Path = None, home=None, machine: str = None,
-                 clock=None, apps=None):
+                 clock=None, apps=None, configured=None):
         self.data_dir = Path(data_dir)
         self.repo_dir = Path(repo_dir)
         self.sync_dir = Path(sync_dir) if sync_dir else self.repo_dir / SYNC_FOLDER
@@ -118,6 +118,8 @@ class CaezenSync:
         self.machine = machine or os.environ.get("COMPUTERNAME") or socket.gethostname()
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._missing_logged = False
+        self._paused_logged = False
+        self._configured = configured  # True, False or a function returning one; None means always configured
         self._apps = apps  # this machine's projects folder: a path, a function returning one, or None for automatic
 
     @property
@@ -128,6 +130,19 @@ class CaezenSync:
     @property
     def enabled(self) -> bool:
         return self.repo_dir.is_dir()
+
+    @property
+    def paused(self) -> bool:
+        """True when there is a claude-memory copy to share through but no Projects folder is chosen. {apps} would
+        then mean nothing on this computer, so nothing is imported or exported until one is."""
+        if not self.enabled or self._configured is None:
+            return False
+        return not (self._configured() if callable(self._configured) else self._configured)
+
+    def _skip_paused(self) -> None:
+        if not self._paused_logged:
+            log.info("Caezen Home data is not shared: no Projects folder is chosen on this computer")
+            self._paused_logged = True
 
     def _skip_missing_repo(self) -> None:
         if not self._missing_logged:
@@ -182,6 +197,9 @@ class CaezenSync:
         if not self.enabled:
             self._skip_missing_repo()
             return False
+        if self.paused:
+            self._skip_paused()
+            return False
         payload = self._payload()
         if not payload or not self._differs(payload):
             return False
@@ -213,9 +231,12 @@ class CaezenSync:
     # ----- reconcile: newer wins -----
 
     def reconcile(self) -> str:
-        """Compares the two copies and imports or exports. Returns imported, exported, same, refused or skipped."""
+        """Compares the two copies and imports or exports. Returns imported, exported, same, refused or skipped (no repo, or no Projects folder chosen)."""
         if not self.enabled:
             self._skip_missing_repo()
+            return "skipped"
+        if self.paused:
+            self._skip_paused()
             return "skipped"
         meta = self._read_meta()
         if meta is None:
@@ -273,4 +294,5 @@ def default_sync(data_dir: Path, repo_dir: Path = None) -> CaezenSync:
     override = os.environ.get(SYNC_ENV)
     settings_file = Path(data_dir) / "settings.json"
     return CaezenSync(data_dir=data_dir, repo_dir=repo, sync_dir=Path(override) if override else None,
-                      apps=lambda: memory_apps_override() or custom_folder(load_settings(settings_file)))
+                      apps=lambda: memory_apps_override() or custom_folder(load_settings(settings_file)),
+                      configured=lambda: bool(memory_apps_override()) or folder_configured(load_settings(settings_file)))

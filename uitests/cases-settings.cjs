@@ -181,6 +181,24 @@ cases.push(
     same(await path.getAttribute("title"), "(preview) C:/Users/you/Projects", "full path in the tooltip");
     same(await row.locator("button").allTextContents().then((a) => a.map((t) => t.trim())), ["Change…"], "buttons");
   } },
+  { name: "settings: the Projects folder row shows the paused-sync note only when the page carries one, and drops it once a folder is chosen", async run({ page }) {
+    await page.click("#gear");
+    const row = page.locator('[data-setting-row="projects_folder"]');
+    await row.waitFor();
+    same(await row.locator(".snote").count(), 0, "no note without claude-memory");
+    await page.addInitScript(() => {
+      const e = window.CAEZEN_SNAPSHOT.settings_page.sections.flatMap((s) => s.entries).find((x) => x.key === "projects_folder");
+      e.note = "Project sync between computers is paused until you choose a Projects folder.";
+      window.CAEZEN_SNAPSHOT.preview_pick = "E:\\Laptop\\Projects";
+    });
+    await page.reload();
+    await page.click("#gear");
+    await row.waitFor();
+    same((await row.locator(".snote").textContent()).trim(), "Project sync between computers is paused until you choose a Projects folder.", "the note");
+    await row.locator('button:has-text("Change")').click();
+    await page.waitForFunction(() => document.getElementById("set-status").textContent === "Saved");
+    same(await row.locator(".snote").count(), 0, "the note goes once a folder is chosen");
+  } },
   { name: "settings: Change picks a folder, saves it, shows it, offers Use default; Use default goes back; the New project form follows", async run({ page }) {
     await page.addInitScript(() => { window.CAEZEN_SNAPSHOT.preview_pick = "E:\\Laptop\\Projects"; });
     await page.reload();
@@ -205,7 +223,7 @@ cases.push(
     await page.waitForSelector("#pdlg[open]");
     same(await page.inputValue("#pf-loc"), "D:\\Work\\Projects", "location from the fixture's projects_folder");
     await page.click("#pf-cancel");
-    ok(!(await page.evaluate(() => /Jane Smith/.test(document.documentElement.outerHTML + [...document.scripts].map((s) => s.textContent).join("")))), "no built-in user path in the page");
+    ok(!(await page.evaluate(() => /[A-Za-z]:[\\/]+Users[\\/]+(?!you\b)[^\\/\s"'<]+/i.test(document.documentElement.outerHTML + [...document.scripts].map((s) => s.textContent).join("")))), "no user-specific path in the page, only the preview sample (C:/Users/you)");
   } },
   { name: "settings: searching finds the Projects folder row", async run({ page }) {
     await page.click("#gear");

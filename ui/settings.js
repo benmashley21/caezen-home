@@ -80,7 +80,8 @@
     const shown = e.resolved || "";
     const off = e.disabled_reason ? " disabled" : "";
     const btn = (act, text) => `<button class="btn sm" type="button" data-sset-folder="${act}:${esc(e.key)}"${off}>${text}</button>`;
-    const path = `<p class="shelp sval sfolder" id="set-${esc(e.key)}-p" title="${esc(shown)}">${esc(shown)}${e.value ? "" : " (automatic)"}</p>`;
+    const path = `<p class="shelp sval sfolder" id="set-${esc(e.key)}-p" title="${esc(shown)}">${esc(shown)}${e.value ? "" : " (automatic)"}</p>` +
+      (e.note ? `<p class="shelp snote" id="set-${esc(e.key)}-n">${esc(e.note)}</p>` : "");
     return `<div ${rowAttrs(e, textOf(e.label, e.help, shown))}>
       <div class="stext"><span class="slabel" id="set-${esc(e.key)}-l">${esc(e.label)}</span>${describe(e, path)}</div>
       <div class="sbtns">${btn("change", "Change…")}${e.value ? btn("reset", "Use default") : ""}</div>
@@ -294,6 +295,7 @@
   // The folder row is drawn again (its path and its Use default button changed), and the rest of the app hears of the new folder.
   function folderSaved(entry, r) {
     entry.resolved = r.resolved || entry.resolved;
+    entry.note = r.note || "";
     const row = document.querySelector(`[data-setting-row="${entry.key}"]`);
     const had = row && row.contains(document.activeElement);
     if (row) row.outerHTML = folderRow(entry);

@@ -261,6 +261,14 @@ def memory_apps_override(environ=None):
     return path if path is not None and path.is_absolute() and path.drive else None
 
 
+def folder_configured(settings=None, home=None) -> bool:
+    """True when the Projects folder is known: the setting names an existing folder, or %USERPROFILE%\\Projects exists.
+    When it is not, the projects folder falls back to the home folder, and anything that would treat that as a
+    place to look in or write to (folder suggestions, project sync, claude-memory {apps} links) stays out."""
+    home = Path(home) if home is not None else Path.home()
+    return custom_folder(settings) is not None or (home / AUTO_FOLDER_NAME).is_dir()
+
+
 def projects_folder(settings=None, home=None) -> Path:
     """Where projects live on this computer: the Projects folder setting when it names an existing folder, else the
     automatic folder. `settings` is the settings dict (load_settings); read live, so a change needs no restart."""

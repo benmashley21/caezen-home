@@ -85,8 +85,11 @@ def memory_changes(roots, updates, warnings: list = None) -> list:
     if not isinstance(data, dict):
         return []
     changes = []
+    unresolved = not getattr(roots, "memory_apps_known", True)  # no Projects folder: {apps} means nothing here
+    if unresolved and warnings is not None and any(isinstance(v, str) and v.startswith("{apps}/") for v in data.values()):
+        warnings.append("claude-memory links that use {apps} weren't updated: choose a Projects folder in Settings.")
     for name, value in data.items():
-        if not isinstance(value, str):
+        if not isinstance(value, str) or (unresolved and value.startswith("{apps}/")):
             continue
         memory_apps = memory_apps_for(roots)
         resolved = _memory_path(value, memory_apps, roots.home)

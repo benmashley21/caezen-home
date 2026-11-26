@@ -8,8 +8,8 @@ These files are copied into `ui/vendor/`.
 
 | Component | Version | Licence | Copyright |
 |---|---|---|---|
-| xterm.js (`xterm.js`, `xterm.css`) | 5.5.0 | MIT | Copyright (c) 2014 The xterm.js authors (https://github.com/xtermjs/xterm.js); portions Copyright (c) 2012-2013, Christopher Jeffrey; Copyright (c) 2011 Fabrice Bellard |
-| xterm-addon-fit (`addon-fit.js`) | for xterm.js 5.5 | MIT | Copyright (c) 2017-2019, The xterm.js authors / SourceLair |
+| xterm.js (`xterm.js`, `xterm.css`) | 5.x (vendored; the files do not state the exact version) | MIT | Copyright (c) 2014 The xterm.js authors (https://github.com/xtermjs/xterm.js); portions Copyright (c) 2012-2013, Christopher Jeffrey; portions Copyright (c) 2011 Fabrice Bellard |
+| xterm.js fit addon (`addon-fit.js`) | vendored; version not stated in the file | MIT | Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js); Copyright (c) 2014-2016, SourceLair Private Company |
 
 ### MIT licence (xterm.js and its fit addon)
 

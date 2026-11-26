@@ -14,7 +14,7 @@ from typing import Callable
 
 from caezen_data import CLAUDE_PROJECTS, DATA_DIR, PROJECTS_FILE
 from caezen_move_paths import rename_path
-from caezen_projects import APPS_ROOT, CLAUDE_CONFIG, GIT_QUIET
+from caezen_projects import CLAUDE_CONFIG, GIT_QUIET, projects_folder
 
 WT_SETTINGS = "Microsoft.WindowsTerminal_8wekyb3d8bbwe"
 
@@ -22,7 +22,7 @@ WT_SETTINGS = "Microsoft.WindowsTerminal_8wekyb3d8bbwe"
 @dataclass
 class MoveRoots:
     projects_file: Path        # Caezen Home projects.json
-    apps_root: Path            # the Apps folder: default place for folders and groups
+    apps_root: Path            # the Projects folder: default place for folders and groups
     claude_projects: Path      # ~/.claude/projects: chat history by encoded folder
     memory_projects: Path      # claude-memory projects.json: memory links by project name
     claude_config: Path        # ~/.claude.json: folder trust by forward-slash path
@@ -51,12 +51,13 @@ def run_git(args: list, cwd: str):
     return subprocess.run(["git", *args], cwd=cwd, **GIT_QUIET)
 
 
-def default_roots(projects_file: Path = PROJECTS_FILE) -> MoveRoots:
+def default_roots(projects_file: Path = PROJECTS_FILE, apps_root: Path = None) -> MoveRoots:
+    """The real folders. apps_root is the projects folder in effect (the Api passes its live one); None means automatic."""
     home = Path.home()
     local = Path(os.environ.get("LOCALAPPDATA") or home / "AppData" / "Local")
     return MoveRoots(
         projects_file=Path(projects_file),
-        apps_root=APPS_ROOT,
+        apps_root=Path(apps_root) if apps_root is not None else projects_folder({}, home),
         claude_projects=CLAUDE_PROJECTS,
         memory_projects=home / ".claude" / "claude-memory" / "projects.json",
         claude_config=CLAUDE_CONFIG,

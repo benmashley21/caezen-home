@@ -88,7 +88,7 @@ def chat_by_id(data, cid):
 def test_get_data_has_the_ui_shape_with_assignment_and_session_keyed_live(h):
     data = h.api.get_data()
 
-    assert set(data) == {"projects", "chats", "live", "now", "suggestions", "needs", "variant", "scan_failed", "term_chats"}
+    assert set(data) == {"projects", "chats", "live", "now", "suggestions", "projects_folder", "needs", "variant", "scan_failed", "term_chats"}
     assert data["now"] == NOW
     assert chat_by_id(data, "c1")["project"] == "work1"
     assert chat_by_id(data, "c2")["project"] == "alphaapp"
@@ -481,3 +481,19 @@ def test_closing_the_window_is_refused_while_a_move_runs_and_allowed_otherwise(m
     api._moving = True
     assert caezen_app._close_allowed(api) is False
     assert shown == [True]
+
+
+def test_get_data_carries_the_projects_folder_and_follows_the_setting(tmp_path):
+    h = Harness(tmp_path)
+    assert h.api.get_data()["projects_folder"] == str(tmp_path / "Apps")  # an injected folder wins
+    live = Api(snapshot_loader=lambda: Snapshot(chats=[], live={}, errors=[]), projects_loader=lambda: [],
+               home_dir=tmp_path / "Home")
+    (tmp_path / "Home").mkdir()
+    assert live.get_data()["projects_folder"] == str(tmp_path / "Home")  # no setting, no Apps folder: the home folder
+    (tmp_path / "Home").joinpath("ExampleCloud", "ExampleCloud - Documents", "Studio", "Apps").mkdir(parents=True)
+    assert live.get_data()["projects_folder"].endswith("Apps")  # the automatic folder, as before on the main machine
+
+
+def test_the_move_roots_use_the_projects_folder_in_effect(tmp_path):
+    h = Harness(tmp_path)
+    assert h.api._move_roots().apps_root == tmp_path / "Apps"

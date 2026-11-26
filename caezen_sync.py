@@ -2,8 +2,13 @@
 
 The synced copy lives in <claude-memory>\\_caezen-home\\ as projects.json, assign.json and chat-state.json,
 with meta.json holding the newest save time and the machine that made it. Paths in the synced copy are
-tokenised like claude-memory's own projects.json: {apps} is the Apps folder under %USERPROFILE% and ~ is
-%USERPROFILE%. Any other absolute path stays as it is. The local copy in the data folder keeps real paths.
+tokenised like claude-memory's own projects.json: {apps} is THIS computer's projects folder (the Projects folder
+setting, or the automatic Apps folder under %USERPROFILE%; see caezen_projects.projects_folder) and ~ is
+%USERPROFILE%. So a project at {apps}\\Foo lands under each computer's own folder. When a computer has no separate
+projects folder (it falls back to %USERPROFILE%) {apps} is not used for export, so ~ paths stay ~ paths. Any other
+absolute path stays as it is. The local copy in the data folder keeps real paths. The apps folder is a parameter
+(a path, or a function returning one so a change in Settings applies at once); without it the automatic
+folder under home is assumed.
 
 On start the newer copy wins. A newer synced copy is imported after the local files are backed up to
 backups/<stamp>-sync-import/. Nothing is ever deleted. Without a claude-memory folder this does nothing.
@@ -15,6 +20,9 @@ import socket
 from datetime import datetime, timezone
 from pathlib import Path
 
+from caezen_alerts import load_settings
+from caezen_projects import AUTO_APPS_PARTS, projects_folder
+
 log = logging.getLogger("caezen_sync")
 SYNC_FOLDER = "_caezen-home"
 SYNC_ENV = "CAEZEN_HOME_SYNC_DIR"
@@ -23,11 +31,12 @@ META = "meta.json"
 LOCAL_STATE = "sync-state.json"  # the save time this machine last agreed with the synced copy
 APPS_TOKEN = "{apps}"
 HOME_TOKEN = "~"
-APPS_SUFFIX = r"ExampleCloud\ExampleCloud - Documents\Studio\Apps"
+APPS_SUFFIX = "\\".join(AUTO_APPS_PARTS)  # the automatic projects folder, under home
 
 
-def _apps(home: str) -> str:
-    return home.rstrip("\\/") + "\\" + APPS_SUFFIX
+def _apps(home: str, apps=None) -> str:
+    """The projects folder to tokenise as {apps}: the one given, else the automatic folder under home."""
+    return str(apps).rstrip("\\/") if apps else home.rstrip("\\/") + "\\" + APPS_SUFFIX
 
 
 def _at_boundary(path: str, prefix: str) -> bool:
@@ -35,29 +44,32 @@ def _at_boundary(path: str, prefix: str) -> bool:
     return path[:n].casefold() == prefix.casefold() and (len(path) == n or path[n] in "\\/")
 
 
-def tokenise(path: str, home: str) -> str:
-    """Replaces the Apps folder or the home folder at the start of path with its token. Other paths are unchanged."""
-    for token, prefix in ((APPS_TOKEN, _apps(home)), (HOME_TOKEN, home.rstrip("\\/"))):
+def tokenise(path: str, home: str, apps=None) -> str:
+    """Replaces the projects folder or the home folder at the start of path with its token. Other paths are unchanged.
+    When the projects folder is the home folder itself there is no {apps} to use: everything stays a ~ path."""
+    real = _apps(home, apps)
+    pairs = ((APPS_TOKEN, real), (HOME_TOKEN, home.rstrip("\\/")))
+    for token, prefix in pairs[1:] if real.casefold() == pairs[1][1].casefold() else pairs:
         if _at_boundary(path, prefix):
             return token + path[len(prefix):]
     return path
 
 
-def detokenise(path: str, home: str) -> str:
-    """Puts this machine's Apps or home folder back in place of the token at the start of path."""
-    for token, real in ((APPS_TOKEN, _apps(home)), (HOME_TOKEN, home.rstrip("\\/"))):
+def detokenise(path: str, home: str, apps=None) -> str:
+    """Puts this machine's projects or home folder back in place of the token at the start of path."""
+    for token, real in ((APPS_TOKEN, _apps(home, apps)), (HOME_TOKEN, home.rstrip("\\/"))):
         if path.startswith(token) and (len(path) == len(token) or path[len(token)] in "\\/"):
             return real + path[len(token):]
     return path
 
 
-def _map_paths(rows, fn, home: str):
+def _map_paths(rows, fn, home: str, apps=None):
     if not isinstance(rows, list):
         return rows
     out = []
     for row in rows:
         if isinstance(row, dict) and isinstance(row.get("path"), str):
-            row = {**row, "path": fn(row["path"], home)}
+            row = {**row, "path": fn(row["path"], home, apps)}
         out.append(row)
     return out
 
@@ -93,7 +105,7 @@ def _free_dir(path: Path) -> Path:
 
 class CaezenSync:
     def __init__(self, data_dir: Path, repo_dir: Path, sync_dir: Path = None, home=None, machine: str = None,
-                 clock=None):
+                 clock=None, apps=None):
         self.data_dir = Path(data_dir)
         self.repo_dir = Path(repo_dir)
         self.sync_dir = Path(sync_dir) if sync_dir else self.repo_dir / SYNC_FOLDER
@@ -101,6 +113,12 @@ class CaezenSync:
         self.machine = machine or os.environ.get("COMPUTERNAME") or socket.gethostname()
         self._clock = clock or (lambda: datetime.now(timezone.utc))
         self._missing_logged = False
+        self._apps = apps  # this machine's projects folder: a path, a function returning one, or None for automatic
+
+    @property
+    def apps(self):
+        """The projects folder {apps} stands for on this machine, or None for the automatic one under home."""
+        return str(self._apps() if callable(self._apps) else self._apps) if self._apps else None
 
     @property
     def enabled(self) -> bool:
@@ -184,7 +202,7 @@ class CaezenSync:
 
     def _to_synced(self, name: str, obj) -> str:
         if name == "projects.json":
-            obj = _map_paths(obj, tokenise, self.home)
+            obj = _map_paths(obj, tokenise, self.home, self.apps)
         return _encode(obj)
 
     # ----- reconcile: newer wins -----
@@ -227,7 +245,7 @@ class CaezenSync:
         texts = {}
         for name, obj in incoming.items():
             if name == "projects.json":
-                obj = _map_paths(obj, detokenise, self.home)
+                obj = _map_paths(obj, detokenise, self.home, self.apps)
             texts[name] = _encode(obj)
         existing = [name for name in FILES if (self.data_dir / name).exists()]
         if existing:
@@ -243,7 +261,10 @@ class CaezenSync:
 
 
 def default_sync(data_dir: Path, repo_dir: Path = None) -> CaezenSync:
-    """The sync for this machine: claude-memory in the home folder, or the folder named by CAEZEN_HOME_SYNC_DIR."""
+    """The sync for this machine: claude-memory in the home folder, or the folder named by CAEZEN_HOME_SYNC_DIR.
+    {apps} is this machine's projects folder, read from its settings.json each time it is needed."""
     repo = Path(repo_dir) if repo_dir is not None else Path.home() / ".claude" / "claude-memory"
     override = os.environ.get(SYNC_ENV)
-    return CaezenSync(data_dir=data_dir, repo_dir=repo, sync_dir=Path(override) if override else None)
+    settings_file = Path(data_dir) / "settings.json"
+    return CaezenSync(data_dir=data_dir, repo_dir=repo, sync_dir=Path(override) if override else None,
+                      apps=lambda: projects_folder(load_settings(settings_file)))

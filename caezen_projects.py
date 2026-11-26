@@ -17,7 +17,7 @@ from caezen_data import PROJECTS_FILE, load_projects
 from caezen_tree import TreeError, check_parent, descendants
 
 log = logging.getLogger("caezen_projects")
-APPS_ROOT = Path(r"C:\Users\Jane Smith\ExampleCloud\ExampleCloud - Documents\Studio\Apps")
+AUTO_APPS_PARTS = ("ExampleCloud", "ExampleCloud - Documents", "Studio", "Apps")  # under the home folder
 CLAUDE_CONFIG = Path.home() / ".claude.json"
 NAME_MAX = 60
 KEYWORD_MAX = 40
@@ -233,6 +233,22 @@ def _place(rows: list, row: dict, parent: str) -> None:
     else:
         at = next((i for i, r in enumerate(rows) if r.get("misc")), len(rows))
     rows.insert(at, row)
+
+
+def automatic_folder(home=None) -> Path:
+    """The projects folder when none is chosen: the synced Apps folder under home if it exists, else home itself."""
+    home = Path(home) if home is not None else Path.home()
+    auto = home.joinpath(*AUTO_APPS_PARTS)
+    return auto if auto.is_dir() else home
+
+
+def projects_folder(settings=None, home=None) -> Path:
+    """Where projects live on this computer: the Projects folder setting when it names an existing folder, else the
+    automatic folder. `settings` is the settings dict (load_settings); read live, so a change needs no restart."""
+    custom = (settings or {}).get("projects_folder")
+    if isinstance(custom, str) and custom.strip() and Path(custom).is_dir():
+        return Path(custom)
+    return automatic_folder(home)
 
 
 def suggestions(apps_root: Path, projects: list) -> list:

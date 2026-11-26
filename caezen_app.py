@@ -54,7 +54,7 @@ from caezen_health import HealthCache
 from caezen_launch import args_for, effective_options, launch_args
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_model_mix import ModelMix
-from caezen_projects import APPS_ROOT, ProjectError, ProjectStore
+from caezen_projects import ProjectError, ProjectStore, projects_folder
 from caezen_projects import suggestions as find_suggestions
 from caezen_startup import Startup
 from caezen_ui_state import UiState, path_for
@@ -93,7 +93,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
           OpenTabActions, SettingsActions, UiStateActions, UpdateActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
-                 store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
+                 store: ProjectStore = None, apps_root: Path = None, folder_picker=None,
                  terms: TermManager = None, term_server=None, claude_path: str = None,
                  memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None,
                  move_roots=None, usage_monitor: UsageMonitor = None, mix: ModelMix = None,
@@ -108,7 +108,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._spawn = spawn
         self._now = now_ms
         self._store = store
-        self._apps_root = apps_root
+        self._apps_root_fixed = apps_root  # None: follow the Projects folder setting, live. Tests pass a temp folder.
         self._folder_picker = folder_picker  # callable(start_dir) -> list of paths, or None
         self._terms = terms
         self._term_server = term_server  # has .port and .token once started
@@ -130,6 +130,12 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._startup = startup or Startup()  # the Startup shortcut; a session with none cannot change it
         self._variant = variant  # "" for the main window; the page hides what a variant leaves out
         self._ui_state = UiState(ui_state_path or path_for(DATA_DIR, variant))  # folded projects, usage meter style
+
+    @property
+    def _apps_root(self) -> Path:
+        if self._apps_root_fixed is not None:
+            return Path(self._apps_root_fixed)
+        return projects_folder(self._alert_settings(), self._home)
 
     # ----- data -----
 
@@ -202,7 +208,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
 
     def _empty(self, message: str) -> dict:
         return {"ok": False, "message": message, "projects": [], "chats": [], "live": {},
-                "suggestions": [], "needs": [], "now": self._now(), "variant": self._variant, "scan_failed": True}
+                "suggestions": [], "projects_folder": str(self._apps_root), "needs": [], "now": self._now(), "variant": self._variant, "scan_failed": True}
 
     def _payload(self, projects: list, snap: Snapshot) -> dict:
         overrides, err = load_overrides(self._assign_path)
@@ -211,6 +217,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         state, state_err = load_state(self._chat_state_path)
         if state_err:
             log.warning("%s", state_err)
+        apps_root = self._apps_root
         chats = chat_rows(snap.chats, projects, overrides, state, snap.jobs)
         live = {sid: {"id": s.short_id, "status": s.status} for sid, s in snap.live.items()}
         memory = {p.key: self._memory_stats(p) for p in projects}
@@ -221,7 +228,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
                           "health": self._health_facts(p), "agent_count": self._agent_count(p)} for p in projects],
             "chats": chats,
             "live": live,
-            "suggestions": find_suggestions(self._apps_root, projects),
+            "suggestions": find_suggestions(apps_root, projects),
+            "projects_folder": str(apps_root),  # the default location for a new project or group
             "needs": self._needs(),
             "now": self._now(),
             "variant": self._variant,

@@ -33,7 +33,7 @@ def test_every_entry_is_complete():
 
 
 def test_defaults_and_old_names_derive_from_the_registry():
-    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "needs_input": True, "taskbar_badge": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "theme": "system", "rail_chats": False}
+    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "needs_input": True, "taskbar_badge": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "theme": "system", "rail_chats": False, "projects_folder": ""}
     assert caezen_alerts.DEFAULT_SETTINGS is cs.DEFAULT_SETTINGS
     assert caezen_alerts.REOPEN_MODES == cs.REOPEN_MODES == ("auto", "ask", "off")
     assert "start_with_windows" not in cs.DEFAULT_SETTINGS  # it is the Startup shortcut, not a stored value
@@ -348,3 +348,76 @@ def test_page_layout_sends_the_read_only_shortcuts_list():
     assert next(s for s in page["sections"] if s["name"] == "Shortcuts")["entries"] == []
     for x in page["shortcuts"]:
         assert x["what"].strip() and x["where"].strip() and x["keys"] and all(k.strip() for k in x["keys"])
+
+
+# ----- projects_folder: a folder setting -----
+
+
+def test_clean_folder_accepts_an_existing_absolute_folder_and_blank(tmp_path):
+    assert cs.clean_folder("") == ("", "")
+    assert cs.clean_folder("   ") == ("", "")
+    want = str(tmp_path)
+    assert cs.clean_folder(f'  "{tmp_path}"  ') == (want, "")
+    assert cs.clean_folder(f"'{tmp_path}'") == (want, "")
+    assert cs.clean_folder(want.replace("\\", "/") + "/") == (want, "")  # forward slashes and a trailing slash
+
+
+def test_clean_folder_refuses_missing_relative_file_and_non_text_values(tmp_path):
+    (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+    for bad in (str(tmp_path / "Gone"), "Projects", r"..\x", r"\Apps", str(tmp_path / "a.txt"), None, 5, ["C:\\"]):
+        folder, reason = cs.clean_folder(bad)
+        assert folder == "" and reason, bad
+    assert cs.check("projects_folder", str(tmp_path / "Gone")) == "That folder doesn't exist."
+    assert cs.check("projects_folder", str(tmp_path)) == ""
+    assert cs.check("projects_folder", "") == ""
+
+
+def test_projects_folder_is_a_machine_only_folder_entry():
+    e = cs.entry("projects_folder")
+    assert e["section"] == "Projects & Git" and e["type"] == "folder" and e["default"] == "" and e["variants"] is False
+    assert e["label"] == "Projects folder"
+
+
+def test_set_setting_saves_a_normalised_folder_and_use_default_clears_it(tmp_path):
+    api = make_api(tmp_path)
+    folder = tmp_path / "Work"
+    folder.mkdir()
+    r = api.set_setting("projects_folder", f'  "{folder}"  ')
+    assert r["ok"] and r["value"] == str(folder)
+    assert load_settings(tmp_path / "settings.json")["projects_folder"] == str(folder)
+    assert api._apps_root == folder  # read live, no restart
+    assert api.set_setting("projects_folder", "")["value"] == ""
+    assert load_settings(tmp_path / "settings.json")["projects_folder"] == ""
+
+
+def test_set_setting_refuses_a_bad_folder_and_keeps_the_old_one(tmp_path):
+    api = make_api(tmp_path)
+    folder = tmp_path / "Work"
+    folder.mkdir()
+    api.set_setting("projects_folder", str(folder))
+    for bad in (str(tmp_path / "Gone"), r"relative\path", 7):
+        r = api.set_setting("projects_folder", bad)
+        assert r["ok"] is False and r["message"], bad
+    assert api.alert_settings()["settings"]["projects_folder"] == str(folder)
+    api.set_alert_settings({"projects_folder": str(tmp_path / "Gone")})  # the raw save path refuses it too
+    assert api.alert_settings()["settings"]["projects_folder"] == str(folder)
+
+
+def test_the_settings_page_carries_the_folder_in_effect(tmp_path):
+    api = make_api(tmp_path)
+    _, rows = page_entries(api)
+    assert rows["projects_folder"]["type"] == "folder" and rows["projects_folder"]["value"] == ""
+    assert Path(rows["projects_folder"]["resolved"]).is_dir()
+    folder = tmp_path / "Work"
+    folder.mkdir()
+    api.set_setting("projects_folder", str(folder))
+    _, rows = page_entries(api)
+    assert rows["projects_folder"]["value"] == rows["projects_folder"]["resolved"] == str(folder)
+
+
+def test_a_variant_window_cannot_change_the_projects_folder(tmp_path):
+    api = make_api(tmp_path)
+    api._variant = "newlook"
+    _, rows = page_entries(api)
+    assert rows["projects_folder"]["disabled_reason"] == VARIANT_REASON
+    assert api.set_setting("projects_folder", str(tmp_path))["ok"] is False

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from caezen_data import APP_DIR, DATA_DIR
 import caezen_settings
-from caezen_settings import VARIANT_REASON, app_version, check, claude_labels, page_layout
+from caezen_settings import VARIANT_REASON, entry, app_version, check, claude_labels, clean_folder, page_layout
 from caezen_win import LOG_PATH
 
 log = logging.getLogger("caezen_app")
@@ -27,6 +27,8 @@ class SettingsActions:
         reason = check(key, value)
         if reason:
             return {"ok": False, "message": reason}
+        if entry(key)["type"] == "folder":
+            value = clean_folder(value)[0]  # quotes and spaces off, a normal Windows path
         saved = self._guarded(self._save_alert_settings, {key: value})
         if not saved["ok"]:
             return {"ok": False, "message": saved["message"]}
@@ -42,7 +44,8 @@ class SettingsActions:
         about = {"version": self._app_version(), "data_dir": str(DATA_DIR), "log_file": str(self._log_path()),
                  "variant": self._variant}
         labels = claude_labels(caezen_settings.CLAUDE_SETTINGS)
-        return page_layout(self._alert_settings(), self._startup_state(), self._variant, about, labels)
+        resolved = {"projects_folder": str(self._apps_root)}
+        return page_layout(self._alert_settings(), self._startup_state(), self._variant, about, labels, resolved)
 
     def _startup_state(self):
         if sys.platform != "win32":

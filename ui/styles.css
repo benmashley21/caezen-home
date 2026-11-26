@@ -284,8 +284,6 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .quick:focus-within { border-color: var(--accent) }
 .quick input { flex: 1; min-width: 0; border: 0; background: transparent; color: var(--ink); font: inherit; outline: none }
 .quick .btn { border: 0; background: transparent }
-.taskbox { display: flex; gap: 8px; align-items: center; margin: 10px 0 0 }
-.taskbox .inp { flex: 1; min-width: 0 }
 .ptabs { display: flex; gap: 18px; border-bottom: 1px solid var(--line); margin: 0 0 6px }
 .ptab { background: transparent; border: 0; border-bottom: 2px solid transparent; color: var(--ink-2); padding: 6px 0; margin-bottom: -1px; white-space: nowrap }
 .ptab:hover { color: var(--ink) }
@@ -375,8 +373,6 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .nc-opt { display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 8px }
 .nc-note { margin: 0; color: var(--amber) }
 .nc-note:empty { display: none }
-.taskwarn { white-space: nowrap }
-.taskwarn:empty { display: none }
 .mv-stop { font-size: 13px; display: flex; flex-direction: column; gap: 6px }
 .mv-stop-check { display: flex; align-items: center; gap: 8px; cursor: pointer }
 .mv-stop-list { margin: 0; padding-left: 28px; color: var(--ink-2); display: flex; flex-direction: column; gap: 2px }
@@ -441,7 +437,6 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .nrow.finished .ndot { background: var(--green) }
 
 /* Git: repo line on project tiles, Repository row in the project header */
-.taskbox[hidden] { display: none }
 
 /* Agents page and the project's Agents tab */
 .agents-page { display: flex; flex-direction: column; gap: 10px; min-width: 0 }

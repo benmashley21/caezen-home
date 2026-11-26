@@ -287,7 +287,6 @@ const CZ = (() => {
     $("main").innerHTML = `${crumbs(p)}${banner}
       <div class="phead" style="--c:${p.color}"><div class="ptitle"><span class="dot"></span><h2>${esc(p.name)}</h2></div>
         <div class="acts">${folderBtn}${ghBtn}${menuBtn}${subBtn}${newBtn}</div>${where}</div>
-      ${CZTasks.formHtml(p)}
       ${subs}
       ${tabs}
       ${!group && projTab === "memory" ? CZ.memory.html(p) : projTab === "agents" ? CZ.agents.projectHtml(p) : chatList + CZ.projectChats.archivedLink(p)}`;

@@ -54,16 +54,7 @@ const CZNewChatOptions = (() => {
     $("nc-note").textContent = FIELDS.map(([, , id]) => NOTES[$(id).value]).filter(Boolean).join(" ");
   }
 
-  // The quick-task box's reminder of what tasks (and new chats) start with, from the settings alone: "" when ordinary.
-  async function taskNote() {
-    const got = await entries();
-    if (!got) return "";
-    const value = (key) => got.find((e) => e.key === key).value;
-    return [value("chat_mode") === "bypassPermissions" ? "Runs with Bypass permissions (no checks)" : "",
-      value("chat_effort") === "ultracode" ? "Uses Ultracode" : ""].filter(Boolean).join(" · ");
-  }
-
   document.addEventListener("change", (e) => { if (e.target && FIELDS.some(([, , id]) => id === e.target.id)) note(); });
 
-  return { fill, read, note, taskNote };
+  return { fill, read, note };
 })();

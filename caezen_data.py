@@ -27,6 +27,12 @@ CHAT_CACHE = DATA_DIR / "chats-cache.json"
 SELF_TITLE = "Caezen Home"
 NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0)  # the app has no console (pythonw): keep the helpers from flashing one
 CLAUDE_MISSING = "claude was not found on PATH"
+
+
+def claude_command() -> str:
+    """claude as found on PATH. Windows runs only an .exe from a bare name, so an npm install's claude.cmd needs
+    its full path; without one on PATH the bare name is kept, and running it gives the usual FileNotFoundError."""
+    return shutil.which("claude") or "claude"
 DAY_MS = 24 * 60 * 60 * 1000
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -269,7 +275,7 @@ def load_live(run: Runner = subprocess.run) -> tuple:
     record, error or None). --all includes the finished ones, so a stopped chat can be removed from the list.
     An interactive claude's row carries its pid and its CURRENT session id (it follows /clear and /resume)."""
     try:
-        proc = run(["claude", "agents", "--json", "--all"], capture_output=True, text=True, encoding="utf-8",
+        proc = run([claude_command(), "agents", "--json", "--all"], capture_output=True, text=True, encoding="utf-8",
                    errors="replace", timeout=30, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
     except FileNotFoundError:
         return {}, {}, CLAUDE_MISSING

@@ -226,7 +226,9 @@ def test_a_late_failure_rolls_every_step_back(world, monkeypatch):
     assert _has_worktree(listed, old / ".claude" / "worktrees" / "x")
 
 
-def test_files_open_in_the_folder_refuse_the_move_and_change_nothing(world):
+def test_files_open_in_the_folder_refuse_the_move_and_change_nothing(world, monkeypatch):
+    import caezen_move_paths
+    monkeypatch.setattr(caezen_move_paths, "_lock_pause", lambda s: None)  # a lock that never lifts: skip the back-off
     old = world["old"]
     real_rename = os.rename
 
@@ -287,7 +289,9 @@ def _with_rename(roots, rename):
     return MoveRoots(**{**roots.__dict__, "rename": rename})
 
 
-def test_a_probe_that_cannot_be_renamed_back_gives_the_preflight_message_and_no_crash(world):
+def test_a_probe_that_cannot_be_renamed_back_gives_the_preflight_message_and_no_crash(world, monkeypatch):
+    import caezen_move_paths
+    monkeypatch.setattr(caezen_move_paths, "_lock_pause", lambda s: None)  # a lock that never lifts: skip the back-off
     old = world["old"]
     real_rename = os.rename
 
@@ -302,6 +306,29 @@ def test_a_probe_that_cannot_be_renamed_back_gives_the_preflight_message_and_no_
     assert "could not be renamed back to" in result["message"] and result["message"].endswith("rename it back by hand")
     assert "Something went wrong" not in result["message"]
     assert Path(str(old) + ".caezen-move-check").is_dir()  # the folder is left where the probe put it, for the user
+
+
+def test_a_rename_that_is_briefly_locked_is_retried_and_the_move_goes_through(world, monkeypatch):
+    """Antivirus can hold a folder for a moment just after it was renamed. A short-lived PermissionError
+    is retried after a pause, so the probe and the move still go through."""
+    import caezen_move_paths
+    old = world["old"]
+    real_rename = os.rename
+    denied = {"left": 2}
+    naps = []
+
+    def briefly_locked(src, dst):
+        if str(src).endswith(".caezen-move-check") and denied["left"]:
+            denied["left"] -= 1
+            raise PermissionError("[WinError 5] Access is denied")
+        real_rename(src, dst)
+
+    real_pause = caezen_move_paths._lock_pause  # still really pauses: a real antivirus lock can follow the fake ones
+    monkeypatch.setattr(caezen_move_paths, "_lock_pause", lambda s: (naps.append(s), real_pause(s)))
+    result = apply_move("work1", "grp", _with_rename(world["roots"], briefly_locked))
+    assert result["ok"], result["message"]
+    assert not old.exists() and not Path(str(old) + ".caezen-move-check").exists()
+    assert len(naps) >= 2
 
 
 def test_a_journal_that_cannot_start_is_a_failed_move_with_a_message_not_a_crash(world, monkeypatch):

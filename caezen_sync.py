@@ -4,8 +4,9 @@ The synced copy lives in <claude-memory>\\_caezen-home\\ as projects.json, assig
 with meta.json holding the newest save time and the machine that made it. Paths in the synced copy are
 tokenised like claude-memory's own projects.json: {apps} is THIS computer's projects folder (the Projects folder
 setting, or the automatic Apps folder under %USERPROFILE%; see caezen_projects.projects_folder) and ~ is
-%USERPROFILE%. So a project at {apps}\\Foo lands under each computer's own folder. When a computer has no separate
-projects folder (it falls back to %USERPROFILE%) {apps} is not used for export, so ~ paths stay ~ paths. Any other
+%USERPROFILE%. So a project at {apps}\\Foo lands under each computer's own folder. A custom folder that is the
+home folder or above it is ignored (it would swallow every ~ path), as is a missing one: {apps} is then the automatic Apps
+path under %USERPROFILE%, whether or not it exists. Any other
 absolute path stays as it is. The local copy in the data folder keeps real paths. The apps folder is a parameter
 (a path, or a function returning one so a change in Settings applies at once); without it the automatic
 folder under home is assumed.
@@ -21,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from caezen_alerts import load_settings
-from caezen_projects import AUTO_APPS_PARTS, projects_folder
+from caezen_projects import AUTO_APPS_PARTS, custom_folder
 
 log = logging.getLogger("caezen_sync")
 SYNC_FOLDER = "_caezen-home"
@@ -35,8 +36,15 @@ APPS_SUFFIX = "\\".join(AUTO_APPS_PARTS)  # the automatic projects folder, under
 
 
 def _apps(home: str, apps=None) -> str:
-    """The projects folder to tokenise as {apps}: the one given, else the automatic folder under home."""
-    return str(apps).rstrip("\\/") if apps else home.rstrip("\\/") + "\\" + APPS_SUFFIX
+    """What {apps} stands for on this machine, for tokenise and detokenise alike: the custom projects folder when one
+    is given and it is neither the home folder nor above it, else the automatic Apps path under home (whether or not
+    it exists, so a fresh machine still maps {apps} to that path and back)."""
+    home = home.rstrip("\\/")
+    if apps:
+        custom = str(apps).rstrip("\\/")
+        if custom and not _at_boundary(home + "\\", custom):  # home is not the folder itself or inside it
+            return custom
+    return home + "\\" + APPS_SUFFIX
 
 
 def _at_boundary(path: str, prefix: str) -> bool:
@@ -45,11 +53,8 @@ def _at_boundary(path: str, prefix: str) -> bool:
 
 
 def tokenise(path: str, home: str, apps=None) -> str:
-    """Replaces the projects folder or the home folder at the start of path with its token. Other paths are unchanged.
-    When the projects folder is the home folder itself there is no {apps} to use: everything stays a ~ path."""
-    real = _apps(home, apps)
-    pairs = ((APPS_TOKEN, real), (HOME_TOKEN, home.rstrip("\\/")))
-    for token, prefix in pairs[1:] if real.casefold() == pairs[1][1].casefold() else pairs:
+    """Replaces the projects folder or the home folder at the start of path with its token. Other paths are unchanged."""
+    for token, prefix in ((APPS_TOKEN, _apps(home, apps)), (HOME_TOKEN, home.rstrip("\\/"))):
         if _at_boundary(path, prefix):
             return token + path[len(prefix):]
     return path
@@ -267,4 +272,4 @@ def default_sync(data_dir: Path, repo_dir: Path = None) -> CaezenSync:
     override = os.environ.get(SYNC_ENV)
     settings_file = Path(data_dir) / "settings.json"
     return CaezenSync(data_dir=data_dir, repo_dir=repo, sync_dir=Path(override) if override else None,
-                      apps=lambda: projects_folder(load_settings(settings_file)))
+                      apps=lambda: custom_folder(load_settings(settings_file)))

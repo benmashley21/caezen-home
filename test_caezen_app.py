@@ -497,3 +497,11 @@ def test_get_data_carries_the_projects_folder_and_follows_the_setting(tmp_path):
 def test_the_move_roots_use_the_projects_folder_in_effect(tmp_path):
     h = Harness(tmp_path)
     assert h.api._move_roots().apps_root == tmp_path / "Apps"
+
+
+def test_the_real_move_roots_keep_memory_apps_fixed_under_home():
+    from caezen_move_roots import default_roots
+    from caezen_projects import AUTO_APPS_PARTS
+    roots = default_roots(apps_root=Path("E:/Work"))
+    assert roots.apps_root == Path("E:/Work")
+    assert roots.memory_apps == Path.home().joinpath(*AUTO_APPS_PARTS)

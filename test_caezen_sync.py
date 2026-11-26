@@ -295,9 +295,23 @@ def test_a_project_synced_from_machine_a_lands_under_machine_bs_custom_folder(tm
     assert synced[1]["path"] == APPS_TOKEN + r"\Caezen\CaezenHome" and synced[2]["path"] == APPS_TOKEN + r"\New"
 
 
-def test_with_no_separate_projects_folder_nothing_is_tokenised_as_apps():
-    assert tokenise(HOME_B + r"\Foo", HOME_B, HOME_B) == HOME_TOKEN + r"\Foo"
-    assert detokenise(APPS_TOKEN + r"\Foo", HOME_B, HOME_B) == HOME_B + r"\Foo"
+def test_a_fresh_machine_without_an_apps_folder_round_trips_apps_unchanged():
+    # nothing chosen: {apps} is the automatic path under home, whether or not it exists
+    real = detokenise(APPS_TOKEN + r"\Caezen\CaezenHome", HOME_B, None)
+    assert real == APPS_B + r"\Caezen\CaezenHome"
+    assert tokenise(real, HOME_B, None) == APPS_TOKEN + r"\Caezen\CaezenHome"
+
+
+def test_a_custom_folder_that_is_home_or_above_it_falls_back_to_the_automatic_path():
+    for bad in (HOME_B, HOME_B + "\\", r"D:\Users", "D:\\"):
+        assert detokenise(APPS_TOKEN + r"\X", HOME_B, bad) == APPS_B + r"\X", bad
+        assert tokenise(APPS_B + r"\X", HOME_B, bad) == APPS_TOKEN + r"\X", bad
+        assert tokenise(HOME_B + r"\dotfiles", HOME_B, bad) == HOME_TOKEN + r"\dotfiles", bad
+
+
+def test_a_custom_folder_beside_home_round_trips():
+    assert detokenise(APPS_TOKEN + r"\X", HOME_B, r"D:\Users\other") == r"D:\Users\other\X"
+    assert tokenise(r"D:\Users\other\X", HOME_B, r"D:\Users\other") == APPS_TOKEN + r"\X"
 
 
 def test_the_apps_folder_may_be_a_function_so_a_settings_change_applies_at_once(tmp_path):

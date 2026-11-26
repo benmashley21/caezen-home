@@ -421,3 +421,18 @@ def test_a_variant_window_cannot_change_the_projects_folder(tmp_path):
     _, rows = page_entries(api)
     assert rows["projects_folder"]["disabled_reason"] == VARIANT_REASON
     assert api.set_setting("projects_folder", str(tmp_path))["ok"] is False
+
+
+def test_set_setting_reply_carries_the_folder_in_effect(tmp_path):
+    api = make_api(tmp_path)
+    folder = tmp_path / "Work"
+    folder.mkdir()
+    r = api.set_setting("projects_folder", str(folder))
+    assert r["resolved"] == str(folder)
+    back = api.set_setting("projects_folder", "")
+    assert back["resolved"] == str(api._apps_root) and back["resolved"] != str(folder)
+    assert "resolved" not in api.set_setting("usage_alerts", "off")
+
+
+def test_the_help_says_changing_the_folder_moves_nothing():
+    assert "doesn't move anything" in cs.entry("projects_folder")["help"]

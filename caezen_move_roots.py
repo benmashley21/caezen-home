@@ -14,7 +14,7 @@ from typing import Callable
 
 from caezen_data import CLAUDE_PROJECTS, DATA_DIR, PROJECTS_FILE
 from caezen_move_paths import rename_path
-from caezen_projects import CLAUDE_CONFIG, GIT_QUIET, projects_folder
+from caezen_projects import AUTO_APPS_PARTS, CLAUDE_CONFIG, GIT_QUIET, projects_folder
 
 WT_SETTINGS = "Microsoft.WindowsTerminal_8wekyb3d8bbwe"
 
@@ -35,6 +35,7 @@ class MoveRoots:
     rename: Callable[[str, str], None] = rename_path
     sleep: Callable[[float], None] = time.sleep
     clock: Callable[[], datetime] = datetime.now
+    memory_apps: Path = None   # what {apps} means in claude-memory's projects.json: fixed, never the custom folder
 
 
 def claude_agent_rows() -> list:
@@ -67,4 +68,5 @@ def default_roots(projects_file: Path = PROJECTS_FILE, apps_root: Path = None) -
         home=home,
         running=claude_agent_rows,
         git=run_git,
+        memory_apps=home.joinpath(*AUTO_APPS_PARTS),
     )

@@ -242,13 +242,20 @@ def automatic_folder(home=None) -> Path:
     return auto if auto.is_dir() else home
 
 
+def custom_folder(settings=None):
+    """The Projects folder setting as a Path when it is an absolute path to an existing folder, else None (unset)."""
+    custom = (settings or {}).get("projects_folder")
+    if isinstance(custom, str) and custom.strip():
+        path = Path(custom)
+        if path.is_absolute() and path.drive and path.is_dir():
+            return path
+    return None
+
+
 def projects_folder(settings=None, home=None) -> Path:
     """Where projects live on this computer: the Projects folder setting when it names an existing folder, else the
     automatic folder. `settings` is the settings dict (load_settings); read live, so a change needs no restart."""
-    custom = (settings or {}).get("projects_folder")
-    if isinstance(custom, str) and custom.strip() and Path(custom).is_dir():
-        return Path(custom)
-    return automatic_folder(home)
+    return custom_folder(settings) or automatic_folder(home)
 
 
 def suggestions(apps_root: Path, projects: list) -> list:

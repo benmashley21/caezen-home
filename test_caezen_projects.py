@@ -7,9 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from caezen_projects import (
-    AUTO_APPS_PARTS, ProjectError, ProjectStore, automatic_folder, clean_keywords, projects_folder, slugify, suggestions,
-)
+from caezen_projects import ProjectError, ProjectStore, clean_keywords, slugify, suggestions
 
 
 def raw_rows(tmp: Path) -> list:
@@ -468,35 +466,3 @@ def test_reordering_an_unknown_project_or_onto_one_is_refused(tree):
         store.reorder("nope", "a")
     with pytest.raises(ProjectError, match="Couldn't find"):
         store.reorder("a", "nope")
-
-
-# ----- the projects folder -----
-
-def test_automatic_folder_is_the_synced_apps_folder_when_it_exists_else_home(tmp_path):
-    assert automatic_folder(tmp_path) == tmp_path
-    apps = tmp_path.joinpath(*AUTO_APPS_PARTS)
-    apps.mkdir(parents=True)
-    assert automatic_folder(tmp_path) == apps
-
-
-def test_projects_folder_prefers_an_existing_custom_folder(tmp_path):
-    custom = tmp_path / "Work"
-    custom.mkdir()
-    tmp_path.joinpath(*AUTO_APPS_PARTS).mkdir(parents=True)
-    assert projects_folder({"projects_folder": str(custom)}, tmp_path) == custom
-
-
-def test_projects_folder_falls_back_when_the_custom_folder_is_empty_or_gone(tmp_path):
-    for value in ("", "  ", str(tmp_path / "Gone"), None, 5):
-        assert projects_folder({"projects_folder": value}, tmp_path) == tmp_path
-    assert projects_folder({}, tmp_path) == tmp_path
-    assert projects_folder(None, tmp_path) == tmp_path
-    apps = tmp_path.joinpath(*AUTO_APPS_PARTS)
-    apps.mkdir(parents=True)
-    assert projects_folder({"projects_folder": str(tmp_path / "Gone")}, tmp_path) == apps
-    assert projects_folder({"projects_folder": ""}, tmp_path) == apps
-
-
-def test_projects_folder_defaults_to_the_real_home_without_a_setting(monkeypatch, tmp_path):
-    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
-    assert projects_folder({}) == tmp_path

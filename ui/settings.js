@@ -295,7 +295,12 @@
   function folderSaved(entry, r) {
     entry.resolved = r.resolved || entry.resolved;
     const row = document.querySelector(`[data-setting-row="${entry.key}"]`);
+    const had = row && row.contains(document.activeElement);
     if (row) row.outerHTML = folderRow(entry);
+    if (had) {  // the row was drawn again: keep the keyboard on its first button
+      const b = document.querySelector(`[data-setting-row="${entry.key}"] button`);
+      if (b) b.focus({ preventScroll: true });
+    }
     if (entry.key === "projects_folder" && CZ.getData()) CZ.getData().projects_folder = entry.resolved;  // the New project form's default
   }
 

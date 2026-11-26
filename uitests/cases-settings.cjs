@@ -190,6 +190,7 @@ cases.push(
     await page.waitForFunction(() => document.getElementById("set-status").textContent === "Saved");
     ok((await row.locator(".sfolder").textContent()).trim() === "E:\\Laptop\\Projects", "the chosen folder, no (automatic)");
     same(await row.locator("button").allTextContents().then((a) => a.map((t) => t.trim())), ["Change…", "Use default"], "buttons after a choice");
+    ok(await page.evaluate(() => document.activeElement && document.activeElement.closest('[data-setting-row="projects_folder"]') !== null), "focus stays in the row after it is redrawn");
     await page.evaluate(() => CZ.projects.openAdd({}));
     await page.waitForSelector("#pdlg[open]");
     same(await page.inputValue("#pf-loc"), "E:\\Laptop\\Projects", "default location follows the setting");

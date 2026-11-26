@@ -32,7 +32,10 @@ class SettingsActions:
         saved = self._guarded(self._save_alert_settings, {key: value})
         if not saved["ok"]:
             return {"ok": False, "message": saved["message"]}
-        return {"ok": True, "message": "Saved", "key": key, "value": saved["settings"][key]}
+        reply = {"ok": True, "message": "Saved", "key": key, "value": saved["settings"][key]}
+        if entry(key)["type"] == "folder":
+            reply["resolved"] = str(self._apps_root)  # the folder now in effect (the automatic one after Use default)
+        return reply
 
     def open_data_folder(self) -> dict:
         return self._run(self._open_app_path, DATA_DIR, "the data folder")

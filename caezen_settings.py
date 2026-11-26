@@ -111,7 +111,8 @@ SETTINGS = [
      "choices": [("off", "Never"), ("5", "Every 5 minutes"), ("15", "Every 15 minutes"), ("60", "Every hour")]},
     {"key": "projects_folder", "section": "Projects & Git", "label": "Projects folder",
      "help": "Where new projects and groups go, and where Caezen Home looks for folders to suggest. "
-             "Each computer has its own.",
+             "Each computer has its own. "
+             "Projects already in the old folder keep their paths; changing this doesn't move anything.",
      "type": "folder", "default": "", "variants": False},  # "" = automatic: see caezen_projects.projects_folder
 ]
 

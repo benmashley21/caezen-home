@@ -1,12 +1,12 @@
-"""Shares Caezen Home's user data between machines through the user's claude-memory repo.
+"""Shares Caezen Home's user data between machines through the optional claude-memory repo.
 
 The synced copy lives in <claude-memory>\\_caezen-home\\ as projects.json, assign.json and chat-state.json,
 with meta.json holding the newest save time and the machine that made it. Paths in the synced copy are
 tokenised like claude-memory's own projects.json: {apps} is THIS computer's projects folder (the Projects folder
-setting, or the automatic Apps folder under %USERPROFILE%; see caezen_projects.projects_folder) and ~ is
+setting, or the folder named by CAEZEN_HOME_MEMORY_APPS_DIR, which wins; see caezen_projects.projects_folder) and ~ is
 %USERPROFILE%. So a project at {apps}\\Foo lands under each computer's own folder. A custom folder that is the
-home folder or above it is ignored (it would swallow every ~ path), as is a missing one: {apps} is then the automatic Apps
-path under %USERPROFILE%, whether or not it exists. Any other
+home folder or above it is ignored (it would swallow every ~ path), as is a missing one: {apps} is then
+%USERPROFILE%\\Projects, whether or not it exists. Any other
 absolute path stays as it is. The local copy in the data folder keeps real paths. The apps folder is a parameter
 (a path, or a function returning one so a change in Settings applies at once); without it the automatic
 folder under home is assumed.
@@ -22,7 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from caezen_alerts import load_settings
-from caezen_projects import AUTO_APPS_PARTS, custom_folder
+from caezen_projects import AUTO_FOLDER_NAME, custom_folder, memory_apps_override
 
 log = logging.getLogger("caezen_sync")
 SYNC_FOLDER = "_caezen-home"
@@ -32,7 +32,7 @@ META = "meta.json"
 LOCAL_STATE = "sync-state.json"  # the save time this machine last agreed with the synced copy
 APPS_TOKEN = "{apps}"
 HOME_TOKEN = "~"
-APPS_SUFFIX = "\\".join(AUTO_APPS_PARTS)  # the automatic projects folder, under home
+APPS_SUFFIX = AUTO_FOLDER_NAME  # the automatic projects folder, under home
 
 
 def _apps(home: str, apps=None) -> str:
@@ -267,9 +267,10 @@ class CaezenSync:
 
 def default_sync(data_dir: Path, repo_dir: Path = None) -> CaezenSync:
     """The sync for this machine: claude-memory in the home folder, or the folder named by CAEZEN_HOME_SYNC_DIR.
-    {apps} is this machine's projects folder, read from its settings.json each time it is needed."""
+    {apps} is the folder in CAEZEN_HOME_MEMORY_APPS_DIR if set, else this machine's Projects folder setting, read
+    from its settings.json each time it is needed."""
     repo = Path(repo_dir) if repo_dir is not None else Path.home() / ".claude" / "claude-memory"
     override = os.environ.get(SYNC_ENV)
     settings_file = Path(data_dir) / "settings.json"
     return CaezenSync(data_dir=data_dir, repo_dir=repo, sync_dir=Path(override) if override else None,
-                      apps=lambda: custom_folder(load_settings(settings_file)))
+                      apps=lambda: memory_apps_override() or custom_folder(load_settings(settings_file)))

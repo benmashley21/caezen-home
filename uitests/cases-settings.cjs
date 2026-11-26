@@ -177,8 +177,8 @@ cases.push(
     ok((await row.locator(".slabel").textContent()).trim() === "Projects folder", "label");
     ok(await row.locator(".shelp").first().isVisible(), "help is shown");
     const path = row.locator(".sfolder");
-    ok((await path.textContent()).includes("(preview) C:/Users/you/ExampleCloud/Apps (automatic)"), "path: " + (await path.textContent()));
-    same(await path.getAttribute("title"), "(preview) C:/Users/you/ExampleCloud/Apps", "full path in the tooltip");
+    ok((await path.textContent()).includes("(preview) C:/Users/you/Projects (automatic)"), "path: " + (await path.textContent()));
+    same(await path.getAttribute("title"), "(preview) C:/Users/you/Projects", "full path in the tooltip");
     same(await row.locator("button").allTextContents().then((a) => a.map((t) => t.trim())), ["Change…"], "buttons");
   } },
   { name: "settings: Change picks a folder, saves it, shows it, offers Use default; Use default goes back; the New project form follows", async run({ page }) {

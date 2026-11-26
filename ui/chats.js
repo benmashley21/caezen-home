@@ -107,7 +107,7 @@
     }
     const answer = await confirmWithCheck(`Move “${c.title}” to ${p.name}?`,
       `It started in ${plan.from}. Moving its history means its next Open starts in ${p.name}’s folder.`,
-      "Move", { label: `Also move the chat into ${p.name}’s folder`, checked: true });  // ticked by default (the user asked); untick to keep its history where it is
+      "Move", { label: `Also move the chat into ${p.name}’s folder`, checked: true });  // ticked by default (the default); untick to keep its history where it is
     if (!answer.ok) return;
     if (answer.checked) return CZ.run(window.pywebview.api.relocate_chat(c.id, p.key));
     return assignOnly();

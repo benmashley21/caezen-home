@@ -49,7 +49,7 @@ def test_get_data_is_pending_then_cached(tmp_path):
     assert rows_by_key(api.get_data())["repo"]["git"] == {"pending": True}
     api._git.wait()
     rows = rows_by_key(api.get_data())
-    assert rows["repo"]["git"]["owner"] == "benmashley21"
+    assert rows["repo"]["git"]["owner"] == "example-owner"
     assert rows["repo"]["git"]["branch"] == "main"
     assert rows["misc"]["git"] == {"is_repo": False}
 
@@ -68,7 +68,7 @@ def test_project_git_is_synchronous_and_fresh(tmp_path):
     reply = api.project_git("repo")
     assert reply["ok"] is True
     assert reply["git"]["branch"] == "feature/fresh"
-    assert reply["git"]["web_url"] == "https://github.com/benmashley21/caezen-home"
+    assert reply["git"]["web_url"] == "https://github.com/example-owner/caezen-home"
 
 
 def test_project_git_unknown_project_fails_quietly(tmp_path):
@@ -93,8 +93,8 @@ def test_refresh_recomputes_git(tmp_path):
 def test_open_url_opens_https_only(tmp_path):
     opened = []
     api, _ = make_api(tmp_path, FakeProcess(), browser=opened.append)
-    assert api.open_url("https://github.com/benmashley21/caezen-home")["ok"] is True
-    assert api.open_url("http://github.com/benmashley21/caezen-home")["ok"] is False
+    assert api.open_url("https://github.com/example-owner/caezen-home")["ok"] is True
+    assert api.open_url("http://github.com/example-owner/caezen-home")["ok"] is False
     assert api.open_url("javascript:alert(1)")["ok"] is False
     assert api.open_url("file:///C:/Windows/notepad.exe")["ok"] is False
-    assert opened == ["https://github.com/benmashley21/caezen-home"]
+    assert opened == ["https://github.com/example-owner/caezen-home"]

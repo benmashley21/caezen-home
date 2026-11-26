@@ -1,4 +1,4 @@
-"""Tests for caezen_sync: Caezen Home's shared data copy inside the user's claude-memory repo.
+"""Tests for caezen_sync: Caezen Home's shared data copy inside a claude-memory repo.
 
 Everything runs against temp folders. Machine A and machine B have different home folders, so the
 tokenised copy must come back as the right absolute paths on the other machine.
@@ -13,8 +13,8 @@ from caezen_sync import (
 
 HOME_A = r"C:\Users\Jane Smith"
 HOME_B = r"D:\Users\alex"
-APPS_A = HOME_A + r"\ExampleCloud\ExampleCloud - Documents\Studio\Apps"
-APPS_B = HOME_B + r"\ExampleCloud\ExampleCloud - Documents\Studio\Apps"
+APPS_A = HOME_A + r"\Projects"
+APPS_B = HOME_B + r"\Projects"
 T1 = datetime(2026, 11, 1, 9, 0, tzinfo=timezone.utc)
 T2 = datetime(2026, 11, 2, 9, 0, tzinfo=timezone.utc)
 
@@ -274,7 +274,7 @@ def test_apps_means_this_machines_own_projects_folder():
     assert detokenise(APPS_TOKEN + r"\Foo", HOME_B, CUSTOM_B) == CUSTOM_B + r"\Foo"
     assert detokenise(tokenise(CUSTOM_B + r"\Foo", HOME_B, CUSTOM_B), HOME_B, CUSTOM_B) == CUSTOM_B + r"\Foo"
     assert tokenise(HOME_B + r"\dotfiles", HOME_B, CUSTOM_B) == HOME_TOKEN + r"\dotfiles"
-    assert tokenise(APPS_B + r"\Foo", HOME_B, CUSTOM_B) == HOME_TOKEN + r"\ExampleCloud\ExampleCloud - Documents\Studio\Apps\Foo"
+    assert tokenise(APPS_B + r"\Foo", HOME_B, CUSTOM_B) == HOME_TOKEN + r"\Projects\Foo"
 
 
 def test_a_project_synced_from_machine_a_lands_under_machine_bs_custom_folder(tmp_path):
@@ -320,6 +320,19 @@ def test_the_apps_folder_may_be_a_function_so_a_settings_change_applies_at_once(
     assert s.apps == CUSTOM_B
     folders[0] = r"F:\Elsewhere"
     assert s.apps == r"F:\Elsewhere"
+
+
+def test_default_sync_prefers_the_memory_apps_environment_variable(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    custom = tmp_path / "Work"
+    custom.mkdir()
+    (data / "settings.json").write_text(json.dumps({"projects_folder": str(custom)}), encoding="utf-8")
+    monkeypatch.setenv("CAEZEN_HOME_MEMORY_APPS_DIR", str(tmp_path / "Shared"))
+    s = default_sync(data_dir=data, repo_dir=tmp_path / "claude-memory")
+    assert Path(s.apps) == tmp_path / "Shared"  # it need not exist yet
+    monkeypatch.delenv("CAEZEN_HOME_MEMORY_APPS_DIR")
+    assert Path(s.apps) == custom
 
 
 def test_default_sync_follows_the_projects_folder_setting(tmp_path):

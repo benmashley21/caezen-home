@@ -8,7 +8,7 @@
     {
       "name": "caezen-theme",
       "source": "./",
-      "description": "Caezen colour theme for the Claude desktop and mobile apps"
+      "description": "Caezen colour theme for Claude Code"
     }
   ]
 }

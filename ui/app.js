@@ -15,7 +15,7 @@ const CZ = (() => {
     if (known.size) [...collapsed].forEach((k) => { if (!known.has(k)) collapsed.delete(k); });
     CZPrefs.set("collapsed", [...collapsed]);
   };
-  // Project order: custom (projects.json), recent activity, or A–Z. The app always opens on Custom, the user's own
+  // Project order: custom (projects.json), recent activity, or A–Z. The app always opens on Custom, your own
   // arrangement; another order picked from the Projects ⋯ menu lasts until the window closes.
   const DEFAULT_SORT = "custom";
   let sortMode = DEFAULT_SORT;

@@ -1,27 +1,117 @@
 # Caezen Home
 
-Desktop window (pywebview) for Claude Code chats, grouped by project.
+A Windows desktop app for running and organising your Claude Code chats by project. It shows your chats grouped
+under the projects you set up, lets you open, rename, archive and search them, and keeps the terminal tabs for
+the chats you have open in one window.
 
-## Where things live
+It is a small window (pywebview on WebView2) written in Python with a plain JavaScript interface. It runs on your
+own computer and keeps its settings in your user folder, outside this repository.
 
-- This folder: code, `ui/`, `scripts/list_chats.py`, icons, tests, `projects.example.json` (seed config).
-- Your data, outside the repo: `%USERPROFILE%\.claude\caezen\` (`projects.json`, `assign.json`,
-  `chats-cache.json`, `caezen_app.log`). Set `CAEZEN_HOME_DATA` to use another folder.
-- Virtualenv, outside the repo: `%USERPROFILE%\.claude\caezen\venv\`.
+## Requirements
 
-## Setup
+- Windows 10 or 11
+- [Claude Code](https://docs.claude.com/en/docs/claude-code) installed and signed in
+- [Git](https://git-scm.com/)
+- [PowerShell 7](https://learn.microsoft.com/powershell/scripting/install/installing-powershell-on-windows) (`pwsh`)
+- [uv](https://docs.astral.sh/uv/), to create the Python environment
+- The WebView2 runtime (normally already installed with Windows 10 and 11)
+- Optional: Windows Terminal, and the GitHub CLI (`gh`) for open pull requests on a project's page
+
+## Install
+
+Clone the repository, then, from its folder, create an environment outside the repository and install the
+requirements:
 
     uv venv "%USERPROFILE%\.claude\caezen\venv" --python 3.13
     uv pip install --python "%USERPROFILE%\.claude\caezen\venv\Scripts\python.exe" -r requirements.txt
 
-## Run
+Run the app (`pythonw` gives no console window):
 
-    "%USERPROFILE%\.claude\caezen\venv\Scripts\pythonw.exe" "<repo folder>\caezen_app.py"
+    "%USERPROFILE%\.claude\caezen\venv\Scripts\pythonw.exe" "<repository folder>\caezen_app.py"
 
-## Test
+## A shortcut with the icon
 
-    "%USERPROFILE%\.claude\caezen\venv\Scripts\python.exe" -m pytest -q
+Make a shortcut on the desktop or in the Start menu:
 
-`scripts/merge-ready.sh` merges every open PR whose checks have passed (oldest first) and updates the local checkout.
+- Target: `%USERPROFILE%\.claude\caezen\venv\Scripts\pythonw.exe "<repository folder>\caezen_app.py"`
+- Start in: the repository folder
+- Icon: `caezen.ico` in the repository folder
 
-Tests use a temp data folder (see `conftest.py`) and never touch your real data.
+A taskbar button and the running window only group together when both carry the same AppUserModelID. To stamp
+that ID onto your shortcut (it changes nothing else), run:
+
+    "%USERPROFILE%\.claude\caezen\venv\Scripts\python.exe" set_shortcut_appid.py "C:\path\to\Caezen Home.lnk"
+
+Do this before pinning the shortcut to the taskbar, or unpin and pin it again afterwards.
+
+## First run
+
+1. Open **Settings > Projects & Git** and set **Projects folder** to the folder that holds your project folders.
+   If you leave it unset, the app uses `%USERPROFILE%\Projects` when that exists, otherwise your user folder.
+2. Add your projects with the Projects menu. A project is a name, a folder and a colour; chats whose working folder
+   is inside a project's folder are listed under it. Anything else goes under Misc.
+
+On the first run the app copies `projects.example.json` into its data folder as a starting point, so edit or
+archive those example projects.
+
+## Your data
+
+Everything the app saves lives in `%USERPROFILE%\.claude\caezen\`: `projects.json`, `assign.json`,
+`settings.json`, `chats-cache.json`, backups and the log `caezen_app.log`. Set the environment variable
+`CAEZEN_HOME_DATA` to use another folder.
+
+## Updating
+
+Pull the latest code:
+
+    git pull
+
+A running app notices the new code and shows a banner with a **Restart** button. You can also close the window and
+start it again.
+
+## Privacy
+
+Caezen Home works on your computer. It reads:
+
+- your Claude Code chats and settings under `%USERPROFILE%\.claude` (chat transcripts, `~/.claude.json`, agent and
+  memory files) to list, search and open them;
+- the folders you register as projects, and `git` information for them.
+
+Nothing is sent to a Caezen server, and there is no telemetry. The only network use is:
+
+- **Usage figures.** The usage banner uses the figures Claude Code's status line writes to a local file
+  (`scripts/statusline_feed.py`, optional). When that file is missing or stale, the app reads the access token from
+  Claude Code's own sign-in file (`~/.claude/.credentials.json`) and asks Anthropic's usage service
+  (`https://api.anthropic.com/api/oauth/usage`) at most every 30 minutes. The token is only used for that request;
+  it is never stored, logged or shown.
+- **Git and GitHub.** `git fetch` on your projects (every 15 minutes by default; change it in Settings) and, if the
+  GitHub CLI is installed, `gh pr list` for the pull requests on a project's page. These use your existing git and
+  GitHub sign-in.
+- **Claude Code itself.** Opening or starting a chat runs the `claude` command, which makes its own requests.
+
+## Optional: claude-memory sync
+
+If you keep a git repository at `%USERPROFILE%\.claude\claude-memory` to share Claude Code memory between your
+computers, Caezen Home can keep its own project list and chat state in a `_caezen-home` folder inside it, so your
+projects follow you between computers. Without that folder the app does nothing here.
+
+Paths in the synced copy use two tokens: `~` is your user folder, and `{apps}` is your projects folder. `{apps}` is
+the folder named by the environment variable `CAEZEN_HOME_MEMORY_APPS_DIR` if you set it, otherwise your Projects
+folder setting, otherwise `%USERPROFILE%\Projects`. It is never your user folder or a folder above it. The same
+rule applies to `{apps}/Name` entries in the repository's own `projects.json` when you move a project.
+`CAEZEN_HOME_SYNC_DIR` names another folder to sync through instead of `claude-memory`.
+
+## Tests
+
+    "%USERPROFILE%\.claude\caezen\venv\Scripts\python.exe" -m pytest -q -n auto
+
+The tests use temporary folders and never touch your real data. The browser tests need Node and a global
+Playwright with Chromium; without them they are skipped. The smoke test opens the real window off-screen with a
+throwaway data folder when you set `CAEZEN_SMOKE=1`.
+
+`scripts/merge-ready.sh` merges every open pull request whose checks have passed (oldest first, skipping drafts)
+and updates the local checkout. It needs the GitHub CLI.
+
+## Licence
+
+MIT. See [LICENSE](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

@@ -156,13 +156,13 @@ def test_chats_inside_a_project_are_newest_first(tmp_path):
 # ---------- config and loaders (fake runners) ----------
 
 def test_real_projects_json_is_valid_with_misc_last():
-    # the user adds and archives projects in the app, so check shape, not a fixed count.
+    # The user adds and archives projects in the app, so check shape, not a fixed count.
     projects = load_projects(PROJECTS_EXAMPLE)
     assert [p.key for p in projects][-1] == "misc"
     assert len(projects) >= 2
     assert len({p.key for p in projects}) == len(projects)
     assert sum(p.misc for p in projects) == 1
-    assert projects[0].path.endswith(r"Apps\AlphaApp")
+    assert projects[0].path.endswith(r"Projects\website")
 
 
 def test_load_chats_drops_caezen_home_and_bad_rows(tmp_path):

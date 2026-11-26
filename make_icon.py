@@ -1,6 +1,6 @@
 """Draws the Caezen Home app icon: a white CZ monogram on a rounded Caezen steel-teal square.
 
-The letter shapes come from assets/cz-mark.png (a greyscale mask cut from the user's monogram artwork).
+The letter shapes come from assets/cz-mark.png (a greyscale mask cut from the CZ monogram artwork).
 Every size is drawn on its own at 8x and reduced once, so the 16 px image is not a shrunken 256 px;
 the smallest sizes give the letters a little more of the square so they stay readable in the tray.
 Writes caezen.ico (16 to 256 px, one PNG-encoded entry per size), caezen.png (256 px), ui/caezen-mark.png

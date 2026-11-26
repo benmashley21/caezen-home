@@ -252,6 +252,6 @@ if __name__ == "__main__":
         about = {"version": "preview", "data_dir": "(preview) C:/Users/you/.claude/caezen",
                  "log_file": "(preview) caezen_app.log", "variant": ""}
         print(json.dumps(page_layout(DEFAULT_SETTINGS, about=about,
-                                     resolved={"projects_folder": "(preview) C:/Users/you/ExampleCloud/Apps"})))
+                                     resolved={"projects_folder": "(preview) C:/Users/you/Projects"})))
     else:
         sys.exit("usage: python caezen_settings.py --page")

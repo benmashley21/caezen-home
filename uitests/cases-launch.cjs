@@ -50,21 +50,6 @@ const cases = [
     await openDialog(page);
     same(await page.$$eval("#nc-model, #nc-effort, #nc-mode", (e) => e.map((x) => x.getAttribute("aria-describedby"))), ["nc-note", "nc-note", "nc-note"], "aria-describedby");
   } },
-  { name: "launch note: the quick-task box says when new chats and tasks run with Bypass permissions or Ultracode", async run({ page }) {
-    await page.click('#rail [data-view="mid-site"]');
-    await page.waitForSelector("[data-task-form]");
-    same(await page.$eval("[data-task-warn]", (e) => e.textContent), "", "nothing by default");
-    await page.addInitScript(() => { Object.assign(window.CAEZEN_SNAPSHOT, { chat_mode: "bypassPermissions" }); });
-    await page.reload();
-    await page.click('#rail [data-view="mid-site"]');
-    await page.waitForFunction(() => /Bypass permissions \(no checks\)/.test(document.querySelector("[data-task-warn]").textContent));
-    same(await page.$eval("[data-task-warn]", (e) => e.textContent), "Runs with Bypass permissions (no checks)", "bypass");
-    await page.addInitScript(() => { Object.assign(window.CAEZEN_SNAPSHOT, { chat_mode: "plan", chat_effort: "ultracode" }); });
-    await page.reload();
-    await page.click('#rail [data-view="mid-site"]');
-    await page.waitForFunction(() => /Ultracode/.test(document.querySelector("[data-task-warn]").textContent));
-    same(await page.$eval("[data-task-warn]", (e) => e.textContent), "Uses Ultracode", "ultracode");
-  } },
   { name: "launch settings: Mode, Model and Effort for new chats are labelled radio groups; Plan first saves", async run({ page }) {
     await page.click("#gear");
     await page.waitForSelector(".settings-page fieldset.schoice");

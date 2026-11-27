@@ -40,11 +40,13 @@ class LiveSync:
             return {"conflict": dict(self._conflict) if self._conflict else None, "notice": notice}
 
     def _is_default_data(self) -> bool:
-        """True when the only local data is the Misc-only projects.json a fresh install writes (ensure_data_dir)."""
+        """True when the only local data is the Misc-only projects.json a fresh install writes (ensure_data_dir), or an empty list."""
         try:
             rows = json.loads((self.data_dir / "projects.json").read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return False
+        if rows == []:  # nothing in it: nothing to lose
+            return True
         if not (isinstance(rows, list) and len(rows) == 1 and isinstance(rows[0], dict)):
             return False
         if {k: rows[0].get(k) for k in FRESH_SEED} != FRESH_SEED:

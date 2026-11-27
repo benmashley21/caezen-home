@@ -185,6 +185,7 @@ def test_an_import_backs_up_the_local_files_first_and_deletes_nothing(tmp_path):
     write_local(data, APPS_B, HOME_B)
     write_local(tmp_path / "other", APPS_A, HOME_A)
     syncer(tmp_path / "other", repo, HOME_A, "LAPTOP-B", T2).export()
+    (data / LOCAL_STATE).write_text(json.dumps({"saved_at": T1.isoformat(timespec="seconds"), "machine": "OLD"}))  # agreed, then unchanged
     local_before = {n: (data / n).read_text(encoding="utf-8") for n in ("projects.json", "assign.json", "chat-state.json")}
 
     assert syncer(data, repo, HOME_B, "DESKTOP", T2).reconcile() == "imported"
@@ -198,6 +199,7 @@ def test_an_import_backs_up_the_local_files_first_and_deletes_nothing(tmp_path):
 def test_an_import_is_refused_when_the_synced_json_is_broken(tmp_path):
     data, repo = tmp_path / "data", make_repo(tmp_path)
     write_local(data, APPS_B, HOME_B)
+    (data / LOCAL_STATE).write_text(json.dumps({"saved_at": T1.isoformat(timespec="seconds"), "machine": "OLD"}))  # agreed, unchanged
     folder = sync_dir(repo)
     folder.mkdir()
     (folder / "meta.json").write_text(json.dumps({"saved_at": T2.isoformat(timespec="seconds"), "machine": "X"}))

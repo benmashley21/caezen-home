@@ -200,7 +200,7 @@ def test_a_plan_with_the_home_folder_as_projects_folder_shows_the_full_target_pa
 
 # ----- un-pausing never overwrites a newer synced copy -----
 
-def test_choosing_a_folder_after_a_paused_start_imports_the_newer_copy_before_any_export(tmp_path):
+def test_choosing_a_folder_after_a_paused_start_never_overwrites_the_newer_copy_and_flags_the_clash(tmp_path):
     repo = _repo_with_newer_copy(tmp_path)
     synced = repo / "_caezen-home" / "projects.json"
     synced_text = synced.read_text(encoding="utf-8")
@@ -216,9 +216,8 @@ def test_choosing_a_folder_after_a_paused_start_imports_the_newer_copy_before_an
     chosen[0] = True  # the user picks a folder; the next successful action calls export()
     s.export()
     assert synced.read_text(encoding="utf-8") == synced_text  # not overwritten by the stale local copy
-    assert json.loads((data / "projects.json").read_text(encoding="utf-8")) == [
-        {"key": "a", "name": "A", "path": r"E:\Work\A"}]  # the newer copy was imported
-    assert list((data / "backups").glob("*-sync-import"))  # after the usual backup
+    assert json.loads((data / "projects.json").read_text(encoding="utf-8"))[0]["key"] == "mine"  # local work kept
+    assert s.status()["conflict"] == {"machine": "other"}  # for the person to settle: nothing was imported over it
 
 
 def test_export_refuses_to_write_when_the_synced_copy_is_newer_than_the_last_agreed_state(tmp_path):

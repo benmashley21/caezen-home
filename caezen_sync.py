@@ -159,6 +159,10 @@ class CaezenSync(LiveSync):
     def _stamp(self) -> str:
         return self._clock().astimezone(timezone.utc).isoformat(timespec="seconds")
 
+    def _clear_warned(self, kind: str, name: str = None) -> None:
+        """The condition cleared: forget its warnings so a recurrence is logged again."""
+        self._warned = {k for k in self._warned if not (k[0] == kind and (name is None or k[1] == name))}
+
     def _warn_once(self, *key_and_message) -> None:
         """Logs a warning the first time this exact condition is seen: the last item is the message, the rest the key."""
         *key, message = key_and_message
@@ -176,6 +180,7 @@ class CaezenSync(LiveSync):
                 continue
             try:
                 found[name] = json.loads(path.read_text(encoding="utf-8"))
+                self._clear_warned("local", name)
             except (OSError, ValueError) as exc:
                 self._warn_once("local", name, str(exc), f"not sharing {name}: it could not be read ({exc})")
         return found
@@ -187,6 +192,7 @@ class CaezenSync(LiveSync):
         try:
             meta = json.loads(path.read_text(encoding="utf-8"))
             _parse_time(meta.get("saved_at"))
+            self._clear_warned("meta")
             return meta
         except (OSError, ValueError, AttributeError) as exc:
             self._warn_once("meta", str(exc), f"the synced copy's {META} could not be read ({exc})")
@@ -293,11 +299,14 @@ class CaezenSync(LiveSync):
         synced_at = _parse_time(meta["saved_at"])
         local_at = self._local_state_time()
         if local_at is not None and local_at == synced_at:
-            self._adopt_fingerprint(self._payload())
+            payload = self._payload()
+            if payload and not self._differs(payload):  # an unexported local edit must not be stamped as agreed
+                self._adopt_fingerprint(payload)
             return "same"
         if local_at is None or synced_at > local_at:
             machine = str(meta.get("machine") or "")
-            if local_at is not None and self._local_changed(self._payload()):
+            has_data = any((self.sync_dir / name).exists() for name in FILES)  # a meta file alone has nothing to clash with
+            if has_data and self._local_changed(self._payload()):  # no state at all counts too, unless it is only the fresh-install seed
                 self._raise_conflict(machine)  # closed with changes here while the other computer saved too
                 return "conflict"
             return self._take_theirs(meta, machine, notify=notify)
@@ -335,6 +344,7 @@ class CaezenSync(LiveSync):
         for name, text in texts.items():
             _write_atomic(self.data_dir / name, text)
         self._write_local_state(meta["saved_at"], str(meta.get("machine", "")), self._payload())
+        self._clear_warned("import")
         return "imported"
 
 

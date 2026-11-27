@@ -257,7 +257,9 @@ def test_a_check_after_the_projects_folder_is_chosen_runs_the_pending_reconcile(
     data_a, data_b = tmp_path / "a", tmp_path / "b"
     write_local(data_a, APPS_A, HOME_A)
     syncer(data_a, repo, HOME_A, "LAPTOP-A", T1).export()
-    write_local(data_b, APPS_A, HOME_B)
+    from caezen_data import ensure_data_dir
+
+    ensure_data_dir(data_b, Path(HOME_B))  # a fresh install: only the seed
     b = syncer(data_b, repo, HOME_B, "DESKTOP", T3)
     b._configured = False
     assert b.reconcile() == "skipped"
@@ -334,3 +336,63 @@ def test_keep_mine_stamps_after_the_synced_copy_even_with_a_slow_clock_and_the_o
     assert a.check() == "imported"
     assert names(data_a) == "Edited on B"
     assert a.status()["conflict"] is None
+
+
+# ----- second review -----
+
+
+def test_an_unexported_local_edit_is_not_stamped_as_agreed_at_start_up(tmp_path):
+    data_a, data_b, repo = two_machines(tmp_path)
+    drop_fingerprint(data_b)
+    rename(data_b, "Edited on B")  # saved but never exported (a crash, say)
+    later = (data_b / LOCAL_STATE).stat().st_mtime + 10
+    os.utime(data_b / "projects.json", (later, later))
+    b = syncer(data_b, repo, HOME_B, "DESKTOP", T3)
+
+    assert b.reconcile() == "same"
+    assert not json.loads((data_b / LOCAL_STATE).read_text(encoding="utf-8")).get("fingerprint")
+
+    a_saves(data_a, repo)
+
+    assert b.check() == "conflict"
+    assert names(data_b) == "Edited on B"
+
+
+def test_a_warning_is_logged_again_when_the_problem_cleared_and_came_back(tmp_path, caplog):
+    _, data_b, repo = two_machines(tmp_path)
+    meta_path = sync_dir(repo) / "meta.json"
+    good = meta_path.read_text(encoding="utf-8")
+    b = syncer(data_b, repo, HOME_B, "DESKTOP", T3)
+    with caplog.at_level("WARNING", logger="caezen_sync"):
+        meta_path.write_text("{not json", encoding="utf-8")
+        b.check()
+        b.check()
+        meta_path.write_text(good, encoding="utf-8")
+        b.check()
+        meta_path.write_text("{not json", encoding="utf-8")
+        b.check()
+    assert len([r for r in caplog.records if "could not be read" in r.getMessage()]) == 2
+
+
+def test_start_up_with_no_state_and_real_local_data_raises_a_conflict(tmp_path):
+    repo = make_repo(tmp_path)
+    data_a, data_b = tmp_path / "a", tmp_path / "b"
+    write_local(data_a, APPS_A, HOME_A)
+    syncer(data_a, repo, HOME_A, "LAPTOP-A", T1).export()
+    write_local(data_b, APPS_A, HOME_B)  # this laptop's own work, never agreed with the synced copy
+    b = syncer(data_b, repo, HOME_B, "DESKTOP", T3)
+
+    assert b.reconcile() == "conflict"
+
+    assert b.status()["conflict"] == {"machine": "LAPTOP-A"}
+    assert not (data_b / LOCAL_STATE).exists()
+    assert not list((data_b / "backups").glob("*-sync-import"))
+
+
+def test_start_up_with_no_state_and_the_default_seed_imports(tmp_path):
+    from caezen_data import ensure_data_dir
+
+    data_a, _, repo = two_machines(tmp_path)
+    data_c = tmp_path / "c"
+    ensure_data_dir(data_c, Path(HOME_B))
+    assert syncer(data_c, repo, HOME_B, "DESKTOP", T3).reconcile() == "imported"

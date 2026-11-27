@@ -23,7 +23,7 @@ CLAUDE_CONFIG = Path.home() / ".claude.json"
 NAME_MAX = 60
 KEYWORD_MAX = 40
 HEX_COLOUR = re.compile(r"^#[0-9a-fA-F]{6}$")
-EDITABLE = ("name", "path", "color", "keywords", "parent")
+EDITABLE = ("name", "path", "color", "keywords", "parent", "local_only")
 FILE_ATTRIBUTE_HIDDEN = 0x2
 FOLDER_INVALID = re.compile(r'[<>:"/\\|?*\x00-\x1f]')
 RESERVED_NAME = re.compile(r"^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$", re.IGNORECASE)
@@ -195,6 +195,10 @@ def _clean_field(field: str, value):
         return path
     if field == "parent":
         return str(value or "").strip()
+    if field == "local_only":
+        if not isinstance(value, bool):
+            raise ProjectError("Share with my other computers is on or off.")
+        return value
     if field == "color":
         colour = str(value or "").strip()
         if not HEX_COLOUR.match(colour):
@@ -373,8 +377,19 @@ class ProjectStore:
             parent = cleaned.pop("parent", None)
             if parent is not None:
                 _check_parent(rows, key, parent)
+            local_only = cleaned.pop("local_only", None)
+            if local_only:
+                if row.get("misc"):
+                    raise ProjectError("Misc is always shared, so it can't be kept on this computer only.")
+                if (row.get("parent") if parent is None else parent):
+                    raise ProjectError("A sub-project follows the project above it. Change it there.")
             moved = parent is not None and parent != str(row.get("parent") or "")
             row.update(cleaned)
+            if local_only is not None:  # absent means shared, so turning it back on removes the field
+                if local_only:
+                    row["local_only"] = True
+                else:
+                    row.pop("local_only", None)
             if parent is not None:
                 if parent:
                     row["parent"] = parent

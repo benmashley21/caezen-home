@@ -32,7 +32,7 @@
     const stem = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "") || "project";
     let key = stem, n = 2;
     while (taken.has(key)) key = `${stem}-${n++}`;
-    const row = { key, name, path, color, keywords, sub: "", misc: false, archived: false, parent: parent || "" };
+    const row = { key, name, path, color, keywords, sub: "", misc: false, archived: false, parent: parent || "", local_only_own: false };
     const at = d.projects.findIndex((p) => p.misc);
     d.projects.splice(at < 0 ? d.projects.length : at, 0, row);
     d.suggestions = (d.suggestions || []).filter((s) => norm(s.path) !== norm(path));
@@ -48,10 +48,13 @@
     const row = d.projects.find((p) => p.key === key);
     if (!row) return fail("Couldn't find that project. Try Refresh.");
     if (fields.path === "" && row.misc) return fail("Misc needs a folder, so it can't become a group.");
+    if (fields.local_only && (row.misc || (fields.parent === undefined ? row.parent : fields.parent))) return fail("A sub-project follows the project above it. Change it there.");
     if (fields.parent && CZ.tree.subtreeKeys(key).includes(fields.parent)) {
       return fail("A project can't be moved inside itself or one of its own sub-projects.");
     }
-    Object.assign(row, fields);
+    const { local_only: localOnly, ...rest } = fields;
+    Object.assign(row, rest);
+    if (localOnly !== undefined) row.local_only_own = localOnly;
     CZ.tree.relink(d);
     return { ok: true, message: `Saved ${row.name} (preview)`, data: d };
   }
@@ -86,6 +89,7 @@
 
   const dlg = $("pdlg");
   let editKey = null;        // null while adding
+  let shareMisc = false, shareOwn = false;  // the project being edited is Misc / is kept on this computer by its own tick box
   let colour = PRESETS[0];
   let mode = "create";       // "create", "existing" or "group"; Edit offers existing or group, never a new folder
   let folderTouched = false; // the user typed in Folder name, so it stops following the project name
@@ -235,8 +239,21 @@
   // Every sub-project under key, at any depth.
   const subKeys = (key) => CZ.tree.subtreeKeys(key).filter((k) => k !== key);
 
+  // "Share with my other computers": offered when editing a top-level project. A sub-project shows it ticked or not as the
+  // project above it says, greyed, because it follows that project. Misc is always shared, so it gets no box.
+  function layoutShare(own) {
+    const above = CZ.getData().projects.find((x) => x.key === $("pf-parent").value);
+    $("pf-share-row").hidden = !editKey || shareMisc;
+    $("pf-share").disabled = !!above;
+    $("pf-share").checked = above ? !above.local_only : !own;
+    $("pf-share-note").textContent = above ? "A sub-project follows the project above it." : "Untick to keep this project, its sub-projects and their chats on this computer only.";
+  }
+  const shareField = () => (editKey && !shareMisc && !$("pf-share").disabled ? { local_only: !$("pf-share").checked } : {});
+
   function openDialog(opts) {
     editKey = opts.key || null;
+    shareMisc = !!opts.misc;
+    shareOwn = !!opts.localOnly;
     locTouched = false;
     colourTouched = false;
     $("pdlg-title").textContent = editKey ? "Edit project" : opts.parent ? "Add sub-project" : "Add project";
@@ -254,6 +271,7 @@
     mode = editKey ? (opts.group ? "group" : "existing") : opts.path ? "existing" : "create";
     setRadio("pf-mode", mode);
     fillParents(editKey, opts.parent || "");
+    layoutShare(shareOwn);
     syncLocation();
     syncFolderName();
     clearErrors();
@@ -322,10 +340,10 @@
       if (!moved.ok) return;
       // The folder is now at its new path: the dialog shows that, so a failed save can be retried without moving again.
       $("pf-path").value = savedRow(editKey).path || "";
-      r = await papi.edit(editKey, { name, color: hex, keywords });
+      r = await papi.edit(editKey, { name, color: hex, keywords, ...shareField() });
     } else {
       r = editKey
-        ? await papi.edit(editKey, { name, path, color: hex, keywords, parent })
+        ? await papi.edit(editKey, { name, path, color: hex, keywords, parent, ...shareField() })
         : await papi.add(name, path, hex, keywords, creating(), initGit, parent);
     }
     if (!r || !r.ok) return showError(r && r.message);
@@ -383,6 +401,7 @@
   $("pf-fname").addEventListener("input", () => { folderTouched = true; updatePreview(); });
   $("pf-loc").addEventListener("input", () => { locTouched = true; updatePreview(); });
   $("pf-parent").addEventListener("change", () => {
+    layoutShare(shareOwn);
     syncLocation();
     if (adding() && !colourTouched) setColour(parentColour() || PRESETS[0]);  // follows the chosen parent until a colour is picked
   });
@@ -394,7 +413,7 @@
   CZ.projects = {
     openAdd: (opts) => openDialog(opts || {}),
     openEdit: (p) => openDialog({ key: p.key, name: p.name, path: p.path, color: p.color, keywords: p.keywords,
-      parent: p.parent, group: p.is_group }),
+      parent: p.parent, group: p.is_group, misc: p.misc, localOnly: p.local_only_own }),
     openSuggestion,
     setArchived,
   };

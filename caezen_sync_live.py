@@ -98,7 +98,7 @@ class LiveSync:
             return "skipped"
         if self._reconcile_pending:  # the start-up reconcile never ran: do it now, as export would
             self._reconcile_pending = False
-            log.info("a Projects folder is chosen now; reconciling with the synced copy first")
+            log.info("sharing is back on; reconciling with the synced copy first")
             return self.reconcile(notify=True)
         if not self._synced_is_newer():
             self._conflict = None

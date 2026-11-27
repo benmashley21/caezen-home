@@ -14,6 +14,10 @@ folder under home is assumed.
 On start the newer copy wins. A newer synced copy is imported after the local files are backed up to
 backups/<stamp>-sync-import/. Nothing is ever deleted. Without a claude-memory folder this does nothing.
 While the app runs, check() (see caezen_sync_live) picks up a copy the other computer saved since.
+
+A project marked local_only stays on this computer: only the shared part of the data is exported, imported, compared and
+fingerprinted (caezen_sync_scope). The "Sync projects with my other computers" setting, when off, holds all of this like
+a pause until it is turned on again, which then reconciles as usual (conflict-aware).
 """
 import json
 import logging
@@ -25,6 +29,7 @@ from pathlib import Path
 from caezen_alerts import load_settings
 from caezen_projects import AUTO_FOLDER_NAME, custom_folder, folder_configured, memory_apps_override
 from caezen_sync_live import LiveSync, fingerprint
+from caezen_sync_scope import CHAT_CACHE, merge_local_only, shared_view
 
 log = logging.getLogger("caezen_sync")
 SYNC_FOLDER = "_caezen-home"
@@ -112,7 +117,7 @@ def _free_dir(path: Path) -> Path:
 
 class CaezenSync(LiveSync):
     def __init__(self, data_dir: Path, repo_dir: Path, sync_dir: Path = None, home=None, machine: str = None,
-                 clock=None, apps=None, configured=None):
+                 clock=None, apps=None, configured=None, switch=None):
         self.data_dir = Path(data_dir)
         self.repo_dir = Path(repo_dir)
         self.sync_dir = Path(sync_dir) if sync_dir else self.repo_dir / SYNC_FOLDER
@@ -123,6 +128,7 @@ class CaezenSync(LiveSync):
         self._paused_logged = False
         self._reconcile_pending = False  # a reconcile was skipped while paused: run it before the next export
         self._configured = configured  # True, False or a function returning one; None means always configured
+        self._switch = switch  # the Sync projects setting: True, False or a function returning one; None means on
         self._apps = apps  # this machine's projects folder: a path, a function returning one, or None for automatic
         self._live_init()
         self._warned = set()  # warnings already logged, so a standing problem is not repeated every minute
@@ -137,18 +143,31 @@ class CaezenSync(LiveSync):
         return self.repo_dir.is_dir()
 
     @property
-    def paused(self) -> bool:
+    def lacks_folder(self) -> bool:
         """True when there is a claude-memory copy to share through but no Projects folder is chosen. {apps} would
         then mean nothing on this computer, so nothing is imported or exported until one is."""
         if not self.enabled or self._configured is None:
             return False
         return not (self._configured() if callable(self._configured) else self._configured)
 
+    @property
+    def switched_off(self) -> bool:
+        """True when the Sync projects setting is off on this computer: it keeps its own list."""
+        if not self.enabled or self._switch is None:
+            return False
+        return (self._switch() if callable(self._switch) else self._switch) is False
+
+    @property
+    def paused(self) -> bool:
+        """Nothing is imported or exported: no Projects folder is chosen, or the Sync projects setting is off."""
+        return self.lacks_folder or self.switched_off
+
     def _skip_paused(self) -> None:
         self._reconcile_pending = True
         self._conflict = None  # nothing is shared while paused, so no stale conflict note
         if not self._paused_logged:
-            log.info("Caezen Home data is not shared: no Projects folder is chosen on this computer")
+            log.info("Caezen Home data is not shared: %s", "sync is turned off on this computer" if self.switched_off
+                     else "no Projects folder is chosen on this computer")
             self._paused_logged = True
 
     def _skip_missing_repo(self) -> None:
@@ -235,7 +254,7 @@ class CaezenSync(LiveSync):
             return False
         if self._reconcile_pending:  # the start-up reconcile never ran: a newer synced copy may be waiting
             self._reconcile_pending = False
-            log.info("a Projects folder is chosen now; reconciling with the synced copy first")
+            log.info("sharing is back on; reconciling with the synced copy first")
             self.reconcile()
         if self._synced_is_newer():
             outcome = self.check()  # unchanged here: imported; changed here too: a conflict for the person to settle
@@ -259,8 +278,9 @@ class CaezenSync(LiveSync):
         return local_at is None or _parse_time(meta["saved_at"]) > local_at
 
     def _payload(self) -> dict:
-        """The tokenised text of each local file, keyed by file name."""
-        return {name: self._to_synced(name, obj) for name, obj in self._read_local().items()}
+        """The tokenised text of the shared part of each local file, keyed by file name."""
+        shared = shared_view(self._read_local(), self.data_dir / CHAT_CACHE)  # what stays on this computer is left out
+        return {name: self._to_synced(name, obj) for name, obj in shared.items()}
 
     def _differs(self, payload: dict) -> bool:
         for name, text in payload.items():
@@ -329,11 +349,11 @@ class CaezenSync(LiveSync):
                 return "refused"
         if not incoming:
             return "same"
-        texts = {}
-        for name, obj in incoming.items():
-            if name == "projects.json":
-                obj = _map_paths(obj, detokenise, self.home, self.apps)
-            texts[name] = _encode(obj)
+        if "projects.json" in incoming:
+            incoming["projects.json"] = _map_paths(incoming["projects.json"], detokenise, self.home, self.apps)
+        # this computer's local-only projects (and their assignments and chat state) are not in the synced copy: keep them
+        merged = merge_local_only(incoming, self._read_local(), self.data_dir / CHAT_CACHE, self._warn_once)
+        texts = {name: _encode(obj) for name, obj in merged.items()}
         existing = [name for name in FILES if (self.data_dir / name).exists()]
         if existing:
             backup = _free_dir(self.data_dir / "backups" / f"{self._clock():%Y%m%d-%H%M%S}-sync-import")
@@ -351,10 +371,11 @@ class CaezenSync(LiveSync):
 def default_sync(data_dir: Path, repo_dir: Path = None) -> CaezenSync:
     """The sync for this machine: claude-memory in the home folder, or the folder named by CAEZEN_HOME_SYNC_DIR.
     {apps} is the folder in CAEZEN_HOME_MEMORY_APPS_DIR if set, else this machine's Projects folder setting, read
-    from its settings.json each time it is needed."""
+    from its settings.json each time it is needed; so is the Sync projects switch."""
     repo = Path(repo_dir) if repo_dir is not None else Path.home() / ".claude" / "claude-memory"
     override = os.environ.get(SYNC_ENV)
     settings_file = Path(data_dir) / "settings.json"
     return CaezenSync(data_dir=data_dir, repo_dir=repo, sync_dir=Path(override) if override else None,
                       apps=lambda: memory_apps_override() or custom_folder(load_settings(settings_file)),
-                      configured=lambda: bool(memory_apps_override()) or folder_configured(load_settings(settings_file)))
+                      configured=lambda: bool(memory_apps_override()) or folder_configured(load_settings(settings_file)),
+                      switch=lambda: load_settings(settings_file).get("sync_projects", True))

@@ -96,7 +96,7 @@ def test_tree_fields_report_depth_children_group_and_rolled_up_totals():
     projects = [P("root"), P("kid", "root"), P("grand", "kid", path=""), P("misc")]
     fields = tree_fields(projects, {"grand": 2, "kid": 1, "root": 1}, {"grand": 4, "kid": 1, "root": 0})
     assert fields["root"] == {"parent": "", "children": ["kid"], "depth": 0, "is_group": False,
-                              "hidden": False, "total_chats": 4, "total_memory": 5}
+                              "hidden": False, "local_only": False, "total_chats": 4, "total_memory": 5}
     assert fields["grand"]["depth"] == 2
     assert fields["grand"]["is_group"] is True
     assert fields["grand"]["total_chats"] == 2

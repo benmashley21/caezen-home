@@ -33,6 +33,7 @@
   <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></symbol>
   <symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></symbol>
   <symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="i-pc" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
 </svg>
 <header class="bar">
   <span class="chip" aria-label="Caezen Home">Caezen Home</span>
@@ -111,6 +112,10 @@
     <label class="fld"><span>Keywords</span>
       <input class="inp" id="pf-kw" type="text" placeholder="comma, separated" autocomplete="off">
       <small>chat titles containing these words land here</small></label>
+    <div class="fld" id="pf-share-row" hidden>
+      <label class="dlg-check"><input type="checkbox" id="pf-share" checked> <span>Share with my other computers</span></label>
+      <small class="note" id="pf-share-note">Untick to keep this project, its sub-projects and their chats on this computer only.</small>
+    </div>
     <p class="err" id="pf-err" role="alert" hidden></p>
     <div class="dlg-actions">
       <button class="btn ghost" id="pf-cancel" type="button">Cancel</button>

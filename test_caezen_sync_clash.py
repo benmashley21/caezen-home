@@ -301,3 +301,22 @@ def test_two_computers_with_the_same_key_each_keep_their_own_and_stay_in_step(tm
     assert read(data_a, "projects.json")[1]["name"] == "Shared by B"
     assert syncer(data_b, repo, HOME_B, "DESKTOP", T4).check() == "same"
     assert "secret-2" in keys(data_b)
+
+
+def test_unticking_share_on_a_shared_project_exports_its_removal_without_renaming_it(tmp_path):
+    data_a, data_b, repo = a_and_b(tmp_path, secret_on_a=False)
+    rows = read(data_a, "projects.json")
+    rows[2]["local_only"] = True
+    write(data_a, "projects.json", rows)
+
+    assert syncer(data_a, repo, HOME_A, "LAPTOP-A", T2).export() is True
+    assert keys(data_a) == ["home", "shared", "secret", "secret-kid", "dotfiles"]  # the user's own keys are untouched
+    assert not (data_a / "backups").exists() or not list((data_a / "backups").glob("*-sync-keep-both"))
+    assert keys(sync_dir(repo)) == ["home", "shared", "dotfiles"]
+
+
+def test_a_keep_both_rename_queues_a_notice_so_the_page_reloads(tmp_path):
+    _, data_b, repo, b = clash_setup(tmp_path)
+    b._keep_both()
+    assert b.status()["notice"] == "Kept your project 'Secret' separate from LAPTOP-A's"
+    assert b.status()["notice"] is None

@@ -260,9 +260,6 @@ class CaezenSync(LiveSync):
             outcome = self.check()  # unchanged here: imported; changed here too: a conflict for the person to settle
             log.warning("not exporting: the synced copy is newer than this computer's last agreed state (%s)", outcome)
             return False
-        self._keep_both()
-        if self._clash:  # the rename failed: exporting would remove the other computer's project
-            return False
         payload = self._payload()
         if not payload or not self._differs(payload):
             self._adopt_fingerprint(payload)  # the copies agree: an old state without a fingerprint gets one now
@@ -338,6 +335,8 @@ class CaezenSync(LiveSync):
             self._warn_once("keep-both-failed", str(exc), f"could not keep this computer's local-only projects separate from the synced copy ({exc})")
             return
         self._clash = None
+        top = next(r for r in rows if r["key"] in mapping)
+        self._notice = f"Kept your project '{top.get('name')}' separate from {machine or 'the other computer'}'s"  # the page reloads on a notice
         for row in rows:
             if row["key"] in mapping:
                 self._warn_once("keep-both", row["key"], f"Kept this computer's project '{row.get('name')}' separate from "
@@ -410,9 +409,6 @@ class CaezenSync(LiveSync):
                 self._raise_conflict(machine)  # closed with changes here while the other computer saved too
                 return "conflict"
             return self._take_theirs(meta, machine, notify=notify)
-        self._keep_both()
-        if self._clash:
-            return "refused"
         payload = self._payload()  # local is newer: adopt its save time even when the tokenised text is unchanged
         if not payload:
             return "same"

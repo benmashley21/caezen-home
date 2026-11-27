@@ -31,7 +31,7 @@ const CZSyncNote = (() => {
         <button class="btn sm" type="button" data-sync="theirs">Use ${CZ.esc(who(conflict))}'s version</button>
         <button class="btn sm" type="button" data-sync="mine">Keep this laptop's</button>
       </div>`) : "") +
-      (clash ? warn(`A project called “${CZ.esc(clash.name)}” is on both computers but only shared from ${CZ.esc(who(clash))}. Rename this computer's one or tick Share on it. Nothing is shared until then.`) : "");
+      (clash ? warn(`A project called “${CZ.esc(clash.name)}” is on both computers (shared from ${CZ.esc(who(clash))}) and couldn't be kept separate automatically. Tick Share on this computer's one to choose a single version. Nothing is shared until then.`) : "");
   }
 
   async function refresh() {

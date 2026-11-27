@@ -214,3 +214,37 @@ def find_clash(incoming: dict, local: dict):
         if isinstance(target, str) and target in hidden:
             return names.get(target, target)
     return None
+
+
+def clashing_keys(incoming: dict, local: dict) -> set:
+    """This computer's local-only project keys that the incoming files also use: as a row key, as a row's parent, or as
+    an assignment target."""
+    hidden = local_only_keys(local.get(PROJECTS))
+    if not hidden:
+        return set()
+    found = set()
+    rows = incoming.get(PROJECTS)
+    for r in rows if isinstance(rows, list) else ():
+        found.update(k for k in (_key(r), _parent(r)) if k in hidden)
+    assign = incoming.get(ASSIGN)
+    found.update(t for t in (assign.values() if isinstance(assign, dict) else ()) if isinstance(t, str) and t in hidden)
+    return found
+
+
+def free_key(key: str, taken: set) -> str:
+    """key-2, key-3, ... the first not in taken."""
+    n = 2
+    while f"{key}-{n}" in taken:
+        n += 1
+    return f"{key}-{n}"
+
+
+def rename_keys(local: dict, mapping: dict) -> dict:
+    """The local files with project keys renamed (old -> new): each row's key and parent, and the assignment targets."""
+    out = dict(local)
+    if isinstance(local.get(PROJECTS), list):
+        out[PROJECTS] = [{**r, **{f: mapping[r[f]] for f in ("key", "parent") if isinstance(r.get(f), str) and r[f] in mapping}}
+                         if isinstance(r, dict) else r for r in local[PROJECTS]]
+    if isinstance(local.get(ASSIGN), dict):
+        out[ASSIGN] = {k: mapping.get(v, v) if isinstance(v, str) else v for k, v in local[ASSIGN].items()}
+    return out

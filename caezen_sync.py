@@ -29,7 +29,7 @@ from pathlib import Path
 from caezen_alerts import load_settings
 from caezen_projects import AUTO_FOLDER_NAME, custom_folder, folder_configured, memory_apps_override
 from caezen_sync_live import LiveSync, fingerprint
-from caezen_sync_scope import CHAT_CACHE, find_clash, merge_local_only, shared_view
+from caezen_sync_scope import CHAT_CACHE, clashing_keys, find_clash, free_key, merge_local_only, rename_keys, shared_view
 
 log = logging.getLogger("caezen_sync")
 SYNC_FOLDER = "_caezen-home"
@@ -260,6 +260,9 @@ class CaezenSync(LiveSync):
             outcome = self.check()  # unchanged here: imported; changed here too: a conflict for the person to settle
             log.warning("not exporting: the synced copy is newer than this computer's last agreed state (%s)", outcome)
             return False
+        self._keep_both()
+        if self._clash:  # the rename failed: exporting would remove the other computer's project
+            return False
         payload = self._payload()
         if not payload or not self._differs(payload):
             self._adopt_fingerprint(payload)  # the copies agree: an old state without a fingerprint gets one now
@@ -300,6 +303,82 @@ class CaezenSync(LiveSync):
             obj = _map_paths(obj, tokenise, self.home, self.apps)
         return _encode(obj)
 
+    # ----- keeping both: a clash between the synced copy and this computer's local-only projects -----
+
+    def _read_incoming(self) -> dict:
+        found = {}
+        for name in FILES:
+            try:
+                found[name] = json.loads((self.sync_dir / name).read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                pass
+        return found
+
+    def _keep_both(self) -> None:
+        """Before the synced copy is read in any way: when it uses a key (as a project, a parent or an assignment target)
+        that one of this computer's local-only projects has, rename that local project's key to a free one, so
+        neither side can remove the other's. Only local-only data changes, so the shared fingerprint does not. If the
+        rename cannot be written, the clash is flagged instead (self._clash) and importing or keeping this side is refused."""
+        incoming, local = self._read_incoming(), self._read_local()
+        clashing = clashing_keys(incoming, local)
+        if not clashing:
+            self._clash = None
+            return
+        machine = str((self._read_meta() or {}).get("machine") or "")
+        rows = [r for r in local["projects.json"] if isinstance(r, dict) and isinstance(r.get("key"), str)]
+        taken = {r["key"] for r in rows} | {r.get("key") for r in incoming.get("projects.json", ()) if isinstance(r, dict)}
+        mapping = {}
+        for row in rows:
+            if row["key"] in clashing:
+                mapping[row["key"]] = free_key(row["key"], taken | set(mapping.values()))
+        try:
+            self._apply_rename(local, mapping)
+        except OSError as exc:
+            self._clash = {"name": find_clash(incoming, local) or next(iter(clashing)), "machine": machine}
+            self._warn_once("keep-both-failed", str(exc), f"could not keep this computer's local-only projects separate from the synced copy ({exc})")
+            return
+        self._clash = None
+        for row in rows:
+            if row["key"] in mapping:
+                self._warn_once("keep-both", row["key"], f"Kept this computer's project '{row.get('name')}' separate from "
+                                f"{machine or 'the other computer'}'s by renaming its id to {mapping[row['key']]}")
+        if self.on_import:
+            try:
+                self.on_import(machine)  # the app forgets what it loaded
+            except Exception:
+                log.exception("sync: could not reload after keeping projects separate")
+
+    def _apply_rename(self, local: dict, mapping: dict) -> None:
+        """Writes the renamed projects.json and assign.json, and the folded-projects list in ui-state files, after a
+        backup; puts the originals back if a write fails."""
+        renamed = rename_keys(local, mapping)
+        texts = {name: _encode(renamed[name]) for name in ("projects.json", "assign.json") if name in renamed and renamed[name] != local.get(name)}
+        for path in self.data_dir.glob("ui-state*.json"):
+            try:
+                state = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(state, dict) and isinstance(state.get("collapsed"), list):
+                    state["collapsed"] = [mapping.get(k, k) if isinstance(k, str) else k for k in state["collapsed"]]
+                    texts[path.name] = _encode(state)
+            except (OSError, ValueError):
+                continue
+        backup = _free_dir(self.data_dir / "backups" / f"{self._clock():%Y%m%d-%H%M%S}-sync-keep-both")
+        backup.mkdir(parents=True)
+        for name in texts:
+            if (self.data_dir / name).exists():
+                (backup / name).write_bytes((self.data_dir / name).read_bytes())
+        done = []
+        try:
+            for name, text in texts.items():
+                _write_atomic(self.data_dir / name, text)
+                done.append(name)
+        except OSError:
+            for name in done:
+                try:
+                    _write_atomic(self.data_dir / name, (backup / name).read_text(encoding="utf-8"))
+                except OSError:
+                    log.exception("could not put %s back after a failed rename", name)
+            raise
+
     # ----- reconcile: newer wins -----
 
     def reconcile(self, notify: bool = False) -> str:
@@ -324,12 +403,16 @@ class CaezenSync(LiveSync):
                 self._adopt_fingerprint(payload)
             return "same"
         if local_at is None or synced_at > local_at:
+            self._keep_both()
             machine = str(meta.get("machine") or "")
             has_data = any((self.sync_dir / name).exists() for name in FILES)  # a meta file alone has nothing to clash with
             if has_data and self._local_changed(self._payload()):  # no state at all counts too, unless it is only the fresh-install seed
                 self._raise_conflict(machine)  # closed with changes here while the other computer saved too
                 return "conflict"
             return self._take_theirs(meta, machine, notify=notify)
+        self._keep_both()
+        if self._clash:
+            return "refused"
         payload = self._payload()  # local is newer: adopt its save time even when the tokenised text is unchanged
         if not payload:
             return "same"

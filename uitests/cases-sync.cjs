@@ -61,7 +61,7 @@ const cases = [
     await refresh(page);
     const b = await banner(page);
     ok(b.shown, "no banner");
-    ok(b.text.includes("A project called “Secret” is on both computers but only shared from LAPTOP-A. Rename this computer's one or tick Share on it."), `text: ${b.text}`);
+    ok(b.text.includes("A project called “Secret” is on both computers (shared from LAPTOP-A) and couldn't be kept separate automatically. Tick Share on this computer's one to choose a single version."), `text: ${b.text}`);
     same(b.buttons, [], "buttons");
     await refresh(page);
     ok((await banner(page)).shown, "the note went away on its own");

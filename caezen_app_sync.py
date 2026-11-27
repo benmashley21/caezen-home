@@ -35,7 +35,7 @@ class SyncActions:
         if outcome in ("refused", "skipped"):  # the conflict stays; the page shows this and keeps its banner
             clash = getattr(sync, "_clash", None)
             why = ("Sync is paused." if outcome == "skipped" else
-                   f"Nothing was changed: the project '{clash['name']}' is on both computers. Rename this computer's one or tick Share on it." if clash
+                   f"Nothing was changed: the project '{clash['name']}' is on both computers and couldn't be kept separate automatically. Tick Share on this computer's one to choose a single version." if clash
                    else "The synced copy couldn't be read, so nothing was changed.")
             return {"ok": False, "message": why, "outcome": outcome}
         return {"ok": True, "message": "", "outcome": outcome}

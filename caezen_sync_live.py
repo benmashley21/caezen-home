@@ -108,6 +108,7 @@ class LiveSync:
             return "same"
         meta = self._read_meta()
         machine = str(meta.get("machine") or "")
+        self._keep_both()
         if self._local_changed(self._payload()):
             self._raise_conflict(machine)
             return "conflict"
@@ -144,6 +145,9 @@ class LiveSync:
             if not meta:  # the synced copy vanished or became unreadable: nothing to choose between
                 self._conflict = None
                 return "same"
+            self._keep_both()
+            if choice == "mine" and self._clash:  # their project would be removed: refuse until it is settled
+                return "refused"
             if choice == "theirs":
                 return self._take_theirs(meta, str(meta.get("machine") or ""))
             payload = self._payload()

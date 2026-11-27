@@ -4,6 +4,7 @@ Nothing here touches the UI. Loaders take an injectable `run` so tests can fake 
 """
 import json
 import os
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field

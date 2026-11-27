@@ -267,6 +267,9 @@ class Alerts:
     def _tick_usage(self) -> None:
         windows = self._usage_windows()
         with self._lock:
+            if not windows:  # nothing to show (usage fetching off, or no reading yet): old marks must not count when it returns
+                self._usage, self._usage_toasts, self._toast_levels = UsageWatch(), UsageWatch(), None
+                return
             if self._usage.observe(windows):
                 self._usage_at = self._now()
             levels = USAGE_LEVELS[self.settings()["usage_alerts"]]  # read live: a change applies at the next poll

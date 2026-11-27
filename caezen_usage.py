@@ -38,6 +38,7 @@ RETRY_STATUSES = (429, 503)  # the endpoint is asking for less traffic
 STALE_MS = 30 * 60 * 1000  # a reading older than this is dimmed on the page
 TIMEOUT_SECONDS = 15
 SIGN_IN_MESSAGE = "Sign in to Claude Code to see usage"
+OFF_MESSAGE = "Usage fetching is off"
 EXPIRED_MESSAGE = "Claude Code needs to refresh its sign-in — open Claude Code"
 LABELS = {
     "five_hour": "Session (5h)",
@@ -272,7 +273,8 @@ class UsageMonitor:
     """Holds the last usage reading and refreshes it. Refreshes never overlap; reads never wait on the network."""
 
     def __init__(self, *, read_token=read_access_token, fetch=fetch_usage, now_ms=None, interval=POLL_SECONDS,
-                 feed=None):
+                 feed=None, switch=lambda: True):
+        self._switch = switch  # the usage_fetch setting, read live: False means nothing is read or asked
         self._read_token = read_token
         self._fetch = fetch
         self._now = now_ms or (lambda: int(time.time() * 1000))
@@ -290,10 +292,26 @@ class UsageMonitor:
         self._thread = None
         self._stop = threading.Event()
 
+    def _enabled(self) -> bool:
+        try:
+            return bool(self._switch())
+        except Exception:
+            return True  # an unreadable setting is the default: on
+
+    def _go_quiet(self) -> None:
+        """Usage fetching is off: forget the reading, so nothing stale shows or alerts, and be due the moment it is on."""
+        self._record("off", OFF_MESSAGE, good=None)
+        with self._state_lock:
+            self._next_poll = 0
+
     def refresh(self, manual: bool = False) -> str:
         """Asks the endpoint once. A manual refresh inside a Retry-After window asks nothing and returns the notice
         "Claude asked to wait N min"; otherwise the notice is "" and a request was made. While the feed is fresh
-        nothing is asked: the notice says the status line is supplying the figures."""
+        nothing is asked: the notice says the status line is supplying the figures. With usage_fetch off, nothing is
+        read or asked: the notice (for a manual refresh) says it is off."""
+        if not self._enabled():
+            self._go_quiet()
+            return OFF_MESSAGE if manual else ""
         self._adopt_feed()
         if self._feed_fresh():
             return FEED_NOTICE if manual else ""
@@ -332,6 +350,9 @@ class UsageMonitor:
     def tick(self) -> None:
         """One step of the background loop: adopt a changed feed, and ask the endpoint only when the feed is not fresh
         and the endpoint may be asked again."""
+        if not self._enabled():
+            self._go_quiet()
+            return
         self._adopt_feed()
         with self._state_lock:
             due = self._now() >= self._next_poll

@@ -83,7 +83,8 @@
   // The words for a snapshot with no usable figures (or a sign-in prompt).
   function stateTextOf(s) {
     const hasReading = !!s.updated_at;
-    return s.status === "signin" ? "Sign in to Claude Code to see usage"
+    return s.status === "off" ? "Usage fetching is off"
+      : s.status === "signin" ? "Sign in to Claude Code to see usage"
       : s.status === "unavailable" && !hasReading ? "Usage unavailable" : s.status === "checking" ? "Checking usage…" : "";
   }
 

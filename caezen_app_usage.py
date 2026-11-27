@@ -8,6 +8,9 @@ from caezen_model_mix import WINDOWS, window_bounds
 
 
 class UsageActions:
+    def _usage_fetch_on(self) -> bool:
+        return self._alert_settings().get("usage_fetch", True) is not False  # the setting, read live: no restart to change it
+
     def usage(self) -> dict:
         snap = self._usage.snapshot()
         snap["alert_at"] = self._alerts.usage_alert_at() if self._alerts is not None else 0  # the page pulses on a change

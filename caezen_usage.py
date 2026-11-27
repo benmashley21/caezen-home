@@ -305,11 +305,12 @@ class UsageMonitor:
             self._next_poll, self._feed_at = 0, None
             self._failures, self._retry_until, self._wait = 0, 0, self._interval
 
-    def refresh(self, manual: bool = False) -> str:
+    def refresh(self, manual: bool = False, if_due: bool = False) -> str:
         """Asks the endpoint once. A manual refresh inside a Retry-After window asks nothing and returns the notice
         "Claude asked to wait N min"; otherwise the notice is "" and a request was made. While the feed is fresh
         nothing is asked: the notice says the status line is supplying the figures. With usage_fetch off, nothing is
-        read or asked, and there is no notice."""
+        read or asked, and there is no notice. if_due (the background tick) asks nothing when another thread has polled
+        since the tick saw the poll was due."""
         if not self._enabled():
             self._go_quiet()
             return ""  # the banner already says it is off
@@ -321,6 +322,9 @@ class UsageMonitor:
             if minutes:
                 return f"Claude asked to wait {minutes} min"
         with self._poll_lock:
+            with self._state_lock:
+                if if_due and self._now() < self._next_poll:
+                    return ""  # another thread polled while this one waited for the lock
             tokens = []  # every token read this time, so a message can be scrubbed of them
             now = self._now()
             try:
@@ -360,7 +364,7 @@ class UsageMonitor:
         with self._state_lock:
             due = self._now() >= self._next_poll
         if due and not self._feed_fresh():
-            self.refresh()
+            self.refresh(if_due=True)
 
     def _adopt_feed(self) -> None:
         """Takes a feed reading that is newer than the reading held. An older feed never replaces a newer reading."""

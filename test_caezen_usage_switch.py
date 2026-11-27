@@ -130,25 +130,52 @@ def test_off_then_on_starts_clean():
     assert (m._failures, m._retry_until, m._wait, m._feed_at) == (0, 0, m._interval, None)
 
 
-def test_with_a_saved_false_and_alerts_not_yet_running_launch_reads_nothing(tmp_path, monkeypatch):
-    import caezen_app_alerts
+def _launch_api(tmp_path, monkeypatch, saved_value):
+    """An Api before its alerts are up, whose saved settings.json holds usage_fetch=saved_value, with a recording
+    token reader and a network that fails the test."""
+    import caezen_app_usage
     from caezen_app import Api
     from caezen_data import Snapshot
 
     saved = tmp_path / "settings.json"
-    saved.write_text(json.dumps({"usage_fetch": False}), encoding="utf-8")
-    monkeypatch.setattr(caezen_app_alerts, "SETTINGS_FILE", saved)
+    saved.write_text(json.dumps({"usage_fetch": saved_value}), encoding="utf-8")
+    monkeypatch.setattr(caezen_app_usage, "SETTINGS_FILE", saved)  # the name the switch reads, not the one it was copied from
 
-    def boom(*a, **k):
-        raise AssertionError("credentials or network touched")
+    def no_network(*a, **k):
+        raise AssertionError("network touched")
 
+    monkeypatch.setattr(caezen_usage._OPENER, "open", no_network)
     api = Api(snapshot_loader=lambda: Snapshot(chats=[], live={}, errors=[]), projects_loader=lambda: [], home_dir=tmp_path)
-    monkeypatch.setattr(caezen_usage.Path, "read_text", boom, raising=False)
-    monkeypatch.setattr(caezen_usage._OPENER, "open", boom)
+    reads = []
+    api._usage._read_token = lambda: reads.append(1) or "tok"
+    api._usage._fetch = lambda token: (200, dict(BODY))
     assert api._alerts is None
+    return api, reads
+
+
+def test_with_a_saved_false_and_alerts_not_yet_running_launch_reads_nothing(tmp_path, monkeypatch):
+    api, reads = _launch_api(tmp_path, monkeypatch, False)
+    assert api._usage_fetch_on() is False
     api._usage.refresh()
     api._usage.tick()
-    assert api._usage.snapshot()["status"] == "off"
+    assert reads == [] and api._usage.snapshot()["status"] == "off"
+
+
+def test_with_a_saved_true_and_alerts_not_yet_running_launch_fetches(tmp_path, monkeypatch):
+    api, reads = _launch_api(tmp_path, monkeypatch, True)
+    assert api._usage_fetch_on() is True
+    api._usage.refresh()
+    assert reads == [1] and api._usage.snapshot()["status"] == "ok"
+
+
+def test_a_background_refresh_inside_the_wait_asks_nothing_so_a_nudge_and_the_tick_cannot_both_fetch():
+    calls = []
+    m = _monitor(lambda: True, calls)
+    m.refresh()
+    m.refresh(if_due=True)  # what a tick that saw the poll due, then lost the lock race, does
+    assert calls == ["read", "fetch"]
+    m.refresh(manual=True)
+    assert calls == ["read", "fetch", "read", "fetch"]
 
 
 def test_an_empty_gap_makes_the_next_real_reading_a_baseline_and_a_later_crossing_toasts(tmp_path):

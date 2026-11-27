@@ -299,7 +299,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         result = self._run(action, *args)
         if self._sync is not None and result.get("ok"):
             try:
-                self._sync.export()  # every successful action may have saved one of the shared files
+                with self._lock:  # the Api lock before the sync's own, as in the timer
+                    self._sync.export()  # every successful action may have saved one of the shared files
             except Exception:
                 log.exception("could not share Caezen Home data")
         return result

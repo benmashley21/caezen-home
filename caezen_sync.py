@@ -125,6 +125,7 @@ class CaezenSync(LiveSync):
         self._configured = configured  # True, False or a function returning one; None means always configured
         self._apps = apps  # this machine's projects folder: a path, a function returning one, or None for automatic
         self._live_init()
+        self._warned = set()  # warnings already logged, so a standing problem is not repeated every minute
 
     @property
     def apps(self):
@@ -145,6 +146,7 @@ class CaezenSync(LiveSync):
 
     def _skip_paused(self) -> None:
         self._reconcile_pending = True
+        self._conflict = None  # nothing is shared while paused, so no stale conflict note
         if not self._paused_logged:
             log.info("Caezen Home data is not shared: no Projects folder is chosen on this computer")
             self._paused_logged = True
@@ -157,6 +159,13 @@ class CaezenSync(LiveSync):
     def _stamp(self) -> str:
         return self._clock().astimezone(timezone.utc).isoformat(timespec="seconds")
 
+    def _warn_once(self, *key_and_message) -> None:
+        """Logs a warning the first time this exact condition is seen: the last item is the message, the rest the key."""
+        *key, message = key_and_message
+        if tuple(key) not in self._warned:
+            self._warned.add(tuple(key))
+            log.warning("%s", message)
+
     # ----- reading -----
 
     def _read_local(self) -> dict:
@@ -168,7 +177,7 @@ class CaezenSync(LiveSync):
             try:
                 found[name] = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
-                log.warning("not sharing %s: it could not be read (%s)", name, exc)
+                self._warn_once("local", name, str(exc), f"not sharing {name}: it could not be read ({exc})")
         return found
 
     def _read_meta(self):
@@ -180,7 +189,7 @@ class CaezenSync(LiveSync):
             _parse_time(meta.get("saved_at"))
             return meta
         except (OSError, ValueError, AttributeError) as exc:
-            log.warning("the synced copy's %s could not be read (%s)", META, exc)
+            self._warn_once("meta", str(exc), f"the synced copy's {META} could not be read ({exc})")
             return {}
 
     def _local_state(self):
@@ -228,6 +237,7 @@ class CaezenSync(LiveSync):
             return False
         payload = self._payload()
         if not payload or not self._differs(payload):
+            self._adopt_fingerprint(payload)  # the copies agree: an old state without a fingerprint gets one now
             return False
         self._write_synced(payload, self._stamp())
         return True
@@ -266,8 +276,9 @@ class CaezenSync(LiveSync):
 
     # ----- reconcile: newer wins -----
 
-    def reconcile(self) -> str:
-        """Compares the two copies and imports or exports. Returns imported, exported, same, refused or skipped (no repo, or no Projects folder chosen)."""
+    def reconcile(self, notify: bool = False) -> str:
+        """Compares the two copies and imports or exports. Returns imported, exported, same, conflict (a newer synced
+        copy and changes here too: nothing is written), refused or skipped (no repo, or no Projects folder chosen)."""
         if not self.enabled:
             self._skip_missing_repo()
             return "skipped"
@@ -282,9 +293,14 @@ class CaezenSync(LiveSync):
         synced_at = _parse_time(meta["saved_at"])
         local_at = self._local_state_time()
         if local_at is not None and local_at == synced_at:
+            self._adopt_fingerprint(self._payload())
             return "same"
         if local_at is None or synced_at > local_at:
-            return self._import(meta)
+            machine = str(meta.get("machine") or "")
+            if local_at is not None and self._local_changed(self._payload()):
+                self._raise_conflict(machine)  # closed with changes here while the other computer saved too
+                return "conflict"
+            return self._take_theirs(meta, machine, notify=notify)
         payload = self._payload()  # local is newer: adopt its save time even when the tokenised text is unchanged
         if not payload:
             return "same"
@@ -300,7 +316,7 @@ class CaezenSync(LiveSync):
             try:
                 incoming[name] = json.loads(path.read_text(encoding="utf-8"))
             except (OSError, ValueError) as exc:
-                log.warning("import refused: the synced %s could not be read (%s)", name, exc)
+                self._warn_once("import", name, str(exc), f"import refused: the synced {name} could not be read ({exc})")
                 return "refused"
         if not incoming:
             return "same"

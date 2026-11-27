@@ -97,3 +97,51 @@ def test_resolve_goes_to_the_sync_and_rejects_nonsense():
     assert api.sync_resolve("x")["ok"] is False
     assert sync.resolved == ["theirs"]
     assert make(None).sync_resolve("mine")["ok"] is False
+
+
+def test_the_first_check_runs_at_once_not_after_the_interval():
+    sync = FakeSync()
+    api = make(sync)
+    hit = threading.Event()
+    sync.check = lambda: hit.set() or "same"
+    api._start_sync_watch(interval=3600)
+    assert hit.wait(5)
+    api._shutdown()
+
+
+def test_checks_and_resolves_run_under_the_api_lock():
+    sync = FakeSync()
+    api = make(sync)
+    held = []
+
+    def others_blocked():
+        got = []
+        t = threading.Thread(target=lambda: got.append(api._lock.acquire(blocking=False)))
+        t.start()
+        t.join()
+        if got[0]:
+            api._lock.release()
+        return not got[0]
+
+    sync.check = lambda: held.append(("check", others_blocked())) or "same"
+    sync.resolve = lambda choice: held.append(("resolve", others_blocked())) or "imported"
+    sync.export = lambda: held.append(("export", others_blocked())) or False
+    api._start_sync_watch(interval=3600)
+    for _ in range(500):
+        if held:
+            break
+        threading.Event().wait(0.01)
+    api._shutdown()
+    api.sync_resolve("theirs")
+    api.term_list()
+    assert [name for name, _ in held] == ["check", "resolve", "export"]
+    assert all(blocked for _, blocked in held)
+
+
+def test_a_refused_or_skipped_resolve_is_reported_as_a_failure_with_a_message():
+    sync = FakeSync()
+    api = make(sync)
+    for outcome in ("refused", "skipped"):
+        sync.resolve = lambda choice, o=outcome: o
+        r = api.sync_resolve("theirs")
+        assert r["ok"] is False and r["message"]

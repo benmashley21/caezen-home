@@ -27,10 +27,14 @@ class SyncActions:
         if sync is None or choice not in ("theirs", "mine"):
             return {"ok": False, "message": "Nothing to settle."}
         try:
-            outcome = sync.resolve(choice)
+            with self._lock:  # the Api lock before the sync's own, the same order as the timer and every action
+                outcome = sync.resolve(choice)
         except Exception:
             log.exception("could not settle the sync conflict")
             return {"ok": False, "message": "Couldn't settle the sync conflict."}
+        if outcome in ("refused", "skipped"):  # the conflict stays; the page shows this and keeps its banner
+            why = "Sync is paused." if outcome == "skipped" else "The synced copy couldn't be read, so nothing was changed."
+            return {"ok": False, "message": why, "outcome": outcome}
         return {"ok": True, "message": "", "outcome": outcome}
 
     def _sync_imported(self, machine: str = "") -> None:
@@ -49,11 +53,14 @@ class SyncActions:
         stop = self._sync_stop = threading.Event()
 
         def loop():
-            while not stop.wait(interval):
+            while True:  # the first look is at once, then every interval
                 try:
-                    sync.check()
+                    with self._lock:  # the Api lock before the sync's own; on_import reloads under it (an RLock)
+                        sync.check()
                 except Exception:
                     log.exception("live sync check failed")
+                if stop.wait(interval):
+                    return
 
         threading.Thread(target=loop, name="caezen-sync-watch", daemon=True).start()
 

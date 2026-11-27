@@ -4,6 +4,7 @@ Machine A saves; machine B (the one under test) agrees with it, then A saves aga
 """
 import json
 import os
+from pathlib import Path
 from datetime import datetime, timezone
 
 from test_caezen_sync import (
@@ -210,3 +211,126 @@ def test_the_fingerprint_is_recorded_at_export_and_import(tmp_path):
     data_a, data_b, _ = two_machines(tmp_path)
     prints = [json.loads((d / LOCAL_STATE).read_text(encoding="utf-8")).get("fingerprint") for d in (data_a, data_b)]
     assert prints[0] and prints[0] == prints[1]
+
+
+# ----- review fixes -----
+
+
+def test_a_refused_import_keeps_the_conflict(tmp_path):
+    data_a, data_b, repo = two_machines(tmp_path)
+    a_saves(data_a, repo)
+    rename(data_b, "Edited on B")
+    b = syncer(data_b, repo, HOME_B, "DESKTOP", T3)
+    b.check()
+    (sync_dir(repo) / "projects.json").write_text("{broken", encoding="utf-8")
+
+    assert b.resolve("theirs") == "refused"
+
+    assert b.status()["conflict"] == {"machine": "LAPTOP-A"}
+    assert names(data_b) == "Edited on B"
+
+
+def test_pausing_or_losing_the_repo_clears_a_stale_conflict(tmp_path):
+    data_a, data_b, repo = two_machines(tmp_path)
+    a_saves(data_a, repo)
+    rename(data_b, "Edited on B")
+    b = syncer(data_b, repo, HOME_B, "DESKTOP", T3)
+    b.check()
+    b._configured = False
+
+    assert b.check() == "skipped"
+    assert b.status()["conflict"] is None
+
+
+def test_the_same_warning_is_logged_once_not_every_check(tmp_path, caplog):
+    data_a, data_b, repo = two_machines(tmp_path)
+    (sync_dir(repo) / "meta.json").write_text("{not json", encoding="utf-8")
+    b = syncer(data_b, repo, HOME_B, "DESKTOP", T3)
+    with caplog.at_level("WARNING", logger="caezen_sync"):
+        for _ in range(3):
+            b.check()
+    assert len([r for r in caplog.records if "could not be read" in r.getMessage()]) == 1
+
+
+def test_a_check_after_the_projects_folder_is_chosen_runs_the_pending_reconcile(tmp_path):
+    repo = make_repo(tmp_path)
+    data_a, data_b = tmp_path / "a", tmp_path / "b"
+    write_local(data_a, APPS_A, HOME_A)
+    syncer(data_a, repo, HOME_A, "LAPTOP-A", T1).export()
+    write_local(data_b, APPS_A, HOME_B)
+    b = syncer(data_b, repo, HOME_B, "DESKTOP", T3)
+    b._configured = False
+    assert b.reconcile() == "skipped"
+    b._configured = True
+
+    assert b.check() == "imported"
+
+
+def test_an_untouched_default_projects_file_counts_as_unchanged(tmp_path):
+    from caezen_data import ensure_data_dir
+
+    data_a, _, repo = two_machines(tmp_path)
+    data_c = tmp_path / "c"
+    ensure_data_dir(data_c, Path(HOME_B))
+    c = syncer(data_c, repo, HOME_B, "DESKTOP", T3)
+
+    assert c.check() == "imported"
+
+
+def test_start_up_during_a_conflict_keeps_local_data_and_raises_it(tmp_path):
+    data_a, data_b, repo = two_machines(tmp_path)
+    a_saves(data_a, repo)
+    rename(data_b, "Edited on B")
+    restarted = syncer(data_b, repo, HOME_B, "DESKTOP", T3)
+
+    assert restarted.reconcile() == "conflict"
+
+    assert names(data_b) == "Edited on B"
+    assert restarted.status()["conflict"] == {"machine": "LAPTOP-A"}
+    assert not list((data_b / "backups").glob("*-sync-import"))
+
+
+def test_start_up_with_unchanged_local_data_still_imports(tmp_path):
+    data_a, data_b, repo = two_machines(tmp_path)
+    a_saves(data_a, repo)
+    assert syncer(data_b, repo, HOME_B, "DESKTOP", T3).reconcile() == "imported"
+
+
+def test_an_old_state_gains_a_fingerprint_when_the_copies_agree(tmp_path):
+    data_a, data_b, repo = two_machines(tmp_path)
+    drop_fingerprint(data_b)
+    b = syncer(data_b, repo, HOME_B, "DESKTOP", T3)
+    assert b.reconcile() == "same"
+    assert json.loads((data_b / LOCAL_STATE).read_text(encoding="utf-8")).get("fingerprint")
+
+    (data_b / "projects.json").write_text((data_b / "projects.json").read_text(encoding="utf-8"), encoding="utf-8")
+    later = (data_b / LOCAL_STATE).stat().st_mtime + 10
+    os.utime(data_b / "projects.json", (later, later))  # touched, same content
+    a_saves(data_a, repo)
+
+    assert b.check() == "imported"
+
+
+def test_export_with_no_difference_also_adds_the_fingerprint(tmp_path):
+    _, data_b, repo = two_machines(tmp_path)
+    drop_fingerprint(data_b)
+    assert syncer(data_b, repo, HOME_B, "DESKTOP", T3).export() is False
+    assert json.loads((data_b / LOCAL_STATE).read_text(encoding="utf-8")).get("fingerprint")
+
+
+def test_keep_mine_stamps_after_the_synced_copy_even_with_a_slow_clock_and_the_other_laptop_imports_it(tmp_path):
+    data_a, data_b, repo = two_machines(tmp_path)
+    a_saves(data_a, repo)  # synced saved_at is T2
+    rename(data_b, "Edited on B")
+    slow = datetime(2026, 11, 1, 12, 0, tzinfo=timezone.utc)  # B's clock is behind
+    b = syncer(data_b, repo, HOME_B, "DESKTOP", slow)
+    b.check()
+
+    assert b.resolve("mine") == "exported"
+
+    meta = json.loads((sync_dir(repo) / "meta.json").read_text(encoding="utf-8"))
+    assert meta["saved_at"] == "2026-11-02T09:00:01+00:00"
+    a = syncer(data_a, repo, HOME_A, "LAPTOP-A", T3)
+    assert a.check() == "imported"
+    assert names(data_a) == "Edited on B"
+    assert a.status()["conflict"] is None

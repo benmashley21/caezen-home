@@ -7,6 +7,7 @@ const fakeApp = (page, status) => page.evaluate((s) => {
   window.__sync = s; window.__resolved = []; window.__polls = 0;
   window.pywebview = { api: new Proxy({}, { get: (_, name) => async (arg) => {
     if (name === "sync_status") { const r = window.__sync; if (r.notice) window.__sync = { ...r, notice: null }; return r; }
+    if (name === "sync_resolve" && window.__fail) { return { ok: false, message: "The synced copy couldn't be read, so nothing was changed." }; }
     if (name === "sync_resolve") { window.__resolved.push(arg); window.__sync = { conflict: null, notice: null }; return { ok: true, message: "" }; }
     if (name === "poll_data") { window.__polls += 1; return null; }
     return null;
@@ -54,6 +55,14 @@ const cases = [
     same(await toast(page), "Updated with changes from LAPTOP-A", "toast");
     await page.waitForFunction(() => window.__polls >= 1);
     same((await banner(page)).shown, false, "banner shown");
+  } },
+  { name: "sync note: a refused choice shows the reason and keeps the banner", async run({ page }) {
+    await fakeApp(page, { conflict: { machine: "DESKTOP-B" }, notice: null });
+    await page.evaluate(() => { window.__fail = true; });
+    await refresh(page);
+    await page.click('#syncbanner [data-sync="theirs"]');
+    await page.waitForFunction(() => document.getElementById("toast").textContent.includes("nothing was changed"));
+    ok((await banner(page)).shown, "the banner went away although nothing was settled");
   } },
 ];
 

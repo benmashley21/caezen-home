@@ -12,7 +12,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Callable
 
-from caezen_data import CLAUDE_PROJECTS, DATA_DIR, PROJECTS_FILE
+from caezen_data import CLAUDE_PROJECTS, DATA_DIR, PROJECTS_FILE, claude_command
 from caezen_move_paths import rename_path
 from caezen_projects import CLAUDE_CONFIG, GIT_QUIET, memory_apps_override, projects_folder
 
@@ -40,7 +40,7 @@ class MoveRoots:
 
 
 def claude_agent_rows() -> list:
-    done = subprocess.run(["claude", "agents", "--json"], capture_output=True, text=True,
+    done = subprocess.run([claude_command(), "agents", "--json"], capture_output=True, text=True,
                           encoding="utf-8", errors="replace", timeout=30, check=False,
                           stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if done.returncode != 0:

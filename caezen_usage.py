@@ -296,22 +296,23 @@ class UsageMonitor:
         try:
             return bool(self._switch())
         except Exception:
-            return True  # an unreadable setting is the default: on
+            return False  # a privacy switch fails closed: an unreadable setting means off
 
     def _go_quiet(self) -> None:
-        """Usage fetching is off: forget the reading, so nothing stale shows or alerts, and be due the moment it is on."""
-        self._record("off", OFF_MESSAGE, good=None)
+        """Usage fetching is off: forget the reading, so nothing stale shows or alerts, and start clean when it is on."""
         with self._state_lock:
-            self._next_poll = 0
+            self._status, self._message, self._good = "off", OFF_MESSAGE, None
+            self._next_poll, self._feed_at = 0, None
+            self._failures, self._retry_until, self._wait = 0, 0, self._interval
 
     def refresh(self, manual: bool = False) -> str:
         """Asks the endpoint once. A manual refresh inside a Retry-After window asks nothing and returns the notice
         "Claude asked to wait N min"; otherwise the notice is "" and a request was made. While the feed is fresh
         nothing is asked: the notice says the status line is supplying the figures. With usage_fetch off, nothing is
-        read or asked: the notice (for a manual refresh) says it is off."""
+        read or asked, and there is no notice."""
         if not self._enabled():
             self._go_quiet()
-            return OFF_MESSAGE if manual else ""
+            return ""  # the banner already says it is off
         self._adopt_feed()
         if self._feed_fresh():
             return FEED_NOTICE if manual else ""
@@ -345,6 +346,8 @@ class UsageMonitor:
                 self._record("ok", "", good=(windows, self._now(), SOURCE_ENDPOINT))
             with self._state_lock:
                 self._next_poll = self._now() + max(self._interval, self._wait) * 1000
+            if not self._enabled():  # switched off while the request was out: keep nothing from it
+                self._go_quiet()
         return ""
 
     def tick(self) -> None:
@@ -410,6 +413,8 @@ class UsageMonitor:
         tokens.append(token)
         status, body = self._fetch(token)
         if status in AUTH_REFUSED:
+            if not self._enabled():
+                raise UsageUnavailable("usage fetching is off")
             token = self._read_token()  # Claude Code refreshes the file; take the new token, once
             tokens.append(token)
             status, body = self._fetch(token)

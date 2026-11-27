@@ -96,7 +96,7 @@
     const w = hasReading ? worst(s) : null;
     const stale = !!(w && (s.stale || s.status !== "ok"));
     const figures = w ? w.label + (stale ? " (out of date)" : "") : s.status === "ok" && hasReading ? "Usage: no limits reported" : "";
-    const level = s.status === "signin" ? "signin" : w ? w.level : s.status === "checking" ? "checking" : "unavailable";
+    const level = s.status === "signin" ? "signin" : s.status === "off" ? "off" : w ? w.level : s.status === "checking" ? "checking" : "unavailable";
     return { level, pct: s.status === "signin" || !w ? 0 : w.pct, stale, label: [text, figures].filter(Boolean).join(". ") || "Usage" };
   }
 

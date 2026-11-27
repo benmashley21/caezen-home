@@ -2,6 +2,7 @@
 the focused terminal tab that is not toasted. The poll itself lives in caezen_alerts.Alerts; main() starts it.
 """
 import logging
+import threading
 from pathlib import Path
 
 from caezen_alerts import DEFAULT_SETTINGS, Alerts
@@ -46,6 +47,8 @@ class AlertActions:
         if self._variant and any(not entry(k)["variants"] for k in clean):
             return {"ok": False, "message": VARIANT_REASON, "settings": None}
         saved = self._alerts.save(clean)
+        if "usage_fetch" in clean:  # let the banner follow the switch now, not at the next background poll
+            threading.Thread(target=self._usage.tick, name="caezen-usage-nudge", daemon=True).start()
         return {"ok": True, "message": "Saved", "settings": saved}
 
     def _dismiss_need(self, sid: str) -> dict:

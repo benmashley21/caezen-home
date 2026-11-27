@@ -62,8 +62,8 @@ def test_off_reads_no_credentials_and_sends_no_request(monkeypatch):
     assert snap["message"] == "Usage fetching is off"
 
 
-def test_a_manual_refresh_while_off_says_so():
-    assert _monitor(lambda: False, []).refresh(manual=True) == "Usage fetching is off"
+def test_a_manual_refresh_while_off_gives_no_notice_the_banner_says_it():
+    assert _monitor(lambda: False, []).refresh(manual=True) == ""
 
 
 def test_off_drops_an_earlier_reading_and_on_again_fetches_at_once_without_a_restart():
@@ -82,13 +82,113 @@ def test_off_drops_an_earlier_reading_and_on_again_fetches_at_once_without_a_res
     assert calls[n:] == ["read", "fetch"] and m.snapshot()["status"] == "ok"
 
 
-def test_a_broken_switch_counts_as_on():
+def test_a_broken_switch_counts_as_off():
     def bad():
         raise OSError("settings unreadable")
 
     calls = []
-    _monitor(bad, calls).refresh()
-    assert calls == ["read", "fetch"]
+    m = _monitor(bad, calls)
+    m.refresh()
+    assert calls == [] and m.snapshot()["status"] == "off"
+
+
+def test_a_poll_in_flight_when_the_switch_goes_off_records_nothing():
+    on = [True]
+
+    def fetch(token):
+        on[0] = False  # switched off while the request is out
+        return 200, dict(BODY)
+
+    m = UsageMonitor(read_token=lambda: "tok", fetch=fetch, now_ms=lambda: NOW, switch=lambda: on[0])
+    m.refresh()
+    assert m.snapshot()["status"] == "off" and m.snapshot()["windows"] == []
+
+
+def test_no_second_token_read_after_a_refused_one_if_switched_off_meanwhile():
+    on, reads = [True], []
+
+    def read():
+        reads.append(1)
+        return "tok"
+
+    def fetch(token):
+        on[0] = False
+        return 401, None
+
+    m = UsageMonitor(read_token=read, fetch=fetch, now_ms=lambda: NOW, switch=lambda: on[0])
+    m.refresh()
+    assert len(reads) == 1 and m.snapshot()["status"] == "off"
+
+
+def test_off_then_on_starts_clean():
+    on = [True]
+    m = UsageMonitor(read_token=lambda: "tok", fetch=lambda t: (500, None), now_ms=lambda: NOW, switch=lambda: on[0])
+    m.refresh()
+    assert m._failures == 1 and m._wait != m._interval
+    on[0] = False
+    m.tick()
+    assert (m._failures, m._retry_until, m._wait, m._feed_at) == (0, 0, m._interval, None)
+
+
+def test_with_a_saved_false_and_alerts_not_yet_running_launch_reads_nothing(tmp_path, monkeypatch):
+    import caezen_app_alerts
+    from caezen_app import Api
+    from caezen_data import Snapshot
+
+    saved = tmp_path / "settings.json"
+    saved.write_text(json.dumps({"usage_fetch": False}), encoding="utf-8")
+    monkeypatch.setattr(caezen_app_alerts, "SETTINGS_FILE", saved)
+
+    def boom(*a, **k):
+        raise AssertionError("credentials or network touched")
+
+    api = Api(snapshot_loader=lambda: Snapshot(chats=[], live={}, errors=[]), projects_loader=lambda: [], home_dir=tmp_path)
+    monkeypatch.setattr(caezen_usage.Path, "read_text", boom, raising=False)
+    monkeypatch.setattr(caezen_usage._OPENER, "open", boom)
+    assert api._alerts is None
+    api._usage.refresh()
+    api._usage.tick()
+    assert api._usage.snapshot()["status"] == "off"
+
+
+def test_an_empty_gap_makes_the_next_real_reading_a_baseline_and_a_later_crossing_toasts(tmp_path):
+    settings = tmp_path / "s.json"
+    settings.write_text(json.dumps({"usage_alerts": "90"}), encoding="utf-8")
+
+    def win(util, reset="x"):
+        return [{"key": "five_hour", "resets_at": reset, "utilization": util, "label": "Session"}]
+
+    shown, toasts = [win(10.0)], []
+    alerts = caezen_alerts.Alerts(load_live=lambda: (None, {}, None), usage_windows=lambda: shown[0], titles=lambda: {},
+                                  notify=lambda t, b: toasts.append(t), settings_path=settings,
+                                  focused_chat=lambda: None, now_ms=lambda: NOW)
+    alerts.tick()
+    shown[0] = []
+    alerts.tick()
+    shown[0] = win(95.0)
+    alerts.tick()
+    assert toasts == []
+    shown[0] = win(96.0, "y")  # the bar reset and crossed again
+    alerts.tick()
+    assert len(toasts) == 1
+
+
+def test_saving_the_switch_nudges_the_monitor(tmp_path):
+    import threading
+    from caezen_app import Api
+    from caezen_data import Snapshot
+
+    ticked = threading.Event()
+
+    class Spy(UsageMonitor):
+        def tick(self):
+            ticked.set()
+
+    api = Api(snapshot_loader=lambda: Snapshot(chats=[], live={}, errors=[]), projects_loader=lambda: [],
+              home_dir=tmp_path, usage_monitor=Spy())
+    api._start_alerts(lambda t, b: None, load_live=lambda: (None, {}, None), settings_path=tmp_path / "s.json", start=False)
+    assert api.set_setting("usage_fetch", False)["ok"] is True
+    assert ticked.wait(2)
 
 
 def test_alerts_do_not_fire_from_old_data_when_fetching_comes_back_on(tmp_path):
@@ -115,7 +215,7 @@ def test_the_app_hands_the_monitor_the_saved_setting(tmp_path):
 
     api = Api(snapshot_loader=lambda: Snapshot(chats=[], live={}, errors=[]), projects_loader=lambda: [], home_dir=tmp_path)
     state = {"usage_fetch": False}
-    api._alert_settings = lambda: dict(state)
+    api._alerts = type("A", (), {"settings": staticmethod(lambda: dict(state))})()
     assert api._usage._enabled() is False
     state["usage_fetch"] = True
     assert api._usage._enabled() is True

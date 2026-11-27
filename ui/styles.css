@@ -142,8 +142,9 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
   .ubtn[data-level="hot"] { --ring-c: var(--red) }
   .ubtn::before { content: ""; width: 16px; height: 16px; border-radius: 50%; background: conic-gradient(var(--ring-c) 0 calc(var(--pct, 0) * 1%), var(--line) 0); -webkit-mask: radial-gradient(circle, transparent 4px, #000 5px); mask: radial-gradient(circle, transparent 4px, #000 5px) }
   .ubtn[data-stale]::before { opacity: .55 }
-  .ubtn[data-level="checking"]::before, .ubtn[data-level="signin"]::before, .ubtn[data-level="unavailable"]::before { box-sizing: border-box; display: grid; place-items: center; border: 2px dashed var(--ink-3); background: none; -webkit-mask: none; mask: none; color: var(--ink-3); font: 700 9px/1 var(--f-ui) }
+  .ubtn[data-level="checking"]::before, .ubtn[data-level="signin"]::before, .ubtn[data-level="unavailable"]::before, .ubtn[data-level="off"]::before { box-sizing: border-box; display: grid; place-items: center; border: 2px dashed var(--ink-3); background: none; -webkit-mask: none; mask: none; color: var(--ink-3); font: 700 9px/1 var(--f-ui) }
   .ubtn[data-level="checking"]::before { content: "?" }
+  .ubtn[data-level="off"]::before { content: "–" }
   .ubtn[data-level="signin"]::before, .ubtn[data-level="unavailable"]::before { content: "!" }
   .chip { font-size: 0; gap: 0; padding-right: 0 }
 }

@@ -4,12 +4,17 @@ usage() only reads the last reading, so the page never waits on the network. The
 and the Refresh button (usage_refresh) are what call the endpoint. model_mix scans the transcripts when asked; the
 bridge runs each call on its own thread, so the page stays responsive while it works.
 """
+from caezen_alerts import load_settings
+from caezen_app_alerts import SETTINGS_FILE
 from caezen_model_mix import WINDOWS, window_bounds
 
 
 class UsageActions:
     def _usage_fetch_on(self) -> bool:
-        return self._alert_settings().get("usage_fetch", True) is not False  # the setting, read live: no restart to change it
+        """The usage_fetch setting, read live. Before the alerts are up (launch) the saved file is read directly, so a
+        saved "off" holds from the very first poll."""
+        settings = self._alert_settings() if self._alerts is not None else load_settings(SETTINGS_FILE)
+        return settings.get("usage_fetch", True) is not False
 
     def usage(self) -> dict:
         snap = self._usage.snapshot()

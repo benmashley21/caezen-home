@@ -32,6 +32,7 @@ from caezen_app_startup import StartupActions
 from caezen_app_tasks import TaskActions
 from caezen_app_ui_state import UiStateActions
 from caezen_app_update import UpdateActions
+from caezen_app_sync import SyncActions
 from caezen_app_usage import UsageActions
 from caezen_chat_name import clean_chat_name, cmd_safe, name_args, ps_command
 from caezen_chats import ChatError, chat_rows, load_state
@@ -89,7 +90,7 @@ def _close_allowed(api: "Api") -> bool:
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
           ChatActions, AgentActions, AgentWriteActions, AlertActions, TaskActions, RelocateActions, FormatActions,
-          OpenTabActions, SettingsActions, UiStateActions, UpdateActions):
+          OpenTabActions, SettingsActions, UiStateActions, UpdateActions, SyncActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = None, folder_picker=None,
@@ -286,6 +287,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def _shutdown(self) -> None:  # underscore: pywebview would publish a public name to JS
         """Called when the window closes: ends every terminal and stops the socket server."""
         self._usage.stop()
+        self._stop_sync_watch()
         if self._alerts is not None:
             self._alerts.stop()
         if self._terms is not None:
@@ -297,7 +299,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         result = self._run(action, *args)
         if self._sync is not None and result.get("ok"):
             try:
-                self._sync.export()  # every successful action may have saved one of the shared files
+                with self._lock:  # the Api lock before the sync's own, as in the timer
+                    self._sync.export()  # every successful action may have saved one of the shared files
             except Exception:
                 log.exception("could not share Caezen Home data")
         return result

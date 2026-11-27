@@ -2,3 +2,7 @@
 #updbanner { flex: none; padding: 8px 12px 0; background: var(--surface) }
 #updbanner[hidden] { display: none }
 #updbanner .fmt { align-items: center }
+/* The live-sync conflict banner (syncnote.js) sits in the same place and look as the update banner. */
+#syncbanner { flex: none; padding: 8px 12px 0; background: var(--surface) }
+#syncbanner[hidden] { display: none }
+#syncbanner .fmt { align-items: center }

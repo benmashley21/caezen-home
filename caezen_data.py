@@ -4,7 +4,6 @@ Nothing here touches the UI. Loaders take an injectable `run` so tests can fake 
 """
 import json
 import os
-import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -125,12 +124,19 @@ class Grouping:
     other: list  # EVERYTHING ELSE: misc Groups, always present
 
 
-def ensure_data_dir(data_dir: Path = DATA_DIR, example: Path = PROJECTS_EXAMPLE) -> None:
-    """Creates the data folder. On first run, seeds projects.json from the example; never overwrites it."""
+def default_projects(home: Path = None) -> list:
+    """What a fresh install starts with: only the Misc bucket (every chat that fits no project), on the home folder.
+    projects.example.json shows the file format with sample projects; it is documentation and is never copied."""
+    return [{"key": "misc", "name": "Misc", "sub": "ad-hoc chats", "path": str(home if home is not None else Path.home()),
+             "color": "#8a94a6", "keywords": [], "misc": True}]
+
+
+def ensure_data_dir(data_dir: Path = DATA_DIR, home: Path = None) -> None:
+    """Creates the data folder. On first run, writes a projects.json with just Misc; never touches an existing one."""
     data_dir.mkdir(parents=True, exist_ok=True)
     target = data_dir / PROJECTS_FILE.name
     if not target.exists():
-        shutil.copyfile(example, target)
+        target.write_text(json.dumps(default_projects(home), indent=2) + "\n", encoding="utf-8")
 
 
 def load_projects(path: Path = PROJECTS_FILE) -> list:

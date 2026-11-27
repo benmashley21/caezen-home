@@ -6,7 +6,7 @@
   const esc = CZ.esc;
   const PRESETS = ["#0062cc", "#5b96ad", "#3fa58a", "#3d8bfd", "#c9a24a", "#d2645a", "#b07cc6", "#8b7fe0", "#58a6a0", "#8a94a6"];
   const HEX = /^#[0-9a-f]{6}$/i;
-  const DEFAULT_LOCATION = "C:\\Users\\Jane Smith\\ExampleCloud\\ExampleCloud - Documents\\Studio\\Apps"; // = APPS_ROOT in caezen_projects.py
+  const defaultLocation = () => CZ.getData().projects_folder || "";  // the Projects folder setting, as the app resolves it
   const FORBIDDEN = /[<>:"/\\|?*\x00-\x1f]/g;
   const RESERVED = /^(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])$/i;
   const norm = (p) => String(p || "").replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
@@ -177,11 +177,11 @@
   // A group with a folder starts in its parent's folder (Apps at top level) until the user picks a location.
   function groupLocation() {
     const parent = CZ.getData().projects.find((p) => p.key === $("pf-parent").value);
-    return parent && parent.path ? parent.path : DEFAULT_LOCATION;
+    return parent && parent.path ? parent.path : defaultLocation();
   }
 
   function syncLocation() {
-    if (!locTouched) $("pf-loc").value = mode === "group-folder" ? groupLocation() : DEFAULT_LOCATION;
+    if (!locTouched) $("pf-loc").value = mode === "group-folder" ? groupLocation() : defaultLocation();
     updatePreview();
   }
 
@@ -244,7 +244,7 @@
     $("pf-name").value = opts.name || "";
     $("pf-path").value = opts.path || "";
     $("pf-kw").value = (opts.keywords || []).join(", ");
-    $("pf-loc").value = DEFAULT_LOCATION;
+    $("pf-loc").value = defaultLocation();
     $("pf-fname").value = "";
     folderTouched = false;
     gitInfo = null;

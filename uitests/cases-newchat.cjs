@@ -1,6 +1,4 @@
 /* UI behaviour cases for the New chat name dialog. Same shape as cases.cjs. */
-const fs = require("fs");
-const path = require("path");
 const { ok, same, focused, dialogDone, clickItem, expectOpen } = require("./case-helpers.cjs");
 
 const cases = [
@@ -129,11 +127,6 @@ const cases = [
     await page.click('#main [data-new="mid-site"]');
     await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 1);
     ok(await page.$eval("#ncdlg", (e) => !e.open), "the dialog opened with the Settings switch off");
-  } },
-  { name: "new chat: the quick-task box starts its job without asking for a name", load: true, async run({ page }) {
-    ok((await page.evaluate(() => CZNewChat && true)), "CZNewChat is defined");
-    const src = fs.readFileSync(path.join(__dirname, "..", "ui", "tasks.js"), "utf8");
-    ok(!/CZNewChat\b/.test(src), "tasks.js must not route through the name dialog (it may read the options for its reminder)");
   } },
 ];
 

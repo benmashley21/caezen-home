@@ -32,6 +32,7 @@ from caezen_app_startup import StartupActions
 from caezen_app_tasks import TaskActions
 from caezen_app_ui_state import UiStateActions
 from caezen_app_update import UpdateActions
+from caezen_app_sync import SyncActions
 from caezen_app_usage import UsageActions
 from caezen_chat_name import clean_chat_name, cmd_safe, name_args, ps_command
 from caezen_chats import ChatError, chat_rows, load_state
@@ -54,8 +55,7 @@ from caezen_health import HealthCache
 from caezen_launch import args_for, effective_options, launch_args
 from caezen_memory import claude_md, has_claude_md, load, memory_dir_for_project, summarise
 from caezen_model_mix import ModelMix
-from caezen_projects import APPS_ROOT, ProjectError, ProjectStore
-from caezen_projects import suggestions as find_suggestions
+from caezen_projects import ProjectError, ProjectStore, folder_configured, projects_folder
 from caezen_startup import Startup
 from caezen_ui_state import UiState, path_for
 from caezen_tasks import GROUP_MESSAGE
@@ -90,10 +90,10 @@ def _close_allowed(api: "Api") -> bool:
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
           ChatActions, AgentActions, AgentWriteActions, AlertActions, TaskActions, RelocateActions, FormatActions,
-          OpenTabActions, SettingsActions, UiStateActions, UpdateActions):
+          OpenTabActions, SettingsActions, UiStateActions, UpdateActions, SyncActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
-                 store: ProjectStore = None, apps_root: Path = APPS_ROOT, folder_picker=None,
+                 store: ProjectStore = None, apps_root: Path = None, folder_picker=None,
                  terms: TermManager = None, term_server=None, claude_path: str = None,
                  memory_root: Path = CLAUDE_PROJECTS, home_dir: Path = None, git: GitCache = None, browser=None,
                  move_roots=None, usage_monitor: UsageMonitor = None, mix: ModelMix = None,
@@ -108,7 +108,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._spawn = spawn
         self._now = now_ms
         self._store = store
-        self._apps_root = apps_root
+        self._apps_root_fixed = apps_root  # None: follow the Projects folder setting, live. Tests pass a temp folder.
         self._folder_picker = folder_picker  # callable(start_dir) -> list of paths, or None
         self._terms = terms
         self._term_server = term_server  # has .port and .token once started
@@ -130,6 +130,16 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._startup = startup or Startup()  # the Startup shortcut; a session with none cannot change it
         self._variant = variant  # "" for the main window; the page hides what a variant leaves out
         self._ui_state = UiState(ui_state_path or path_for(DATA_DIR, variant))  # folded projects, usage meter style
+
+    def _folder_known(self) -> bool:
+        """A Projects folder is chosen (an injected one counts), or %USERPROFILE%\\Projects exists."""
+        return self._apps_root_fixed is not None or folder_configured(self._alert_settings(), self._home)
+
+    @property
+    def _apps_root(self) -> Path:
+        if self._apps_root_fixed is not None:
+            return Path(self._apps_root_fixed)
+        return projects_folder(self._alert_settings(), self._home)
 
     # ----- data -----
 
@@ -202,7 +212,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
 
     def _empty(self, message: str) -> dict:
         return {"ok": False, "message": message, "projects": [], "chats": [], "live": {},
-                "suggestions": [], "needs": [], "now": self._now(), "variant": self._variant, "scan_failed": True}
+                "suggestions": [], "projects_folder": str(self._apps_root), "needs": [], "now": self._now(), "variant": self._variant, "scan_failed": True}
 
     def _payload(self, projects: list, snap: Snapshot) -> dict:
         overrides, err = load_overrides(self._assign_path)
@@ -211,6 +221,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         state, state_err = load_state(self._chat_state_path)
         if state_err:
             log.warning("%s", state_err)
+        apps_root = self._apps_root
         chats = chat_rows(snap.chats, projects, overrides, state, snap.jobs)
         live = {sid: {"id": s.short_id, "status": s.status} for sid, s in snap.live.items()}
         memory = {p.key: self._memory_stats(p) for p in projects}
@@ -221,7 +232,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
                           "health": self._health_facts(p), "agent_count": self._agent_count(p)} for p in projects],
             "chats": chats,
             "live": live,
-            "suggestions": find_suggestions(self._apps_root, projects),
+            "suggestions": self._suggestion_rows(projects),
+            "projects_folder": str(apps_root),  # the default location for a new project or group
             "needs": self._needs(),
             "now": self._now(),
             "variant": self._variant,
@@ -275,6 +287,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def _shutdown(self) -> None:  # underscore: pywebview would publish a public name to JS
         """Called when the window closes: ends every terminal and stops the socket server."""
         self._usage.stop()
+        self._stop_sync_watch()
         if self._alerts is not None:
             self._alerts.stop()
         if self._terms is not None:
@@ -286,7 +299,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         result = self._run(action, *args)
         if self._sync is not None and result.get("ok"):
             try:
-                self._sync.export()  # every successful action may have saved one of the shared files
+                with self._lock:  # the Api lock before the sync's own, as in the timer
+                    self._sync.export()  # every successful action may have saved one of the shared files
             except Exception:
                 log.exception("could not share Caezen Home data")
         return result

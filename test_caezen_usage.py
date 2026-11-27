@@ -90,7 +90,7 @@ def test_unknown_or_non_numeric_utilization_is_ignored():
 
 
 LIVE_ENDPOINT = {"five_hour": {"utilization": 24.0, "resets_at": None}, "seven_day": {"utilization": 15.0, "resets_at": None},
-                 "extra_usage": {"utilization": 0.0}}  # the endpoint's reply on the user's machine
+                 "extra_usage": {"utilization": 0.0}}  # a typical reply from the endpoint
 
 
 def test_the_live_endpoint_shape_reads_as_percentages():

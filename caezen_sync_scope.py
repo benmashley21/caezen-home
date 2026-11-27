@@ -172,3 +172,45 @@ def merge_local_only(incoming: dict, local: dict, cache_path, warn) -> dict:
         private = _local_only_chats(local, hidden, cache_path)
         out[CHAT_STATE] = {**incoming[CHAT_STATE], **{k: v for k, v in local[CHAT_STATE].items() if k in private}}
     return out
+
+
+SHARE_FIRST = "Tick or untick “Share with my other computers” first: this would change whether the project is shared."
+
+
+def sharing_changes(rows, key: str, new_parent: str, local_only=None) -> bool:
+    """True when moving project `key` under new_parent ("" for the top level), with its own flag set to local_only when
+    that is True or False (else left as it is), would change whether it is kept on this computer."""
+    if not isinstance(rows, list):
+        return False
+    trial = [dict(r) if isinstance(r, dict) else r for r in rows]
+    target = next((r for r in trial if _key(r) == key), None)
+    if target is None:
+        return False
+    before = key in local_only_keys(rows)
+    if new_parent:
+        target["parent"] = new_parent
+    else:
+        target.pop("parent", None)
+    if local_only is True:
+        target["local_only"] = True
+    elif local_only is False:
+        target.pop("local_only", None)
+    return (key in local_only_keys(trial)) != before
+
+
+def find_clash(incoming: dict, local: dict):
+    """The name of a project in the incoming files that collides with a local-only project here (same key, inside one,
+    or an assignment to one), else None. Taking such a copy would leave this computer to export a removal of it."""
+    hidden = local_only_keys(local.get(PROJECTS))
+    if not hidden:
+        return None
+    names = {_key(r): str(r.get("name") or _key(r)) for r in local.get(PROJECTS) if _key(r)}
+    rows = incoming.get(PROJECTS)
+    for r in rows if isinstance(rows, list) else ():
+        if _key(r) in hidden or _parent(r) in hidden:
+            return str(r.get("name") or _key(r))
+    assign = incoming.get(ASSIGN)
+    for target in assign.values() if isinstance(assign, dict) else ():
+        if isinstance(target, str) and target in hidden:
+            return names.get(target, target)
+    return None

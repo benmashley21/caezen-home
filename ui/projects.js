@@ -241,11 +241,12 @@
 
   // "Share with my other computers": offered when editing a top-level project. A sub-project shows it ticked or not as the
   // project above it says, greyed, because it follows that project. Misc is always shared, so it gets no box.
-  function layoutShare(own) {
+  function layoutShare(own, keep) {
     const above = CZ.getData().projects.find((x) => x.key === $("pf-parent").value);
     $("pf-share-row").hidden = !editKey || shareMisc;
     $("pf-share").disabled = !!above;
-    $("pf-share").checked = above ? !above.local_only : !own;
+    if (!keep) $("pf-share").checked = above ? !above.local_only : !own;
+    $("pf-share-warn").hidden = !!above || $("pf-share").checked || !!own || !editKey;  // unticking a project that was shared
     $("pf-share-note").textContent = above ? "A sub-project follows the project above it." : "Untick to keep this project, its sub-projects and their chats on this computer only.";
   }
   const shareField = () => (editKey && !shareMisc && !$("pf-share").disabled ? { local_only: !$("pf-share").checked } : {});
@@ -400,6 +401,7 @@
   $("pf-name").addEventListener("input", syncFolderName);
   $("pf-fname").addEventListener("input", () => { folderTouched = true; updatePreview(); });
   $("pf-loc").addEventListener("input", () => { locTouched = true; updatePreview(); });
+  $("pf-share").addEventListener("change", () => layoutShare(shareOwn, true));
   $("pf-parent").addEventListener("change", () => {
     layoutShare(shareOwn);
     syncLocation();
@@ -413,7 +415,7 @@
   CZ.projects = {
     openAdd: (opts) => openDialog(opts || {}),
     openEdit: (p) => openDialog({ key: p.key, name: p.name, path: p.path, color: p.color, keywords: p.keywords,
-      parent: p.parent, group: p.is_group, misc: p.misc, localOnly: p.local_only_own }),
+      parent: p.parent, group: p.is_group, misc: p.misc, localOnly: p.local_only }),  // effective: a sub-project moved to the top level keeps what it had
     openSuggestion,
     setArchived,
   };

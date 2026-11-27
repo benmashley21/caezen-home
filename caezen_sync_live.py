@@ -30,14 +30,17 @@ class LiveSync:
     def _live_init(self) -> None:
         self._live_lock = threading.RLock()
         self._conflict = None  # {"machine": ...} while both computers have changes
+        self._removed = 0  # projects the last import took out of this computer's list
         self._notice = None  # shown once, then cleared
+        self._clash = None  # {name, machine} while the synced copy clashes with a local-only project here: refused, shown until it clears
         self.on_import = None  # called with the other machine's name after a live import (the app reloads its data)
 
     def status(self) -> dict:
-        """{conflict, notice} for the page. The notice is handed out once."""
+        """{conflict, clash, notice} for the page. The notice is handed out once."""
         with self._live_lock:
             notice, self._notice = self._notice, None
-            return {"conflict": dict(self._conflict) if self._conflict else None, "notice": notice}
+            return {"conflict": dict(self._conflict) if self._conflict else None, "notice": notice,
+                    "clash": dict(self._clash) if self._clash else None}
 
     def _is_default_data(self) -> bool:
         """True when the only local data is the Misc-only projects.json a fresh install writes (ensure_data_dir), or an empty list."""
@@ -90,18 +93,18 @@ class LiveSync:
     def _check(self) -> str:
         if not self.enabled:
             self._skip_missing_repo()
-            self._conflict = None
+            self._conflict = self._clash = None
             return "skipped"
         if self.paused:
             self._skip_paused()
-            self._conflict = None
+            self._conflict = self._clash = None
             return "skipped"
         if self._reconcile_pending:  # the start-up reconcile never ran: do it now, as export would
             self._reconcile_pending = False
             log.info("sharing is back on; reconciling with the synced copy first")
             return self.reconcile(notify=True)
         if not self._synced_is_newer():
-            self._conflict = None
+            self._conflict = self._clash = None
             return "same"
         meta = self._read_meta()
         machine = str(meta.get("machine") or "")
@@ -113,10 +116,11 @@ class LiveSync:
     def _take_theirs(self, meta: dict, machine: str, notify: bool = False) -> str:
         outcome = self._import(meta)
         if outcome in ("imported", "same"):  # a refused import leaves the choice open
-            self._conflict = None
+            self._conflict = self._clash = None
         if outcome == "imported":
             if notify:
-                self._notice = f"Updated with changes from {machine or 'the other computer'}"
+                gone = f" ({self._removed} project{'' if self._removed == 1 else 's'} removed)" if self._removed else ""
+                self._notice = f"Updated with changes from {machine or 'the other computer'}{gone}"
             log.info("live sync: imported the copy saved by %s", machine or "the other computer")
             if self.on_import:
                 try:

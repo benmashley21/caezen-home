@@ -56,6 +56,19 @@ const cases = [
     await page.waitForFunction(() => window.__polls >= 1);
     same((await banner(page)).shown, false, "banner shown");
   } },
+  { name: "sync note: a clash with a local-only project shows a persistent note naming the project and the machine, with no buttons", async run({ page }) {
+    await fakeApp(page, { conflict: null, clash: { name: "Secret", machine: "LAPTOP-A" }, notice: null });
+    await refresh(page);
+    const b = await banner(page);
+    ok(b.shown, "no banner");
+    ok(b.text.includes("A project called “Secret” is on both computers but only shared from LAPTOP-A. Rename this computer's one or tick Share on it."), `text: ${b.text}`);
+    same(b.buttons, [], "buttons");
+    await refresh(page);
+    ok((await banner(page)).shown, "the note went away on its own");
+    await page.evaluate(() => { window.__sync = { conflict: null, clash: null, notice: null }; });
+    await refresh(page);
+    same((await banner(page)).shown, false, "cleared once the clash is gone");
+  } },
   { name: "sync note: a refused choice shows the reason and keeps the banner", async run({ page }) {
     await fakeApp(page, { conflict: { machine: "DESKTOP-B" }, notice: null });
     await page.evaluate(() => { window.__fail = true; });

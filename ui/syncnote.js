@@ -16,26 +16,28 @@ const CZSyncNote = (() => {
 
   const who = (c) => (c && c.machine) || "the other computer";
 
-  function paint(conflict) {
+  function paint(conflict, clash) {
     const host = $("syncbanner");
     if (!host) return;
-    const sig = conflict ? who(conflict) : "";
+    const sig = (conflict ? who(conflict) : "") + "|" + (clash ? `${clash.name}|${who(clash)}` : "");
     if (sig === painted) return;
     painted = sig;
-    host.hidden = !conflict;
-    host.innerHTML = conflict ? `<div class="fmt warn" role="alert">
+    host.hidden = !conflict && !clash;
+    const warn = (head, actions) => `<div class="fmt warn" role="alert">
       <svg class="i fmt-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-alert"/></svg>
-      <div class="fmt-body"><p class="fmt-head">Projects changed on ${CZ.esc(who(conflict))} while this laptop also has unsaved changes. Nothing is shared until you choose.</p></div>
-      <div class="fmt-actions">
+      <div class="fmt-body"><p class="fmt-head">${head}</p></div>${actions || ""}</div>`;
+    host.innerHTML = (conflict ? warn(`Projects changed on ${CZ.esc(who(conflict))} while this laptop also has unsaved changes. Nothing is shared until you choose.`,
+      `<div class="fmt-actions">
         <button class="btn sm" type="button" data-sync="theirs">Use ${CZ.esc(who(conflict))}'s version</button>
         <button class="btn sm" type="button" data-sync="mine">Keep this laptop's</button>
-      </div></div>` : "";
+      </div>`) : "") +
+      (clash ? warn(`A project called “${CZ.esc(clash.name)}” is on both computers but only shared from ${CZ.esc(who(clash))}. Rename this computer's one or tick Share on it. Nothing is shared until then.`) : "");
   }
 
   async function refresh() {
     let s = null;
     try { s = await fetchStatus(); } catch (e) { return; }
-    paint(s && s.conflict);
+    paint(s && s.conflict, s && s.clash);
     if (s && s.notice) {
       if (window.CZ && CZ.toast) CZ.toast(s.notice);
       if (CZ.live) CZ.live.pollNow({ queue: true });  // the app reloaded its data: show it

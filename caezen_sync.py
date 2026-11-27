@@ -29,7 +29,7 @@ from pathlib import Path
 from caezen_alerts import load_settings
 from caezen_projects import AUTO_FOLDER_NAME, custom_folder, folder_configured, memory_apps_override
 from caezen_sync_live import LiveSync, fingerprint
-from caezen_sync_scope import CHAT_CACHE, merge_local_only, shared_view
+from caezen_sync_scope import CHAT_CACHE, find_clash, merge_local_only, shared_view
 
 log = logging.getLogger("caezen_sync")
 SYNC_FOLDER = "_caezen-home"
@@ -351,8 +351,20 @@ class CaezenSync(LiveSync):
             return "same"
         if "projects.json" in incoming:
             incoming["projects.json"] = _map_paths(incoming["projects.json"], detokenise, self.home, self.apps)
+        local = self._read_local()
+        clash = find_clash(incoming, local)
+        if clash:  # importing would leave this computer to export a removal of the other one's project: refuse, say why
+            machine = str(meta.get("machine") or "")
+            self._clash = {"name": clash, "machine": machine}
+            self._warn_once("clash", clash, f"import refused: the synced project {clash!r} clashes with a local-only project on this "
+                            "computer; rename this computer's one or tick Share on it")
+            return "refused"
+        self._clash = None
         # this computer's local-only projects (and their assignments and chat state) are not in the synced copy: keep them
-        merged = merge_local_only(incoming, self._read_local(), self.data_dir / CHAT_CACHE, self._warn_once)
+        merged = merge_local_only(incoming, local, self.data_dir / CHAT_CACHE, self._warn_once)
+        old = {r.get("key") for r in local.get("projects.json") or () if isinstance(r, dict)} if isinstance(local.get("projects.json"), list) else set()
+        new = {r.get("key") for r in merged.get("projects.json") or () if isinstance(r, dict)} if isinstance(merged.get("projects.json"), list) else set()
+        self._removed = len(old - new)
         texts = {name: _encode(obj) for name, obj in merged.items()}
         existing = [name for name in FILES if (self.data_dir / name).exists()]
         if existing:

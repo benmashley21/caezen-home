@@ -14,6 +14,7 @@ import threading
 from pathlib import Path
 
 from caezen_data import PROJECTS_FILE, load_projects
+from caezen_sync_scope import SHARE_FIRST, sharing_changes
 from caezen_tree import TreeError, check_parent, descendants
 
 log = logging.getLogger("caezen_projects")
@@ -384,6 +385,8 @@ class ProjectStore:
                 if (row.get("parent") if parent is None else parent):
                     raise ProjectError("A sub-project follows the project above it. Change it there.")
             moved = parent is not None and parent != str(row.get("parent") or "")
+            if moved and sharing_changes(rows, key, parent, local_only):
+                raise ProjectError(SHARE_FIRST)
             row.update(cleaned)
             if local_only is not None:  # absent means shared, so turning it back on removes the field
                 if local_only:

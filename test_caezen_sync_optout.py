@@ -151,22 +151,6 @@ def test_a_local_only_block_with_no_anchor_goes_first_and_one_after_the_last_blo
     assert [r["key"] for r in out] == ["mine", "a", "a-kid", "mine2", "b", "new"]
 
 
-def test_a_clashing_key_keeps_the_local_row_and_logs_once(tmp_path, caplog):
-    repo = make_repo(tmp_path)
-    data_a, data_b = tmp_path / "a", tmp_path / "b"
-    seed(data_a, APPS_A, HOME_A, secret=False)  # A shares a project with the key "secret"
-    syncer(data_a, repo, HOME_A, "LAPTOP-A", T1).export()
-    seed(data_b, APPS_B, HOME_B, secret=True)  # B has its own local-only "secret"
-    b = syncer(data_b, repo, HOME_B, "DESKTOP", T3)
-    b._write_local_state(T1.isoformat(timespec="seconds"), "x", None)  # agreed earlier, so the copy is "newer" later
-    with caplog.at_level("WARNING", logger="caezen_sync"):
-        b._import(json.loads((sync_dir(repo) / "meta.json").read_text(encoding="utf-8")))
-        b._import(json.loads((sync_dir(repo) / "meta.json").read_text(encoding="utf-8")))
-    assert [r["name"] for r in read(data_b, "projects.json") if r["key"] == "secret"] == ["Secret"]
-    assert read(data_b, "projects.json")[[r["key"] for r in read(data_b, "projects.json")].index("secret")]["path"] == APPS_B + r"\Secret"
-    assert len([r for r in caplog.records if "key 'secret'," in r.getMessage()]) == 1
-
-
 def test_bad_incoming_or_local_data_is_left_alone():
     assert merge_local_only({"projects.json": "x"}, {"projects.json": [{"key": "a", "local_only": True}]}, None, lambda *a: None) == {"projects.json": "x"}
     assert merge_local_only({"projects.json": [{"key": "b"}]}, {"projects.json": "x"}, None, lambda *a: None) == {"projects.json": [{"key": "b"}]}

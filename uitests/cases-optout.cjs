@@ -49,6 +49,22 @@ const cases = [
     same(await railMark(page, "alpha-group"), 0, "marker gone");
     same(await railMark(page, "alpha-api"), 0, "sub-project marker gone");
   } },
+  { name: "opt-out: unticking Share on a project warns that the other computers will drop it; a local-only project does not", async run({ page }) {
+    await editFromPage(page, "mid-site");
+    ok(!(await page.isVisible("#pf-share-warn")), "no warning while ticked");
+    await page.uncheck("#pf-share");
+    ok((await page.textContent("#pf-share-warn")).includes("it will be removed from their lists (their folders and chats are left alone)"), "warning text");
+    ok(await page.isVisible("#pf-share-warn"), "warning shown after unticking");
+    await page.check("#pf-share");
+    ok(!(await page.isVisible("#pf-share-warn")), "gone when ticked again");
+    await page.uncheck("#pf-share");
+    await page.click("#pf-save");
+    await page.waitForSelector("#pdlg:not([open])", { state: "attached" });
+    await page.click("[data-projactions]");
+    await clickItem(page, "Edit");
+    await page.waitForSelector("#pdlg[open]");
+    ok(!(await page.isVisible("#pf-share-warn")), "already local-only: nothing to warn about");
+  } },
   { name: "opt-out: a sub-project's box is greyed and follows the project above it", async run({ page }) {
     await editFromPage(page, "alpha-api");
     ok(await page.isDisabled("#pf-share"), "disabled on a sub-project");

@@ -13,6 +13,7 @@ folder under home is assumed.
 
 On start the newer copy wins. A newer synced copy is imported after the local files are backed up to
 backups/<stamp>-sync-import/. Nothing is ever deleted. Without a claude-memory folder this does nothing.
+While the app runs, check() (see caezen_sync_live) picks up a copy the other computer saved since.
 """
 import json
 import logging
@@ -23,6 +24,7 @@ from pathlib import Path
 
 from caezen_alerts import load_settings
 from caezen_projects import AUTO_FOLDER_NAME, custom_folder, folder_configured, memory_apps_override
+from caezen_sync_live import LiveSync, fingerprint
 
 log = logging.getLogger("caezen_sync")
 SYNC_FOLDER = "_caezen-home"
@@ -108,7 +110,7 @@ def _free_dir(path: Path) -> Path:
     return candidate
 
 
-class CaezenSync:
+class CaezenSync(LiveSync):
     def __init__(self, data_dir: Path, repo_dir: Path, sync_dir: Path = None, home=None, machine: str = None,
                  clock=None, apps=None, configured=None):
         self.data_dir = Path(data_dir)
@@ -122,6 +124,7 @@ class CaezenSync:
         self._reconcile_pending = False  # a reconcile was skipped while paused: run it before the next export
         self._configured = configured  # True, False or a function returning one; None means always configured
         self._apps = apps  # this machine's projects folder: a path, a function returning one, or None for automatic
+        self._live_init()
 
     @property
     def apps(self):
@@ -180,22 +183,35 @@ class CaezenSync:
             log.warning("the synced copy's %s could not be read (%s)", META, exc)
             return {}
 
-    def _local_state_time(self):
-        path = self.data_dir / LOCAL_STATE
-        if not path.exists():
-            return None
+    def _local_state(self):
+        """The agreed-state file as a dict, or None when it is missing or unreadable."""
         try:
-            return _parse_time(json.loads(path.read_text(encoding="utf-8")).get("saved_at"))
-        except (OSError, ValueError, AttributeError):
+            state = json.loads((self.data_dir / LOCAL_STATE).read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        return state if isinstance(state, dict) else None
+
+    def _local_state_time(self):
+        try:
+            return _parse_time((self._local_state() or {}).get("saved_at"))
+        except ValueError:
             return None
 
-    def _write_local_state(self, saved_at: str, machine: str) -> None:
-        _write_atomic(self.data_dir / LOCAL_STATE, _encode({"saved_at": saved_at, "machine": machine}))
+    def _write_local_state(self, saved_at: str, machine: str, payload: dict = None) -> None:
+        """Records the agreed state: its save time, who saved it and a fingerprint of the tokenised local data then."""
+        state = {"saved_at": saved_at, "machine": machine}
+        if payload:
+            state["fingerprint"] = fingerprint(payload)
+        _write_atomic(self.data_dir / LOCAL_STATE, _encode(state))
 
     # ----- export: local to synced -----
 
     def export(self) -> bool:
         """Writes the tokenised copy when local data differs from it. Returns True if anything was written."""
+        with self._live_lock:  # the background check may be importing at the same moment
+            return self._export()
+
+    def _export(self) -> bool:
         if not self.enabled:
             self._skip_missing_repo()
             return False
@@ -207,7 +223,8 @@ class CaezenSync:
             log.info("a Projects folder is chosen now; reconciling with the synced copy first")
             self.reconcile()
         if self._synced_is_newer():
-            log.warning("not exporting: the synced copy is newer than this computer's last agreed state")
+            outcome = self.check()  # unchanged here: imported; changed here too: a conflict for the person to settle
+            log.warning("not exporting: the synced copy is newer than this computer's last agreed state (%s)", outcome)
             return False
         payload = self._payload()
         if not payload or not self._differs(payload):
@@ -240,7 +257,7 @@ class CaezenSync:
         for name, text in payload.items():
             _write_atomic(self.sync_dir / name, text)
         _write_atomic(self.sync_dir / META, _encode({"saved_at": saved_at, "machine": self.machine}))
-        self._write_local_state(saved_at, self.machine)
+        self._write_local_state(saved_at, self.machine, payload)
 
     def _to_synced(self, name: str, obj) -> str:
         if name == "projects.json":
@@ -301,7 +318,7 @@ class CaezenSync:
             log.info("backed up local Caezen Home data to %s before importing", backup)
         for name, text in texts.items():
             _write_atomic(self.data_dir / name, text)
-        self._write_local_state(meta["saved_at"], str(meta.get("machine", "")))
+        self._write_local_state(meta["saved_at"], str(meta.get("machine", "")), self._payload())
         return "imported"
 
 

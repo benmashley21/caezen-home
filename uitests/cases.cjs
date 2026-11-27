@@ -190,7 +190,7 @@ const own = [
     const names = new Map();
     for (const f of fs.readdirSync(ui).filter((f) => f.endsWith(".js")))
       for (const m of stripNonCode(fs.readFileSync(path.join(ui, f), "utf8")).matchAll(/\b(CZ[A-Z][A-Za-z]*)\b/g)) if (!names.has(m[1])) names.set(m[1], f);
-    for (const must of ["CZ", "CZMenus", "CZSort", "CZRail", "CZAlerts", "CZSearch", "CZTasks", "CZAgentForm"]) if (!names.has(must)) names.set(must, "(required list)");
+    for (const must of ["CZ", "CZMenus", "CZSort", "CZRail", "CZAlerts", "CZSearch", "CZAgentForm"]) if (!names.has(must)) names.set(must, "(required list)");
     const bad = await page.evaluate((list) => list.filter((n) => {
       try { const v = (0, eval)(n); return !v || typeof v !== "object" || !Object.keys(v).length; } catch (e) { return true; }
     }), [...names.keys()]);
@@ -315,4 +315,4 @@ const own = [
   } },
 ];
 
-module.exports = [...own, ...require("./cases-settings.cjs"), ...require("./cases-newchat.cjs"), ...require("./cases-launch.cjs"), ...require("./cases-levels.cjs"), ...require("./cases-prefs.cjs"), ...require("./cases-refresh.cjs"), ...require("./cases-scan-retry.cjs"), ...require("./cases-move.cjs"), ...require("./cases-railchats.cjs")];
+module.exports = [...own, ...require("./cases-settings.cjs"), ...require("./cases-newchat.cjs"), ...require("./cases-launch.cjs"), ...require("./cases-levels.cjs"), ...require("./cases-prefs.cjs"), ...require("./cases-refresh.cjs"), ...require("./cases-scan-retry.cjs"), ...require("./cases-move.cjs"), ...require("./cases-railchats.cjs"), ...require("./cases-sync.cjs")];

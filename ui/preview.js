@@ -3,7 +3,7 @@
    in Python. Loaded before app.js; app.js calls these only when there is no app. */
 const CZPreview = (() => {
   // Preview only: sample repo facts, so the Git lines show without the app.
-  const SAMPLE_GIT = { is_repo: true, toplevel: "(preview)", branch: "main", host: "github.com", owner: "benmashley21", repo: "sample-repo", web_url: "https://github.com/benmashley21/sample-repo", visibility: "PRIVATE", remote_display: "https://github.com/benmashley21/sample-repo.git" };
+  const SAMPLE_GIT = { is_repo: true, toplevel: "(preview)", branch: "main", host: "github.com", owner: "example-owner", repo: "sample-repo", web_url: "https://github.com/example-owner/sample-repo", visibility: "PRIVATE", remote_display: "https://github.com/example-owner/sample-repo.git" };
   // Preview only: sample pinned, archived and finished-background chats, so those views render without the app.
   function sampleStates(d) {
     if (d.chats.some((c) => c.pinned !== undefined)) return;

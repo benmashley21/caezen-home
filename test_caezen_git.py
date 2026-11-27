@@ -11,7 +11,7 @@ import pytest
 
 from caezen_git import GitCache, inspect, open_web_link, parse_remote, safe_web_url, visibility
 
-GITHUB = "https://github.com/benmashley21/caezen-home.git"
+GITHUB = "https://github.com/example-owner/caezen-home.git"
 
 
 class FakeProcess:
@@ -61,18 +61,18 @@ def repo_answers(top, branch="main", remote=GITHUB):
 # ----- remote URL parsing -----
 
 @pytest.mark.parametrize("url, host, owner, repo, web", [
-    ("https://github.com/benmashley21/caezen-home.git", "github.com", "benmashley21", "caezen-home",
-     "https://github.com/benmashley21/caezen-home"),
-    ("https://github.com/benmashley21/caezen-home", "github.com", "benmashley21", "caezen-home",
-     "https://github.com/benmashley21/caezen-home"),
-    ("https://github.com/benmashley21/caezen-home/", "github.com", "benmashley21", "caezen-home",
-     "https://github.com/benmashley21/caezen-home"),
-    ("https://benmashley21@github.com/benmashley21/caezen-home.git", "github.com", "benmashley21",
-     "caezen-home", "https://github.com/benmashley21/caezen-home"),
-    ("git@github.com:benmashley21/caezen-home.git", "github.com", "benmashley21", "caezen-home",
-     "https://github.com/benmashley21/caezen-home"),
-    ("ssh://git@github.com/benmashley21/caezen-home.git", "github.com", "benmashley21", "caezen-home",
-     "https://github.com/benmashley21/caezen-home"),
+    ("https://github.com/example-owner/caezen-home.git", "github.com", "example-owner", "caezen-home",
+     "https://github.com/example-owner/caezen-home"),
+    ("https://github.com/example-owner/caezen-home", "github.com", "example-owner", "caezen-home",
+     "https://github.com/example-owner/caezen-home"),
+    ("https://github.com/example-owner/caezen-home/", "github.com", "example-owner", "caezen-home",
+     "https://github.com/example-owner/caezen-home"),
+    ("https://example-owner@github.com/example-owner/caezen-home.git", "github.com", "example-owner",
+     "caezen-home", "https://github.com/example-owner/caezen-home"),
+    ("git@github.com:example-owner/caezen-home.git", "github.com", "example-owner", "caezen-home",
+     "https://github.com/example-owner/caezen-home"),
+    ("ssh://git@github.com/example-owner/caezen-home.git", "github.com", "example-owner", "caezen-home",
+     "https://github.com/example-owner/caezen-home"),
     ("https://dev.azure.com/example-org/ExampleProject/_git/example-repo", "dev.azure.com", "example-org", "example-repo",
      "https://dev.azure.com/example-org/ExampleProject/_git/example-repo"),
     ("https://example-org@dev.azure.com/example-org/ExampleProject/_git/example-repo", "dev.azure.com", "example-org", "example-repo",
@@ -92,8 +92,8 @@ def test_parse_remote_forms(url, host, owner, repo, web):
 
 
 @pytest.mark.parametrize("url, shown", [
-    ("https://me:tok123@github.com/benmashley21/caezen-home.git", "https://github.com/benmashley21/caezen-home.git"),
-    ("https://tok-secret@github.com/benmashley21/caezen-home.git", "https://github.com/benmashley21/caezen-home.git"),
+    ("https://me:tok123@github.com/example-owner/caezen-home.git", "https://github.com/example-owner/caezen-home.git"),
+    ("https://tok-secret@github.com/example-owner/caezen-home.git", "https://github.com/example-owner/caezen-home.git"),
     ("https://user:pw@dev.azure.com/example-org/ExampleProject/_git/example-repo", "https://dev.azure.com/example-org/ExampleProject/_git/example-repo"),
 ])
 def test_credentials_are_stripped_from_everything_returned(url, shown):
@@ -137,8 +137,8 @@ def test_repo_with_origin_on_github(tmp_path):
     assert info["is_repo"] is True
     assert info["toplevel"] == str(Path(tmp_path))
     assert info["branch"] == "feature/x"
-    assert (info["host"], info["owner"], info["repo"]) == ("github.com", "benmashley21", "caezen-home")
-    assert info["web_url"] == "https://github.com/benmashley21/caezen-home"
+    assert (info["host"], info["owner"], info["repo"]) == ("github.com", "example-owner", "caezen-home")
+    assert info["web_url"] == "https://github.com/example-owner/caezen-home"
     assert info["remote_display"] == GITHUB
 
 
@@ -178,7 +178,7 @@ def test_repo_with_no_remote(tmp_path):
 
 def test_visibility_needs_gh_on_path(tmp_path):
     fake = FakeProcess(gh_present=False)
-    assert visibility("benmashley21", "caezen-home", fake.which, fake.run) is None
+    assert visibility("example-owner", "caezen-home", fake.which, fake.run) is None
     assert fake.gh_calls() == 0
 
 
@@ -193,13 +193,13 @@ def test_visibility_needs_gh_on_path(tmp_path):
 ])
 def test_visibility_failures_leave_it_null(gh, expected):
     fake = FakeProcess(gh=gh)
-    assert visibility("benmashley21", "caezen-home", fake.which, fake.run) == expected
+    assert visibility("example-owner", "caezen-home", fake.which, fake.run) == expected
 
 
 def test_visibility_call_uses_owner_and_repo_as_argv(tmp_path):
     fake = FakeProcess(gh=(0, "PRIVATE\n"))
-    visibility("benmashley21", "caezen-home", fake.which, fake.run)
-    assert fake.calls[0][:4] == ["gh", "repo", "view", "benmashley21/caezen-home"]
+    visibility("example-owner", "caezen-home", fake.which, fake.run)
+    assert fake.calls[0][:4] == ["gh", "repo", "view", "example-owner/caezen-home"]
 
 
 # ----- the cache -----
@@ -216,7 +216,7 @@ def test_peek_is_pending_then_cached(tmp_path):
     assert cache.peek(str(tmp_path)) == {"pending": True}
     cache.wait()
     first = cache.peek(str(tmp_path))
-    assert first["owner"] == "benmashley21"
+    assert first["owner"] == "example-owner"
     for _ in range(3):
         cache.peek(str(tmp_path))
     cache.wait()
@@ -261,7 +261,7 @@ def test_refresh_forgets_reloads_waits_then_reads_again(tmp_path):
     seen = []
     result = cache.refresh(lambda: seen.append(cache.peek(str(tmp_path))), lambda: cache.peek(str(tmp_path)))
     assert seen == [{"pending": True}]  # the reload only queued the check
-    assert result["owner"] == "benmashley21"  # the second read has the fresh answer
+    assert result["owner"] == "example-owner"  # the second read has the fresh answer
 
 
 def test_visibility_is_asked_once_per_repo_for_the_session(tmp_path):
@@ -282,7 +282,7 @@ def test_gh_failure_keeps_the_rest_of_the_info(tmp_path):
     fake = FakeProcess(repo_answers(tmp_path), gh=OSError("gh broke"))
     info = make_cache(fake).get(str(tmp_path))
     assert info["visibility"] is None
-    assert info["owner"] == "benmashley21" and info["branch"] == "main"
+    assert info["owner"] == "example-owner" and info["branch"] == "main"
 
 
 def test_failed_visibility_is_asked_again_on_refresh_but_success_is_kept(tmp_path):
@@ -311,7 +311,7 @@ def test_gh_is_not_called_for_other_hosts(tmp_path):
 # ----- links -----
 
 @pytest.mark.parametrize("url", [
-    "https://github.com/benmashley21/caezen-home", "https://dev.azure.com/example-org/ExampleProject/_git/example-repo",
+    "https://github.com/example-owner/caezen-home", "https://dev.azure.com/example-org/ExampleProject/_git/example-repo",
 ])
 def test_safe_web_url_accepts_https(url):
     assert safe_web_url(url) is True

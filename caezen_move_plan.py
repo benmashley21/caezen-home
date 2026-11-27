@@ -55,7 +55,7 @@ def _count(n: int, word: str, plural: str = None) -> str:
 
 
 def _group_folder(byk: dict, key: str, apps_root) -> str:
-    """The folder a folder-less group gets: inside its nearest folder ancestor, or else in Apps."""
+    """The folder a folder-less group gets: inside its nearest folder ancestor, or else in the Projects folder."""
     base, up, seen = str(apps_root), _parent(byk[key]), set()
     while up and up in byk and up not in seen:
         seen.add(up)
@@ -110,7 +110,7 @@ def _folder_moves(plan: Plan, rows: list, byk: dict, roots) -> None:
             if old and base:
                 anchor = ntpath.join(base, ntpath.basename(old))
         elif old and old_parent and _path(old_parent) and same_or_under(old, _path(old_parent)):
-            anchor = ntpath.join(str(roots.apps_root), ntpath.basename(old))  # out of its old parent: Apps
+            anchor = ntpath.join(str(roots.apps_root), ntpath.basename(old))  # out of its old parent: the Projects folder
     except ProjectError as exc:
         plan.blockers.append(str(exc))
         return

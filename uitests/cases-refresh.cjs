@@ -126,10 +126,12 @@ const cases = [
   { name: "poll: a field being typed in is not redrawn under the user", async run({ page }) {
     await page.click('#rail [data-view="mid-site"]');
     await fakeApp(page);
-    await page.fill('#main input[name="task"]', "start by");
+    // No text field is left on the project page, so put one in #main: a redraw replaces #main and would drop it.
+    await page.evaluate(() => { document.getElementById("main").insertAdjacentHTML("beforeend", '<input id="probe" type="text">'); });
+    await page.fill("#probe", "start by");
     await queueNewChat(page);
     await poll(page);
-    same(await page.inputValue('#main input[name="task"]'), "start by", "typed text");
+    same(await page.inputValue("#probe"), "start by", "typed text");
     same(await hasRow(page), 0, "row while typing");
     await page.evaluate(() => document.activeElement.blur());
     await page.waitForSelector(`#main ${NEW_ROW}`, { timeout: 4000 });

@@ -136,4 +136,4 @@ and updates the local checkout. It needs the GitHub CLI.
 
 MIT. See [LICENSE](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
-The Caezen name and CZ logo are not covered by the MIT licence.
+The Caezen name and CZ logo belong to Caezen Ltd and are not covered by the MIT licence.

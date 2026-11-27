@@ -88,7 +88,7 @@ def chat_by_id(data, cid):
 def test_get_data_has_the_ui_shape_with_assignment_and_session_keyed_live(h):
     data = h.api.get_data()
 
-    assert set(data) == {"projects", "chats", "live", "now", "suggestions", "needs", "variant", "scan_failed", "term_chats"}
+    assert set(data) == {"projects", "chats", "live", "now", "suggestions", "projects_folder", "needs", "variant", "scan_failed", "term_chats"}
     assert data["now"] == NOW
     assert chat_by_id(data, "c1")["project"] == "work1"
     assert chat_by_id(data, "c2")["project"] == "alphaapp"

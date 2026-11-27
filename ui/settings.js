@@ -1,6 +1,7 @@
 /* Settings: the full Settings page (the gear, or Ctrl+,). The app sends the list of settings already grouped into
    sections (Api.settings_page, built from the registry in caezen_settings.py), so a new setting shows up here with no
-   change to this file. Switches and choices save at once through Api.set_setting; Start with Windows and the About
+   change to this file. Switches and choices save at once through Api.set_setting; a folder (Projects folder) shows the
+   folder in effect with Change... (the native picker) and Use default; Start with Windows and the About
    buttons have their own calls. The preview reads CAEZEN_SNAPSHOT.settings_page and keeps changes in memory.
    The page keeps its own state and edits the page in place: re-rendering would lose the search box and the focus. */
 (() => {
@@ -16,6 +17,7 @@
     const snap = window.CAEZEN_SNAPSHOT || {};
     if (!snap.settings_page) return { ok: false, message: "No preview data: the snapshot has no settings_page." };
     const d = JSON.parse(JSON.stringify(snap.settings_page));
+    d.sections.forEach((sec) => sec.entries.forEach((e) => { if (e.type === "folder") e.auto = e.resolved; }));  // what "Use default" goes back to
     if (snap.theme) d.sections.forEach((sec) => sec.entries.forEach((e) => { if (e.key === "theme") e.value = snap.theme; }));
     if (typeof snap.rail_chats === "boolean") d.sections.forEach((sec) => sec.entries.forEach((e) => { if (e.key === "rail_chats") e.value = snap.rail_chats; }));
     if (snap.reopen_mode) d.sections.forEach((sec) => sec.entries.forEach((e) => { if (e.key === "reopen_mode") e.value = snap.reopen_mode; }));
@@ -27,8 +29,12 @@
     set: (key, value) => {
       if (CZ.isApp()) return window.pywebview.api.set_setting(key, value);
       if (window.CAEZEN_SNAPSHOT) window.CAEZEN_SNAPSHOT[key] = value; // the preview remembers it, as the app's saved settings would
-      return Promise.resolve({ ok: true, message: "Saved", key, value });
+      const e = find(key);
+      const resolved = e && e.type === "folder" ? value || e.auto : undefined;
+      if (resolved && window.CAEZEN_SNAPSHOT) window.CAEZEN_SNAPSHOT.projects_folder = resolved;
+      return Promise.resolve({ ok: true, message: "Saved", key, value, resolved });
     },
+    pick: (start) => (CZ.isApp() ? window.pywebview.api.choose_folder(start) : Promise.resolve({ ok: true, path: (window.CAEZEN_SNAPSHOT || {}).preview_pick || "C:\\Preview\\Projects" })),
     startup: (on) => (CZ.isApp() ? window.pywebview.api.set_start_with_windows(on) : Promise.resolve({ ok: true, message: "Saved", enabled: on })),
     folder: () => (CZ.isApp() ? window.pywebview.api.open_data_folder() : Promise.resolve({ ok: true, message: "Opening the data folder (preview: the app will do this)" })),
     log: () => (CZ.isApp() ? window.pywebview.api.open_log() : Promise.resolve({ ok: true, message: "Opening the log (preview: the app will do this)" })),
@@ -69,6 +75,19 @@
     </fieldset>`;
   }
 
+  // A folder: the folder in effect (the app works it out; "(automatic)" when none is chosen), Change... and Use default.
+  function folderRow(e) {
+    const shown = e.resolved || "";
+    const off = e.disabled_reason ? " disabled" : "";
+    const btn = (act, text) => `<button class="btn sm" type="button" data-sset-folder="${act}:${esc(e.key)}"${off}>${text}</button>`;
+    const path = `<p class="shelp sval sfolder" id="set-${esc(e.key)}-p" title="${esc(shown)}">${esc(shown)}${e.value ? "" : " (automatic)"}</p>` +
+      (e.note ? `<p class="shelp snote" id="set-${esc(e.key)}-n">${esc(e.note)}</p>` : "");
+    return `<div ${rowAttrs(e, textOf(e.label, e.help, shown))}>
+      <div class="stext"><span class="slabel" id="set-${esc(e.key)}-l">${esc(e.label)}</span>${describe(e, path)}</div>
+      <div class="sbtns">${btn("change", "Change…")}${e.value ? btn("reset", "Use default") : ""}</div>
+    </div>`;
+  }
+
   function aboutRows(a) {
     const row = (key, label, value, button, lead) => {
       const text = textOf(label, value);
@@ -94,7 +113,7 @@
     }).join("");
   }
 
-  const sectionRows = (s, d) => (s.name === "About" ? aboutRows(d.about) : s.name === "Shortcuts" ? shortcutRows(d.shortcuts) : s.entries.map((e) => (e.type === "choice" ? choiceRow(e) : switchRow(e))).join(""));
+  const sectionRows = (s, d) => (s.name === "About" ? aboutRows(d.about) : s.name === "Shortcuts" ? shortcutRows(d.shortcuts) : s.entries.map((e) => (e.type === "choice" ? choiceRow(e) : e.type === "folder" ? folderRow(e) : switchRow(e))).join(""));
   function visibleCount(s) {
     const html = sectionRows(s, state.data);
     return (html.match(/data-setting-row=/g) || []).length - (html.match(/data-text="[^"]*" hidden/g) || []).length;
@@ -260,6 +279,7 @@
     catch (e) { r = { ok: false, message: String((e && e.message) || e) }; }
     if (r && r.ok) {
       entry.value = key === "start_with_windows" ? !!r.enabled : r.value;
+      if (entry.type === "folder") folderSaved(entry, r);
       paint(key, entry.value);
       if (key === "theme") CZTheme.apply(entry.value);  // live, no restart
       if (key === "rail_chats") CZRailChats.changed(entry.value);
@@ -270,6 +290,30 @@
     paint(key, entry.value);  // the box shows what is true
     status("");
     rowError(key, (r && r.message) || "Couldn't save that change.");
+  }
+
+  // The folder row is drawn again (its path and its Use default button changed), and the rest of the app hears of the new folder.
+  function folderSaved(entry, r) {
+    entry.resolved = r.resolved || entry.resolved;
+    entry.note = r.note || "";
+    const row = document.querySelector(`[data-setting-row="${entry.key}"]`);
+    const had = row && row.contains(document.activeElement);
+    if (row) row.outerHTML = folderRow(entry);
+    if (had) {  // the row was drawn again: keep the keyboard on its first button
+      const b = document.querySelector(`[data-setting-row="${entry.key}"] button`);
+      if (b) b.focus({ preventScroll: true });
+    }
+    if (entry.key === "projects_folder" && CZ.getData()) CZ.getData().projects_folder = entry.resolved;  // the New project form's default
+  }
+
+  async function folderAct(act, key) {
+    const entry = find(key);
+    if (!entry || entry.disabled_reason) return;
+    if (act === "reset") return save(key, "");
+    rowError(key, "");
+    const r = await api.pick(entry.resolved || "").catch((e) => ({ ok: false, message: String((e && e.message) || e) }));
+    if (r && r.ok && r.path) return save(key, r.path);
+    if (r && r.message && r.message !== "No folder chosen.") rowError(key, r.message);
   }
 
   // Arrowing through radios changes the choice at every step: save once it settles.
@@ -302,6 +346,8 @@
       if (sec) { sec.scrollIntoView({ block: "start" }); state.lock = Date.now(); markCurrent(nav.dataset.ssetNav); const h = sec.querySelector("h3"); if (h) { h.tabIndex = -1; h.focus({ preventScroll: true }); } }
       return;
     }
+    const fb = e.target.closest("[data-sset-folder]");
+    if (fb) { const [what, key] = fb.dataset.ssetFolder.split(":"); folderAct(what, key); return; }
     const act = e.target.closest("[data-sset-open]");
     if (act) openPath(act.dataset.ssetOpen);
   });

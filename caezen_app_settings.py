@@ -10,7 +10,7 @@ from pathlib import Path
 
 from caezen_data import APP_DIR, DATA_DIR
 import caezen_settings
-from caezen_settings import VARIANT_REASON, app_version, check, claude_labels, page_layout
+from caezen_settings import SYNC_PAUSED_NOTE, VARIANT_REASON, entry, app_version, check, claude_labels, clean_folder, page_layout
 from caezen_win import LOG_PATH
 
 log = logging.getLogger("caezen_app")
@@ -27,10 +27,16 @@ class SettingsActions:
         reason = check(key, value)
         if reason:
             return {"ok": False, "message": reason}
+        if entry(key)["type"] == "folder":
+            value = clean_folder(value)[0]  # quotes and spaces off, a normal Windows path
         saved = self._guarded(self._save_alert_settings, {key: value})
         if not saved["ok"]:
             return {"ok": False, "message": saved["message"]}
-        return {"ok": True, "message": "Saved", "key": key, "value": saved["settings"][key]}
+        reply = {"ok": True, "message": "Saved", "key": key, "value": saved["settings"][key]}
+        if entry(key)["type"] == "folder":
+            reply["resolved"] = str(self._apps_root)  # the folder now in effect (the automatic one after Use default)
+            reply["note"] = self._folder_note()
+        return reply
 
     def open_data_folder(self) -> dict:
         return self._run(self._open_app_path, DATA_DIR, "the data folder")
@@ -42,7 +48,14 @@ class SettingsActions:
         about = {"version": self._app_version(), "data_dir": str(DATA_DIR), "log_file": str(self._log_path()),
                  "variant": self._variant}
         labels = claude_labels(caezen_settings.CLAUDE_SETTINGS)
-        return page_layout(self._alert_settings(), self._startup_state(), self._variant, about, labels)
+        resolved = {"projects_folder": str(self._apps_root)}
+        notes = {"projects_folder": self._folder_note()}
+        return page_layout(self._alert_settings(), self._startup_state(), self._variant, about, labels, resolved, notes)
+
+    def _folder_note(self) -> str:
+        """Said under the Projects folder row when project sync has a claude-memory copy but no folder is chosen."""
+        paused = self._sync is not None and getattr(self._sync, "paused", False)
+        return SYNC_PAUSED_NOTE if paused else ""
 
     def _startup_state(self):
         if sys.platform != "win32":

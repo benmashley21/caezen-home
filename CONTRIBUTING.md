@@ -17,10 +17,14 @@ Run the tests:
 
     & "$env:USERPROFILE\.claude\caezen\venv\Scripts\python.exe" -m pytest -q -n 4
 
-The browser (UI) tests need Node and a global Playwright with Chromium. Without them they are skipped. CI runs
-them for real: it installs Playwright (see `.github/workflows/tests.yml` for the version), sets `NODE_PATH` to the
-global `node_modules` folder and sets `CAEZEN_UI_TESTS_REQUIRED=1` so that missing tools fail the run. Do the same
-to run them locally.
+The browser (UI) tests need Node and a global Playwright with Chromium. Without them they are skipped. To
+install them, use the version CI uses (see `PLAYWRIGHT_VERSION` in `.github/workflows/tests.yml`):
+
+    npm install -g playwright@1.62.1
+    npx playwright install chromium
+
+The tests find the global Playwright on their own. Setting `CAEZEN_UI_TESTS_REQUIRED=1` is optional: it makes the
+run fail, rather than skip, when the tools are missing. CI sets it.
 
 ## Pull requests
 

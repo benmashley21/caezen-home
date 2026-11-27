@@ -128,7 +128,7 @@ rule applies to `{apps}/Name` entries in the repository's own `projects.json` wh
 ## Tests
 
     uv pip install --python "$env:USERPROFILE\.claude\caezen\venv\Scripts\python.exe" -r requirements-dev.txt
-    & "$env:USERPROFILE\.claude\caezen\venv\Scripts\python.exe" -m pytest -q -n auto
+    & "$env:USERPROFILE\.claude\caezen\venv\Scripts\python.exe" -m pytest -q -n 4
 
 The tests use temporary folders and never touch your real data. The browser tests need Node and a global
 Playwright with Chromium; without them they are skipped. The smoke test opens the real window off-screen with a

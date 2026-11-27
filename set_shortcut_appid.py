@@ -3,7 +3,7 @@
 A pinned taskbar button and the running window only group together when both carry the same
 AppUserModelID. Only the ID is written; the target, arguments and icon stay as they are.
 
-Usage: .venv\\Scripts\\python.exe set_shortcut_appid.py "C:\\path\\to\\shortcut.lnk" [more.lnk ...]
+Usage: %USERPROFILE%\\.claude\\caezen\\venv\\Scripts\\python.exe set_shortcut_appid.py "C:\\path\\to\\shortcut.lnk" [more.lnk ...]
 Needs pywin32 (win32comext.propsys), which is pinned in requirements.txt.
 """
 import sys

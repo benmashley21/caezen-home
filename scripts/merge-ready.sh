@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Merges every open PR whose checks have passed, oldest first, then brings the local checkout up to date.
-# Stops at the first PR whose checks fail (later ones may build on it). Run from anywhere: scripts/merge-ready.sh
+# Stops at the first PR whose checks fail (later ones may build on it). Draft PRs are skipped, so mark one a draft
+# (gh pr ready N --undo) to hold it back. Run from anywhere: scripts/merge-ready.sh
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 
@@ -8,6 +9,9 @@ WAIT_MIN=15   # longest to wait for pending checks on one PR
 merged=()
 before=$(git rev-parse --abbrev-ref HEAD)
 branches=()
+
+drafts=$(gh pr list --state open --json number,isDraft --jq '[.[] | select(.isDraft) | "#\(.number)"] | join(" ")')
+if [ -n "$drafts" ]; then echo "Skipping drafts: $drafts"; fi
 
 while IFS=$'\t' read -r num title branch; do
   [ -n "$num" ] || continue
@@ -22,8 +26,8 @@ while IFS=$'\t' read -r num title branch; do
   echo "#$num $title: merged"
   merged+=("#$num")
   branches+=("$branch")
-done < <(gh pr list --state open --json number,title,headRefName,createdAt \
-  --jq 'sort_by(.createdAt) | .[] | [.number, .title, .headRefName] | @tsv')
+done < <(gh pr list --state open --json number,title,headRefName,createdAt,isDraft \
+  --jq 'sort_by(.createdAt) | .[] | select(.isDraft | not) | [.number, .title, .headRefName] | @tsv')
 
 if [ "${#merged[@]}" -eq 0 ]; then
   echo "Nothing to merge"

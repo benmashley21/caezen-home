@@ -110,4 +110,70 @@ module.exports = [
     const m = await page.evaluate(() => { const b = document.querySelector(".bar"); return { sw: b.scrollWidth, cw: b.clientWidth, all: !document.getElementById("tabs-all").hidden }; });
     ok(m.all && m.sw <= m.cw, "title bar overflows: " + JSON.stringify(m));
   } },
+  { name: "tab scroll: the open list follows the tab in front (Ctrl+Tab) and never shows the old one as current", async run({ page, url }) {
+    await open(page, url, 9);
+    await page.locator("[data-tab-go]").nth(3).click();
+    await page.click("#tabs-all");
+    await page.waitForFunction(() => !document.getElementById("tabmenu").hidden);
+    same(await page.$$eval("#tabmenu [aria-current]", (e) => e.map((x) => x.textContent.trim())), ["Chat number 4"], "current before");
+    await page.keyboard.press("Control+Tab");
+    await page.waitForFunction(() => [...document.querySelectorAll("#tabmenu [aria-current]")].map((x) => x.textContent.trim()).join() === "Chat number 5");
+    ok(await page.evaluate(() => document.getElementById("tabmenu").contains(document.activeElement)), "focus left the open list");
+  } },
+  { name: "tab scroll: a tab closed while the list is open disappears from it, and the count follows", async run({ page, url }) {
+    await open(page, url, 9);
+    await page.click("#tabs-all");
+    await page.waitForFunction(() => !document.getElementById("tabmenu").hidden);
+    await page.evaluate(() => CZ.term.close(CZ.term.order()[2]));
+    await page.waitForFunction(() => document.querySelectorAll("#tabmenu .ritem").length === 8);
+    ok(!(await page.$$eval("#tabmenu .nm", (e) => e.map((x) => x.textContent.trim()))).includes("Chat number 3"), "closed tab still listed");
+    same(await page.textContent("#tabs-count"), "8", "count");
+    ok(await page.evaluate(() => document.getElementById("tabmenu").contains(document.activeElement)), "focus left the open list");
+  } },
+  { name: "tab scroll: focus on an arrow that reaches the end moves to a usable control, not the page", async run({ page, url }) {
+    await open(page, url, 9);
+    await toLeftEnd(page);
+    await page.focus("#tabs-right");
+    for (let i = 0; i < 30 && !(await page.evaluate(() => document.getElementById("tabs-right").classList.contains("off"))); i++) {
+      await page.keyboard.press("Enter");
+      await page.waitForTimeout(250);
+    }
+    ok(await page.evaluate(() => document.getElementById("tabs-right").classList.contains("off")), "never reached the end");
+    const a = await page.evaluate(() => { const e = document.activeElement; return { id: e.id, body: e === document.body, vis: getComputedStyle(e).visibility }; });
+    ok(!a.body && a.vis === "visible" && (a.id === "tabs-left" || a.id === "tabs-all"), "focus lost: " + JSON.stringify(a));
+  } },
+  { name: "tab scroll: picking the tab already in front, scrolled out of view, brings it fully into view", async run({ page, url }) {
+    await open(page, url, 9);
+    await page.locator("[data-tab-go]").last().click();
+    await toLeftEnd(page);
+    await page.click("#tabs-all");
+    await page.locator("#tabmenu .ritem", { hasText: "Chat number 9" }).click();
+    await page.waitForTimeout(300);
+    const r = await page.evaluate(() => {
+      const b = document.getElementById("tabs").getBoundingClientRect(), t = document.querySelector('.tab[data-sid][aria-selected="true"]').getBoundingClientRect();
+      return { right: t.right, barRight: b.right };
+    });
+    ok(r.right <= r.barRight + 1, "tab still out of view: " + JSON.stringify(r));
+  } },
+  { name: "tab scroll: at 760px with 12 tabs Home and the panel toggle stay visible and the strip fits a whole tab", async run({ page, url }) {
+    await open(page, url, 12, 760);
+    await toLeftEnd(page);
+    const m = await page.evaluate(() => {
+      const b = document.getElementById("tabs").getBoundingClientRect();
+      const hit = (el) => { const r = el.getBoundingClientRect(); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.width > 0 && el.contains(t); };
+      const pinned = Math.max(...[...document.querySelectorAll("#tabs .tab.home, #tabs .rail-toggle")].map((e) => e.getBoundingClientRect().right));
+      const tab = document.querySelector(".tab[data-sid]").getBoundingClientRect();
+      return { home: hit(document.querySelector(".tab.home")), toggle: hit(document.querySelector(".rail-toggle")), room: b.right - pinned, tab: tab.width };
+    });
+    ok(m.home && m.toggle && m.room >= m.tab, "strip too cramped: " + JSON.stringify(m));
+  } },
+  { name: "tab scroll: in the dark theme the controls and the list still work", async run({ page, url }) {
+    await open(page, url, 9);
+    await page.evaluate(() => document.documentElement.setAttribute("data-theme", "dark"));
+    await toLeftEnd(page);
+    same((await state(page)).all, true, "list button shown");
+    await page.click("#tabs-all");
+    await page.waitForFunction(() => !document.getElementById("tabmenu").hidden);
+    same(await page.$$eval("#tabmenu .ritem", (e) => e.length), 9, "items");
+  } },
 ];

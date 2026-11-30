@@ -191,6 +191,11 @@ def project_folder(path) -> Path:
 
 def plugin_folders(home) -> list:
     """(plugin name, agents folder) for each enabled plugin install."""
+    return [(name, root / "agents") for name, root in plugin_installs(home)]
+
+
+def plugin_installs(home) -> list:
+    """(plugin name, install folder) for each enabled plugin install."""
     claude = Path(home) / ".claude"
     installed = _json_dict(claude / "plugins" / "installed_plugins.json").get("plugins")
     enabled = _json_dict(claude / "settings.json").get("enabledPlugins")
@@ -203,7 +208,7 @@ def plugin_folders(home) -> list:
         for install in installs:
             path = install.get("installPath") if isinstance(install, dict) else None
             if isinstance(path, str) and path:
-                out.append((key.split("@")[0], Path(path) / "agents"))
+                out.append((key.split("@")[0], Path(path)))
     return out
 
 

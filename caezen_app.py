@@ -17,6 +17,7 @@ from pathlib import Path
 
 from caezen_app_agent_write import AgentWriteActions
 from caezen_app_agents import AgentActions
+from caezen_app_skills import SkillActions
 from caezen_app_alerts import AlertActions
 from caezen_app_chats import ChatActions
 from caezen_app_format import FormatActions
@@ -89,7 +90,7 @@ def _close_allowed(api: "Api") -> bool:
 
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
-          ChatActions, AgentActions, AgentWriteActions, AlertActions, TaskActions, RelocateActions, FormatActions,
+          ChatActions, AgentActions, SkillActions, AgentWriteActions, AlertActions, TaskActions, RelocateActions, FormatActions,
           OpenTabActions, SettingsActions, UiStateActions, UpdateActions, SyncActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
@@ -229,7 +230,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
                            {key: m["memory_count"] for key, m in memory.items()})
         return {
             "projects": [{**_project_json(p), **memory[p.key], **tree[p.key], "git": self._git_facts(p),
-                          "health": self._health_facts(p), "agent_count": self._agent_count(p)} for p in projects],
+                          "health": self._health_facts(p), "agent_count": self._agent_count(p),
+                          "skill_count": self._skill_count(p)} for p in projects],
             "chats": chats,
             "live": live,
             "suggestions": self._suggestion_rows(projects),

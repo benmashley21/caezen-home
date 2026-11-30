@@ -7,7 +7,7 @@
   // Called after every render with the view now shown.
   const note = (view) => { if (!view.startsWith("term:")) last = view; };
 
-  const stillThere = (v) => v === "home" || v === "agents" || v === "settings" || !!CZ.tree.byKey(v) || !!CZ.chats.onArchived(v);
+  const stillThere = (v) => v === "home" || v === "agents" || v === "skills" || v === "settings" || !!CZ.tree.byKey(v) || !!CZ.chats.onArchived(v);
 
   // Where a click on the Home tab (el) goes, from the view now in front.
   const target = (el, view) => {

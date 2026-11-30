@@ -153,15 +153,16 @@ def test_your_skills_leave_out_the_synced_subtree_and_claude_ai_skills_come_from
 # ----- plugins -----
 
 
-def test_installed_plugins_give_namespaced_skills_and_disabled_ones_are_left_out(tmp_path):
+def test_installed_plugins_give_namespaced_skills_and_disabled_ones_are_listed_as_off(tmp_path):
     _installed_plugin(tmp_path, "sample-plugin", ["plan", "build"])
     _installed_plugin(tmp_path, "off-plugin", ["nope"], enabled=False)
 
     plugins = collect(tmp_path, [])["plugins"]
 
-    assert [g["plugin"] for g in plugins] == ["sample-plugin"]
-    assert [c["invoke"] for c in plugins[0]["skills"]] == ["sample-plugin:build", "sample-plugin:plan"]
-    assert plugins[0]["skills"][0]["plugin"] == "sample-plugin"
+    assert [(g["plugin"], g["id"], g["on"]) for g in plugins] == [
+        ("off-plugin", "off-plugin@market", False), ("sample-plugin", "sample-plugin@market", True)]
+    assert [c["invoke"] for c in plugins[1]["skills"]] == ["sample-plugin:build", "sample-plugin:plan"]
+    assert plugins[1]["skills"][0]["plugin"] == "sample-plugin"
 
 
 def test_synced_plugin_uses_the_name_in_plugin_json_and_skips_dot_and_trash_folders(tmp_path):

@@ -70,6 +70,19 @@ def test_agent_files_keep_five_per_agent_name_and_set_tier_is_its_own_kind(root)
     assert (agents / f"{stamp(50)}-scout.md").exists()
 
 
+def test_skill_settings_backups_keep_five_per_file_and_other_names_are_left_alone(root):
+    skills = root / "skills"
+    skills.mkdir()
+    for i in range(7):
+        (skills / f"{stamp(50 + i)}-user-settings.json").write_text("u")
+        (skills / f"{stamp(50 + i)}-project-settings.local.json").write_text("p")
+    (skills / f"{stamp(90)}-notes.txt").write_text("not ours")
+    result = bp.prune(root, NOW)
+    assert result["kinds"]["skill:user-settings.json"]["count"] == 2
+    assert result["kinds"]["skill:project-settings.local.json"]["count"] == 2
+    assert (skills / f"{stamp(90)}-notes.txt").exists()
+
+
 def test_dry_run_deletes_nothing_but_reports_the_same(root):
     for i in range(7):
         folder(root, f"{stamp(60 + i)}-move-p{i}")

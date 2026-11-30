@@ -2,7 +2,8 @@
 
 A backup is deleted only when it is older than MAX_AGE_DAYS *and* is not one of the newest KEEP of its kind. The
 kinds are folder moves (<stamp>-move-*), chat relocations (<stamp>-chat-*), sync imports (<stamp>-sync-import*), and
-in backups/agents one kind per agent file name plus one for set-tier.ps1 (<stamp>[-n]-<name>). Age comes from the
+in backups/agents one kind per agent file name plus one for set-tier.ps1 (<stamp>[-n]-<name>), and in backups/skills
+one kind per settings file the Skills page changed (user-settings.json, project-settings.local.json). Age comes from the
 timestamp in the name, never from file times (a copy keeps its own).
 
 Left alone, always: anything whose name is not one of those shapes, anything that is a link or junction, a move
@@ -34,6 +35,9 @@ _FOLDER = re.compile(_STAMP + r"(?:-\d+)?-(?P<kind>move|chat|sync-import)(?:-.*)
 # The writer (caezen_agent_write._backup_path) makes <stamp>-<file> or <stamp>-<n>-<file>, n >= 2, and files are
 # <agent name>.md or set-tier.ps1, names starting with a letter. Anything else is not parsed, so never pooled or pruned.
 _AGENT_FILE = re.compile(_STAMP + r"(?:-(?:[2-9]|[1-9]\d+))?-(?P<name>[a-z][a-z0-9-]*\.md|set-tier\.ps1)$")
+# caezen_skill_switch writes <stamp>[-n]-user-settings.json or <stamp>[-n]-project-settings.local.json to backups/skills.
+_SKILL_FILE = re.compile(_STAMP + r"(?:-(?:[2-9]|[1-9]\d+))?-(?P<name>user-settings\.json|project-settings\.local\.json)$")
+FILE_FOLDERS = {"agents": (_AGENT_FILE, "agent:"), "skills": (_SKILL_FILE, "skill:")}
 
 
 def _is_link(path: str) -> bool:
@@ -95,8 +99,8 @@ def _candidates(root: Path, protected: set) -> dict:
         return groups
     for name in names:
         path = root / name
-        if name == "agents":
-            groups.update(_agent_candidates(path))
+        if name in FILE_FOLDERS:
+            groups.update(_file_candidates(path, *FILE_FOLDERS[name]))
             continue
         match = _FOLDER.match(name)
         stamp = _parse_stamp(match["stamp"]) if match else None
@@ -106,17 +110,17 @@ def _candidates(root: Path, protected: set) -> dict:
     return groups
 
 
-def _agent_candidates(folder: Path) -> dict:
+def _file_candidates(folder: Path, pattern, prefix: str) -> dict:
     groups = {}
     if _is_link(long_path(folder)) or not os.path.isdir(long_path(folder)):
         return groups
     for name in os.listdir(long_path(folder)):
-        match = _AGENT_FILE.match(name)
+        match = pattern.match(name)
         stamp = _parse_stamp(match["stamp"]) if match else None
         path = folder / name
         if stamp is None or _is_link(long_path(path)) or not os.path.isfile(long_path(path)):
             continue
-        groups.setdefault("agent:" + match["name"], []).append((stamp, name, path, False))
+        groups.setdefault(prefix + match["name"], []).append((stamp, name, path, False))
     return groups
 
 
@@ -125,13 +129,13 @@ def _plain(path) -> Path:
 
 
 def _contained(root: Path, path: Path) -> bool:
-    """path's parent resolves to the backups folder (or its agents folder) and path itself is not a link."""
+    """path's parent resolves to the backups folder (or its agents or skills folder) and path itself is not a link."""
     try:
         parent = _plain(os.path.realpath(long_path(Path(path).parent)))
         top = _plain(os.path.realpath(long_path(root)))
     except OSError:
         return False
-    ok_parent = parent == top or (parent.parent == top and parent.name == "agents")
+    ok_parent = parent == top or (parent.parent == top and parent.name in FILE_FOLDERS)
     return ok_parent and not _is_link(long_path(path))
 
 

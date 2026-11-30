@@ -2,7 +2,7 @@
 
 ## Reporting a vulnerability
 
-Please report it privately. Do not open a public issue.
+Please report it privately.
 
 On the repository page, open the **Security** tab and choose **Report a vulnerability**. This uses GitHub's private
 vulnerability reporting. Say what you found, how to reproduce it and which version you tested.

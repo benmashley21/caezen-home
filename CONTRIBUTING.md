@@ -1,6 +1,11 @@
 # Contributing
 
-Thank you for helping. Issues are welcome, whether it is a bug, a question or an idea.
+Caezen Home is shared as it is. It does not take pull requests, issues or feature requests.
+
+You are welcome to fork it under the [MIT licence](LICENSE) and change your copy however you like. To report a
+security problem, see [SECURITY.md](SECURITY.md).
+
+The rest of this page is for building and testing your own copy.
 
 ## Before you start
 
@@ -25,10 +30,3 @@ install them, use the version CI uses (see `PLAYWRIGHT_VERSION` in `.github/work
 
 The tests find the global Playwright on their own. Setting `CAEZEN_UI_TESTS_REQUIRED=1` is optional: it makes the
 run fail, rather than skip, when the tools are missing. CI sets it.
-
-## Pull requests
-
-- Keep files under 500 lines.
-- One change per pull request.
-- Add or update tests with every change.
-- Make sure the tests pass before you open the pull request.

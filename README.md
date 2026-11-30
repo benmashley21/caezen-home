@@ -140,7 +140,9 @@ GitHub CLI.
 
 ## Contributing and security
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) to help out and [SECURITY.md](SECURITY.md) to report a vulnerability.
+Caezen Home does not take outside contributions (pull requests or issues). Fork it if you want to change it:
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test a copy. To report a vulnerability, see
+[SECURITY.md](SECURITY.md).
 
 ## Licence
 

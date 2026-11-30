@@ -6,6 +6,7 @@
 <meta name="claude:viewport-fit-sides" content="cover">
 <title>Caezen Home</title>
 <link rel="stylesheet" href="styles.css">
+<link rel="stylesheet" href="tabscroll.css">
 <link rel="stylesheet" href="formatcheck.css">
 <link rel="stylesheet" href="update.css">
 <link rel="stylesheet" href="reopen.css">
@@ -36,7 +37,10 @@
   <symbol id="i-pc" viewBox="0 0 24 24"><rect x="2" y="3" width="20" height="14" rx="2"/><path d="M8 21h8M12 17v4"/></symbol>
 </svg>
 <header class="bar">
+  <button class="tabnav" id="tabs-left" type="button" aria-label="Scroll tabs left" title="Scroll tabs left" hidden><svg class="i flip" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-chev"/></svg></button>
   <nav class="tabs" id="tabs" aria-label="Tabs"></nav>
+  <button class="tabnav" id="tabs-right" type="button" aria-label="Scroll tabs right" title="Scroll tabs right" hidden><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-chev"/></svg></button>
+  <button class="btn tabnav-all" id="tabs-all" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="tabmenu" hidden><svg class="i down" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-chev"/></svg><span class="num" id="tabs-count"></span></button>
     <label class="search" id="qwrap">
     <svg class="i sicon" aria-hidden="true"><use href="#i-search"/></svg>
     <input id="q" type="search" placeholder="Search chats" aria-label="Search chats">
@@ -62,6 +66,7 @@
 <div class="foot" id="foot" role="status"></div>
 <div class="toast" id="toast" hidden></div>
 <div class="menu" id="menu" hidden></div>
+<div class="menu" id="tabmenu" role="menu" aria-label="All open tabs" hidden></div>
 
 <dialog class="pdlg" id="pdlg" aria-labelledby="pdlg-title">
   <form id="pform" novalidate>
@@ -284,6 +289,7 @@ window.CAEZEN_SNAPSHOT = window.CAEZEN_SNAPSHOT || null;
 <script src="settings.js"></script>
 <script src="termorder.js"></script>
 <script src="term.js"></script>
+<script src="tabscroll.js"></script>
 <script src="livedata.js"></script>
 <script src="usage.js"></script>
 <script src="search.js"></script>

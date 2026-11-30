@@ -478,5 +478,5 @@
     return linked || moved || relinked;
   }
 
-  CZ.term = { order: () => order.slice(), chatOf: (sid) => (tabs.has(sid) ? chatIdOf(tabs.get(sid)) : null), awaitingChat, linkNew, open, close, reopen, popOut, has, show, hide, renderTabs, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };
+  CZ.term = { order: () => order.slice(), chatOf: (sid) => (tabs.has(sid) ? chatIdOf(tabs.get(sid)) : null), awaitingChat, linkNew, open, close, reopen, popOut, has, show, hide, renderTabs, revealActive, projectOf, tabFor, snapshot, adopt, applyOrder, moves: () => moves, moveInOrder, dropIndex };
 })();

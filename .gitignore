@@ -8,3 +8,12 @@ preview*.svg
 /projects.json
 assign.json
 claude-theme/.claude-plugin/types/
+.claude/
+.env
+.env.*
+node_modules/
+*.bak
+.vscode/
+.idea/
+*.local.json
+usage-feed.json

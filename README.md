@@ -19,8 +19,11 @@ own computer and keeps its settings in your user folder, outside this repository
 
 ## Install
 
-Clone the repository, then, from its folder, create an environment outside the repository and install the
-requirements. In PowerShell:
+Clone the repository:
+
+    git clone https://github.com/benmashley21/caezen-home.git
+
+Then, from its folder, create an environment outside the repository and install the requirements. In PowerShell:
 
     uv venv "$env:USERPROFILE\.claude\caezen\venv" --python 3.13
     uv pip install --python "$env:USERPROFILE\.claude\caezen\venv\Scripts\python.exe" -r requirements.txt
@@ -100,7 +103,8 @@ Nothing is sent to a Caezen server, and there is no telemetry. The only network 
   (`scripts/statusline_feed.py`, optional). When that file is missing or stale, the app reads the access token from
   Claude Code's own sign-in file (`~/.claude/.credentials.json`) and asks Anthropic's usage service
   (`https://api.anthropic.com/api/oauth/usage`) at most every 30 minutes. The token is only used for that request;
-  it is never stored, logged or shown.
+  it is never stored, logged or shown. This is an unofficial endpoint. It can change or stop working without
+  notice. You can switch it off in Settings with **Fetch usage from Anthropic**.
 - **Git and GitHub.** `git fetch` on your projects (every 15 minutes by default; change it in Settings) and, if the
   GitHub CLI is installed, `gh pr list` for the pull requests on a project's page. These use your existing git and
   GitHub sign-in.
@@ -123,17 +127,28 @@ rule applies to `{apps}/Name` entries in the repository's own `projects.json` wh
 
 ## Tests
 
-    & "$env:USERPROFILE\.claude\caezen\venv\Scripts\python.exe" -m pytest -q -n auto
+    uv pip install --python "$env:USERPROFILE\.claude\caezen\venv\Scripts\python.exe" -r requirements-dev.txt
+    & "$env:USERPROFILE\.claude\caezen\venv\Scripts\python.exe" -m pytest -q -n 4
 
 The tests use temporary folders and never touch your real data. The browser tests need Node and a global
 Playwright with Chromium; without them they are skipped. The smoke test opens the real window off-screen with a
 throwaway data folder when you set `CAEZEN_SMOKE=1` (in PowerShell: `$env:CAEZEN_SMOKE = "1"`).
 
-`scripts/merge-ready.sh` merges every open pull request whose checks have passed (oldest first, skipping drafts)
-and updates the local checkout. It needs the GitHub CLI.
+`scripts/merge-ready.sh` is for the maintainer. It merges only your own open pull requests (not forks, not other
+people's) whose checks have passed, oldest first, skipping drafts, and updates the local checkout. It needs the
+GitHub CLI.
+
+## Contributing and security
+
+Caezen Home does not take outside contributions (pull requests or issues). Fork it if you want to change it:
+[CONTRIBUTING.md](CONTRIBUTING.md) explains how to build and test a copy. To report a vulnerability, see
+[SECURITY.md](SECURITY.md).
 
 ## Licence
 
 MIT. See [LICENSE](LICENSE). Third-party components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 The Caezen name and CZ logo belong to Caezen Ltd and are not covered by the MIT licence.
+
+Not affiliated with Anthropic. Caezen Home is an independent project. Claude and Claude Code are trademarks of
+Anthropic.

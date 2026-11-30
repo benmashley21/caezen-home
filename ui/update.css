@@ -2,6 +2,8 @@
 #updbanner { flex: none; padding: 8px 12px 0; background: var(--surface) }
 #updbanner[hidden] { display: none }
 #updbanner .fmt { align-items: center }
+#updbanner .upd-cmd { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin: 6px 0 0 }
+#updbanner code { font-family: var(--f-mono); font-size: 12px; overflow-wrap: anywhere }
 /* The live-sync conflict banner (syncnote.js) sits in the same place and look as the update banner. */
 #syncbanner { flex: none; padding: 8px 12px 0; background: var(--surface) }
 #syncbanner[hidden] { display: none }

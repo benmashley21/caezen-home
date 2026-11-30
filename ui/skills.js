@@ -20,6 +20,7 @@
       ok: true, message: "",
       yours: [
         sample("/demo-broken", "", "both", "", { error: "Couldn't read this skill's details." }),
+        sample("/demo-command", "Starts a sample check-in.", "both", "", { kind: "command", path: "(preview) commands/demo-command.md" }),
         sample("/demo-notes", "Writes up the notes from a sample meeting. Use it when someone asks for a summary of what was decided and who does what next, and keep it short so it fits on one page.", "both"),
         sample("/demo-report", "Builds a sample weekly report.", "you"),
       ],
@@ -81,7 +82,7 @@
       : c.description ? `<span class="mdesc skill-desc${open ? "" : " clamp"}">${esc(c.description)}</span>` : "";
     return `<section class="mcard skill-card">
       <button class="mhead" type="button" data-skill="${esc(c.path)}" aria-expanded="${open}" title="${esc(c.description)}">
-        <span class="mname">${esc(c.invoke)}</span><span class="mtype">${esc(badge)}</span>${chev(open)}${text}
+        <span class="mname">${esc(c.invoke)}</span><span class="mtype">${esc(badge)}</span>${c.kind === "command" ? `<span class="mtype" title="A slash-command file, not a skill folder">command</span>` : ""}${chev(open)}${text}
       </button>${open ? `<div class="mpath">${esc(c.path)}</div>` : ""}
       <div class="mactions"><button class="btn sm ghost" type="button" data-skillopen="${esc(c.path)}" aria-label="Open ${esc(c.invoke)} SKILL.md">Open</button></div></section>`;
   }

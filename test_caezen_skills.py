@@ -9,7 +9,8 @@ import pytest
 
 from caezen_data import Project
 from caezen_skills import (
-    collect, count_project_skills, scan_skills, skill_file_path, skill_folders, synced_plugins,
+    collect, command_folders, count_project_skills, scan_commands, scan_skills, skill_file_path, skill_folders,
+    synced_plugins,
 )
 
 BUCKET = "bucket-1111_2222"
@@ -276,3 +277,87 @@ def test_skill_file_path_refuses_anything_else(world):
 
     for bad in refused:
         assert skill_file_path(str(bad) if isinstance(bad, Path) else bad, folders) is None, bad
+
+
+# ----- slash-command files -----
+
+
+def _command(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def test_commands_use_the_file_name_and_the_frontmatter_or_first_line_description(tmp_path):
+    _command(tmp_path / "open.md", "---\ndescription: Open a PDF\nname: ignored\n---\n\nBody text.\n")
+    _command(tmp_path / "sign.md", "\n\n# Place a signature\n\nMore.\n")
+    _command(tmp_path / "hidden-only.txt", "x")
+    _command(tmp_path / ".dot.md", "x")
+    _command(tmp_path / "nested" / "deep.md", "x")  # sub-folders are ignored
+
+    cards = scan_commands(tmp_path, "tools:")
+
+    assert [(c["name"], c["invoke"], c["kind"], c["description"]) for c in cards] == [
+        ("open", "tools:open", "command", "Open a PDF"), ("sign", "tools:sign", "command", "Place a signature")]
+    assert cards[0]["path"] == str(tmp_path / "open.md") and cards[0]["invocation"] == "both"
+
+
+def test_a_command_is_yours_to_run_and_disable_model_invocation_is_respected(tmp_path):
+    _command(tmp_path / "a.md", "---\ndisable-model-invocation: true\n---\nDoes a.\n")
+    _command(tmp_path / "b.md", "---\nuser-invocable: false\n---\nDoes b.\n")
+    _command(tmp_path / "c.md", "---\ndescription: broken\nno closing fence\n")
+
+    by_name = {c["name"]: c for c in scan_commands(tmp_path)}
+
+    assert by_name["a"]["invocation"] == "you" and by_name["b"]["invocation"] == "both"
+    assert by_name["c"]["error"] == "Couldn't read this skill's details."
+
+
+def test_commands_join_your_project_and_plugin_skills_without_clashing_with_a_skill_of_the_same_name(tmp_path):
+    _command(tmp_path / ".claude" / "commands" / "park.md", "Parks a command.\n")
+    _skill(tmp_path / ".claude" / "skills" / "park", "park")
+    proj = tmp_path / "proj"
+    _command(proj / ".claude" / "commands" / "ship.md", "Ships it.\n")
+    _skill(proj / ".claude" / "skills" / "deploy", "deploy")
+    _synced_plugin(tmp_path, "tools~g2", "tools", ["one"])
+    _command(tmp_path / ".claude" / "plugins" / "synced" / BUCKET / "tools~g2" / "commands" / "open.md", "Opens.\n")
+
+    data = collect(tmp_path, [_project("proj", proj)])
+
+    assert [(c["invoke"], c["kind"]) for c in data["yours"]] == [("/park", "skill"), ("/park", "command")]
+    assert len({c["path"] for c in data["yours"]}) == 2  # the page keys cards by path
+    assert [c["invoke"] for c in data["projects"][0]["skills"]] == ["/deploy", "/ship"]
+    assert [c["invoke"] for c in data["plugins"][0]["skills"]] == ["tools:one", "tools:open"]
+    assert count_project_skills(str(proj)) == 2
+
+
+def test_a_project_with_only_commands_counts_them(tmp_path):
+    _command(tmp_path / ".claude" / "commands" / "go.md", "Go.\n")
+
+    assert count_project_skills(str(tmp_path)) == 1
+
+
+def test_skill_file_path_opens_command_files_only_inside_commands_folders(tmp_path):
+    proj = tmp_path / "proj"
+    mine = _command(tmp_path / ".claude" / "commands" / "go.md", "Go.\n")
+    theirs = _command(proj / ".claude" / "commands" / "ship.md", "Ship.\n")
+    _synced_plugin(tmp_path, "tools", "tools", ["one"])
+    plugin = _command(tmp_path / ".claude" / "plugins" / "synced" / BUCKET / "tools" / "commands" / "open.md", "Open.\n")
+    (tmp_path / ".claude" / "commands" / "notes.txt").write_text("x", encoding="utf-8")
+    other = _command(tmp_path / ".claude" / "agents" / "scout.md", "An agent.\n")  # a .md outside the commands folders
+    _command(tmp_path / "elsewhere" / "x.md", "x")
+    projects = [_project("proj", proj)]
+    skills, commands = skill_folders(tmp_path, projects), command_folders(tmp_path, projects)
+
+    for good in (mine, theirs, plugin):
+        assert skill_file_path(str(good), skills, commands) == good.resolve()
+    refused = [
+        other,
+        tmp_path / ".claude" / "commands" / "notes.txt",  # not .md
+        tmp_path / ".claude" / "commands" / ".." / "agents" / "scout.md",  # traversal out of the commands folder
+        tmp_path / ".claude" / "commands" / ".." / ".." / "elsewhere" / "x.md",
+        tmp_path / ".claude" / "skills" / "park" / "notes.md",
+    ]
+    for bad in refused:
+        assert skill_file_path(str(bad), skills, commands) is None, bad
+    assert skill_file_path(str(mine), skills) is None  # without the commands folders a command is not allowed

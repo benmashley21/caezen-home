@@ -96,6 +96,23 @@ def test_open_skill_file_opens_a_skill_from_your_folder_and_from_a_project(world
     assert opened == [str(mine.resolve()), str(theirs.resolve())]
 
 
+def test_open_skill_file_opens_a_command_file_from_a_commands_folder_only(world, monkeypatch):
+    tmp, home, projects = world
+    opened = []
+    monkeypatch.setattr(caezen_app_skills.os, "startfile", lambda path: opened.append(path), raising=False)
+    command = home / ".claude" / "commands" / "go.md"
+    command.parent.mkdir(parents=True)
+    command.write_text("Go.", encoding="utf-8")
+    stray = home / ".claude" / "agents" / "scout.md"
+    stray.parent.mkdir(parents=True)
+    stray.write_text("x", encoding="utf-8")
+    api = _api(tmp, home, projects)
+
+    assert api.open_skill_file(str(command))["ok"] is True
+    assert api.open_skill_file(str(stray))["ok"] is False
+    assert opened == [str(command.resolve())]
+
+
 @pytest.mark.parametrize("make", [
     lambda tmp, home: home / ".claude" / "settings.json",  # not a skill folder
     lambda tmp, home: home / ".claude" / "skills" / "park" / ".." / ".." / "settings.json",  # traversal out

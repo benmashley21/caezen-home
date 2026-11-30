@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Merges every open PR whose checks have passed, oldest first, then brings the local checkout up to date.
+# Maintainer tool. Merges every open PR you wrote (not other people's, not forks) whose checks have passed, oldest
+# first, then brings the local checkout up to date.
 # Stops at the first PR whose checks fail (later ones may build on it). Draft PRs are skipped, so mark one a draft
 # (gh pr ready N --undo) to hold it back. Run from anywhere: scripts/merge-ready.sh
 set -euo pipefail
@@ -10,7 +11,7 @@ merged=()
 before=$(git rev-parse --abbrev-ref HEAD)
 branches=()
 
-drafts=$(gh pr list --state open --json number,isDraft --jq '[.[] | select(.isDraft) | "#\(.number)"] | join(" ")')
+drafts=$(gh pr list --state open --author @me --json number,isDraft,isCrossRepository --jq '[.[] | select(.isDraft and (.isCrossRepository | not)) | "#\(.number)"] | join(" ")')
 if [ -n "$drafts" ]; then echo "Skipping drafts: $drafts"; fi
 
 while IFS=$'\t' read -r num title branch; do
@@ -26,8 +27,8 @@ while IFS=$'\t' read -r num title branch; do
   echo "#$num $title: merged"
   merged+=("#$num")
   branches+=("$branch")
-done < <(gh pr list --state open --json number,title,headRefName,createdAt,isDraft \
-  --jq 'sort_by(.createdAt) | .[] | select(.isDraft | not) | [.number, .title, .headRefName] | @tsv')
+done < <(gh pr list --state open --author @me --json number,title,headRefName,createdAt,isDraft,isCrossRepository \
+  --jq 'sort_by(.createdAt) | .[] | select((.isDraft | not) and (.isCrossRepository | not)) | [.number, .title, .headRefName] | @tsv')
 
 if [ "${#merged[@]}" -eq 0 ]; then
   echo "Nothing to merge"

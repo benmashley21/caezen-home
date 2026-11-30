@@ -7,7 +7,8 @@ import os
 from pathlib import Path
 
 from caezen_skills import (
-    collect, command_folders, count_project_skills, project_skill_cards, skill_file_path, skill_folders,
+    collect, command_folders, count_project_skills, plugin_skill_folders, project_skill_cards, skill_file_path,
+    skill_folders,
 )
 
 
@@ -40,7 +41,8 @@ class SkillActions:
     def _open_skill_file(self, path: str) -> dict:
         projects, _ = self._current()
         home = self._skill_home()
-        target = skill_file_path(path, skill_folders(home, projects), command_folders(home, projects))
+        plugins = plugin_skill_folders(home)
+        target = skill_file_path(path, skill_folders(home, projects, plugins), command_folders(home, projects, plugins))
         if target is None:
             return {"ok": False, "message": "That isn't one of your skill files, so it was not opened."}
         os.startfile(str(target))  # Windows: the default editor for .md

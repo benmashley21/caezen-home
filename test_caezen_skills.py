@@ -310,7 +310,7 @@ def test_a_command_is_yours_to_run_and_disable_model_invocation_is_respected(tmp
     by_name = {c["name"]: c for c in scan_commands(tmp_path)}
 
     assert by_name["a"]["invocation"] == "you" and by_name["b"]["invocation"] == "both"
-    assert by_name["c"]["error"] == "Couldn't read this skill's details."
+    assert "error" not in by_name["c"] and by_name["c"]["description"] == "description: broken"  # unparsed: all body
 
 
 def test_commands_join_your_project_and_plugin_skills_without_clashing_with_a_skill_of_the_same_name(tmp_path):

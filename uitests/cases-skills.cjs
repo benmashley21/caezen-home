@@ -19,6 +19,8 @@ const cases = [
     same((await names(page)).slice(0, 4), ["/demo-broken", "/demo-command", "/demo-notes", "/demo-report"], "your skills in order");
     same(await page.locator(".skill-card", { has: page.locator('.mname:text-is("/demo-command")') }).locator(".mtype").allTextContents(), ["You or Claude", "command"], "a command carries a command tag");
     same(await page.locator(".skill-card .mtype", { hasText: "command" }).count(), 1, "only the command is tagged");
+    same(await page.locator('[data-skillopen*="demo-command"]').getAttribute("aria-label"), "Open /demo-command demo-command.md", "command Open label");
+    same(await page.locator('[data-skillopen*="demo-notes"]').getAttribute("aria-label"), "Open /demo-notes SKILL.md", "skill Open label");
     same(await page.locator("[data-skillplugin]").count(), 4, "plugin groups");
     same(await page.locator('[data-skillplugin][aria-expanded="true"]').count(), 0, "plugins start collapsed");
     await page.click('[data-skillplugin="sample-plugin"]');

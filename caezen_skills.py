@@ -13,16 +13,24 @@ Synced plugins: a folder is named after its plugin, with "~g2", "~g3" for later 
 .meta.json beside each folder only says "available", and .last-complete-round names a sync round rather than a
 plugin, so neither picks a generation. A plugin that is also installed locally is shown once, from the local install.
 """
+import os
 import re
 from pathlib import Path
 
-from caezen_agents import AgentFormatError, _json_dict, _read_text, parse_frontmatter, plugin_installs
+from caezen_agents import AgentFormatError, _json_dict, parse_frontmatter, plugin_installs
 
 SKILL_FILE = "SKILL.md"
 GENERATION = re.compile(r"~g(\d+)$")
 FLAGS_OFF = {"false", "no", "0"}
 FLAGS_ON = {"true", "yes", "1"}
 BAD_FILE = "Couldn't read this skill's details."
+READ_MAX = 64 * 1024  # the frontmatter and the first lines are all the page needs; a huge file is not read whole
+
+
+def _read_head(path) -> str:
+    """The first 64 KB of a SKILL.md or command file as text."""
+    with open(path, "rb") as handle:
+        return handle.read(READ_MAX).decode("utf-8-sig", errors="replace")
 
 
 def skills_dir(home) -> Path:
@@ -63,7 +71,7 @@ def _skill_from_folder(folder: Path, prefix: str):
     if not path.is_file():
         return None
     try:
-        parsed = parse_frontmatter(_read_text(path))
+        parsed = parse_frontmatter(_read_head(path))
     except (OSError, AgentFormatError):
         return _card(path, folder.name, prefix, error=BAD_FILE)
     if parsed is None:
@@ -78,26 +86,31 @@ def _skill_from_folder(folder: Path, prefix: str):
 
 def scan_skills(folder, prefix: str = "", skip=()) -> list:
     """Every skill in a folder's visible sub-folders, sorted by name. skip is folder names to leave out."""
-    found = (_skill_from_folder(d, prefix) for d in _subdirs(Path(folder)) if d.name not in skip)
+    skip = {name.lower() for name in skip}
+    found = (_skill_from_folder(d, prefix) for d in _subdirs(Path(folder)) if d.name.lower() not in skip)
     return sorted((card for card in found if card is not None), key=lambda card: card["name"].lower())
 
 
 def _first_line(body: str) -> str:
     for line in body.splitlines():
         line = line.strip().lstrip("#").strip()
-        if line:
+        if line and set(line) - set("-=*_ "):  # a line of only dashes or the like is a rule, not text
             return line
     return ""
 
 
 def _command_from_file(path: Path, prefix: str) -> dict:
     """The card for one slash-command file. Its name is the file name; the description is the frontmatter
-    description, else the first non-empty line of the text."""
+    description, else the first non-empty line of the text. A command whose frontmatter does not parse is treated
+    as all body, since a command file need not have frontmatter at all."""
     try:
-        text = _read_text(path)
-        parsed = parse_frontmatter(text)
-    except (OSError, AgentFormatError):
+        text = _read_head(path)
+    except OSError:
         return _card(path, path.stem, prefix, kind="command", error=BAD_FILE)
+    try:
+        parsed = parse_frontmatter(text)
+    except AgentFormatError:
+        parsed = None
     fields, extra, body = parsed if parsed is not None else ({}, {}, text)
     description = " ".join([fields.get("description", ""), *extra.get("description", [])]).strip()
     model_off = fields.get("disable-model-invocation", "").strip().lower() in FLAGS_ON  # a command is always yours to run
@@ -105,12 +118,16 @@ def _command_from_file(path: Path, prefix: str) -> dict:
                  invocation="you" if model_off else "both")
 
 
-def scan_commands(folder, prefix: str = "") -> list:
-    """Every top-level *.md file in a commands folder, sorted by name. Sub-folders are ignored."""
+def _command_files(folder: Path) -> list:
     try:
-        files = [p for p in Path(folder).iterdir() if p.suffix.lower() == ".md" and not p.name.startswith(".") and p.is_file()]
+        return [p for p in folder.iterdir() if p.suffix.lower() == ".md" and not p.name.startswith(".") and p.is_file()]
     except OSError:
         return []
+
+
+def scan_commands(folder, prefix: str = "") -> list:
+    """Every top-level *.md file in a commands folder, sorted by name. Sub-folders are ignored."""
+    files = _command_files(Path(folder))
     return sorted((_command_from_file(p, prefix) for p in files), key=lambda card: card["name"].lower())
 
 
@@ -153,7 +170,8 @@ def synced_plugins(home) -> list:
 
 def plugin_skill_folders(home) -> list:
     """(plugin name, skills folder) for every plugin read: installed ones first, then synced ones whose plugin is
-    not already installed."""
+    not already installed. A plugin installed here but switched off still shows from its synced copy: that copy is
+    the one Claude Code loads from claude.ai."""
     out = [(name, root / "skills") for name, root in plugin_installs(home)]
     have = {name for name, _ in out}
     return out + [(name, folder / "skills") for name, folder in synced_plugins(home) if name not in have]
@@ -179,7 +197,11 @@ def project_skill_cards(path: str) -> list:
 
 
 def count_project_skills(path: str) -> int:
-    return len(project_skill_cards(path))
+    """How many cards project_skill_cards would give, without opening any file (this runs on every data poll)."""
+    if not path:
+        return 0
+    skills = sum(1 for d in _subdirs(project_folder(path)) if (d / SKILL_FILE).is_file())
+    return skills + len(_command_files(Path(path) / ".claude" / "commands"))
 
 
 def collect(home, projects) -> dict:
@@ -195,26 +217,50 @@ def collect(home, projects) -> dict:
             "plugins": plugin_skills(home)}
 
 
-def skill_folders(home, projects) -> list:
-    """Every folder the app reads skills from. Open is allowed only inside these."""
+def skill_folders(home, projects, plugins=None) -> list:
+    """Every folder the app reads skills from. Open is allowed only inside these. plugins is the result of
+    plugin_skill_folders, when the caller already has it."""
+    plugins = plugin_skill_folders(home) if plugins is None else plugins
     folders = [skills_dir(home)]
+    folders += [bucket for bucket in _subdirs(skills_dir(home) / "synced")]
     folders += [project_folder(p.path) for p in projects if p.path]
-    folders += [folder for _, folder in plugin_skill_folders(home)]
+    folders += [folder for _, folder in plugins]
     return folders
 
 
-def command_folders(home, projects) -> list:
+def command_folders(home, projects, plugins=None) -> list:
     """Every folder the app reads slash-command files from."""
+    plugins = plugin_skill_folders(home) if plugins is None else plugins
     folders = [commands_dir(home)]
     folders += [Path(p.path) / ".claude" / "commands" for p in projects if p.path]
-    folders += [folder.parent / "commands" for _, folder in plugin_skill_folders(home)]
+    folders += [folder.parent / "commands" for _, folder in plugins]
     return folders
+
+
+def _lexical(path) -> str:
+    return os.path.normcase(os.path.abspath(str(path)))
+
+
+def _holds(file: str, folder: str) -> bool:
+    """Whether file sits directly in folder, or in one of its sub-folders when the name is SKILL.md (a skill folder
+    holds <skill>/SKILL.md, a commands folder holds <name>.md)."""
+    parent = os.path.dirname(file)
+    if os.path.basename(file).lower() == SKILL_FILE.lower():
+        return os.path.dirname(parent) == folder
+    return parent == folder
 
 
 def skill_file_path(path, folders, commands=()):
-    """The resolved path when path is a SKILL.md inside one of folders, or a .md file inside one of the commands
-    folders, else None."""
-    if not isinstance(path, str) or not path.strip():
+    """The resolved path when path is a SKILL.md at <folder>/<skill>/SKILL.md for one of folders, or a top-level .md
+    file in one of the commands folders, else None.
+
+    The file must exist and be a file. It is accepted when its resolved location is inside a resolved folder, or
+    when the path as written is inside the folder as written: a skill folder that is a link or junction to
+    somewhere else still opens, as does a home whose .claude folder is a junction. A path with a .. part, a
+    \\\\ prefix (UNC or \\\\?\\ forms) or a NUL is refused."""
+    if not isinstance(path, str) or not path.strip() or "\0" in path or path.startswith("\\\\"):
+        return None
+    if ".." in Path(path).parts:
         return None
     try:
         target = Path(path).resolve(strict=True)
@@ -228,11 +274,12 @@ def skill_file_path(path, folders, commands=()):
         allowed = commands
     else:
         return None
+    written = _lexical(path)
     for folder in allowed:
         try:
-            base = Path(folder).resolve()
+            resolved = _lexical(Path(folder).resolve())
         except (OSError, RuntimeError):
-            continue
-        if target.is_relative_to(base):
+            resolved = None
+        if (resolved and _holds(_lexical(target), resolved)) or _holds(written, _lexical(folder)):
             return target
     return None

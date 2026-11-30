@@ -289,6 +289,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
     def _shutdown(self) -> None:  # underscore: pywebview would publish a public name to JS
         """Called when the window closes: ends every terminal and stops the socket server."""
         self._usage.stop()
+        self._stop_auto_update()  # lets a merge that is under way finish
         self._stop_sync_watch()
         if self._alerts is not None:
             self._alerts.stop()

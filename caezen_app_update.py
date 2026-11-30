@@ -5,6 +5,11 @@ app on request.
 The version is the git HEAD of the app folder, or, when it is not a git checkout, the newest modification time of
 caezen_*.py and ui/*. Restart: a detached helper waits for this process to exit (the single-instance mutex goes with
 it), then starts the same command line again; the window is then closed the normal way.
+
+Automatic update: a daemon thread fetches main from GitHub a minute after start-up and every 15 minutes
+(caezen_update_git.check_for_update) and fast-forwards the folder when that is safe. A pull changes HEAD, so the banner
+above takes over; when an update can't be applied, update_status carries blocked/reason for a second banner. Never
+restarts by itself. Off with the auto_update setting; never in a smoke run or a --variant window.
 """
 import json
 import logging
@@ -15,12 +20,16 @@ import threading
 import time
 from pathlib import Path
 
+from caezen_app_alerts import SETTINGS_FILE
 from caezen_data import APP_DIR
 from caezen_git import QUIET
+from caezen_update_git import check_for_update
 
 log = logging.getLogger("caezen_app")
 
 CACHE_SECONDS = 30
+FIRST_CHECK_SECONDS = 60  # after start-up, so launching isn't slowed
+CHECK_EVERY_SECONDS = 15 * 60
 WAIT_SECONDS = 30  # the helper gives up waiting for the old window to exit after this long
 
 # Runs as `pythonw -c HELPER <pid> <cwd> <json argv> <timeout>`: waits for the pid to end, then starts the app again.
@@ -72,6 +81,10 @@ class UpdateActions:
             self._update_lock = threading.Lock()
             self._update_start = None
             self._update_seen = (0.0, "")
+            self._update_blocked = ""  # why the last check couldn't apply an update ("" = nothing waiting)
+            self._update_command = ""  # what the person can run to fix it, when there is one
+            self._update_check_lock = threading.Lock()  # one check at a time
+            self._update_stop = threading.Event()
         return self._update_lock
 
     def _update_version(self) -> str:
@@ -87,7 +100,8 @@ class UpdateActions:
             log.exception("update watch: could not read the code version")
 
     def update_status(self) -> dict:
-        """{updated, from, to}: has the code on disk changed since this window started? Cached for 30 s; never raises."""
+        """{updated, from, to, blocked, reason, command}: has the code on disk changed since this window started (cached
+        for 30 s), and is an update waiting that can't be applied by itself? Never raises."""
         try:
             with self._update_lock_():
                 if self._update_start is None:
@@ -97,10 +111,98 @@ class UpdateActions:
                 if not seen or clock() - at >= CACHE_SECONDS:
                     seen = self._update_version()
                     self._update_seen = (clock(), seen)
-                return {"updated": seen != self._update_start, "from": self._update_start, "to": seen}
+                return {"updated": seen != self._update_start, "from": self._update_start, "to": seen,
+                        "blocked": bool(self._update_blocked), "reason": self._update_blocked,
+                        "command": self._update_command}
         except Exception:
             log.exception("update check failed")
-            return {"updated": False, "from": "", "to": ""}
+            return {"updated": False, "from": "", "to": "", "blocked": False, "reason": "", "command": ""}
+
+    def _auto_update_setting(self):
+        """The saved auto_update setting, read strictly from settings.json: True (also with no file yet: a fresh install),
+        False, or None when the file is there but can't be read, in which case the background check skips this round."""
+        try:
+            text = Path(SETTINGS_FILE).read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return None
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return None
+        return data.get("auto_update", True) is not False if isinstance(data, dict) else None
+
+    def _clear_update_blocked(self) -> None:
+        """Forgets a can't-apply reason (the setting was switched off, or the situation changed)."""
+        with self._update_lock_():
+            self._update_blocked = self._update_command = ""
+
+    def _start_auto_update(self) -> None:  # underscore: not published to the page
+        """Starts the background check. Nothing at all in a smoke run or a --variant window (the main window does it)."""
+        if getattr(self, "_variant", ""):
+            return
+        self._update_lock_()
+        threading.Thread(target=self._auto_update_loop, name="caezen-auto-update", daemon=True).start()
+
+    def _stop_auto_update(self) -> None:  # underscore: not published to the page
+        """The window is closing: no new checks, and let one that is half-way through a merge finish (up to 5 s)."""
+        self._update_lock_()
+        self._update_stop.set()
+        if self._update_check_lock.acquire(timeout=5):
+            self._update_check_lock.release()
+
+    def _auto_update_loop(self) -> None:
+        wait = getattr(self, "_update_first", FIRST_CHECK_SECONDS)
+        while not self._update_stop.wait(wait):
+            self._run_update_check()
+            wait = getattr(self, "_update_every", CHECK_EVERY_SECONDS)
+
+    def _run_update_check(self, manual: bool = False) -> dict:
+        """One check: {state, message, reason, command}. No git at all in a smoke run or a variant. The background check
+        also needs the setting on and readable; the Settings button (manual) always checks and applies. Never raises."""
+        def said(state, message, reason="", command=""):
+            return {"state": state, "message": message, "reason": reason, "command": command}
+
+        try:
+            if getattr(self, "_variant", ""):
+                return said("skipped", "Only the main window checks for updates.")
+            if not manual:
+                on = self._auto_update_setting()
+                if on is None:
+                    log.warning("update check skipped: settings.json couldn't be read; will retry")
+                    return said("skipped", "Couldn't read the settings.")
+                if not on:
+                    self._clear_update_blocked()  # a banner left from before the switch went off
+                    return said("skipped", "Automatic updates are off.")
+            self._update_lock_()
+            if self._update_stop.is_set() or not self._update_check_lock.acquire(blocking=False):
+                return said("skipped", "A check is already running.")
+            try:
+                run = getattr(self, "_update_git_run", None)
+                result = check_for_update(getattr(self, "_update_folder", None) or APP_DIR, **({"run": run} if run else {}))
+            finally:
+                self._update_check_lock.release()
+            state, message = result["state"], result["message"]
+            with self._update_lock_():
+                if state in ("uptodate", "updated", "blocked"):
+                    shown = state == "blocked" and result.get("banner", True)  # on another branch is normal: no banner
+                    self._update_blocked = message if shown else ""
+                    self._update_command = result.get("command", "") if shown else ""
+                if state == "updated":
+                    self._update_seen = (0.0, "")  # HEAD moved: let update_status see it now, not in 30 s
+            return said(state, message, message if state == "blocked" else "", result.get("command", ""))
+        except Exception as exc:
+            log.exception("automatic update check failed")
+            return said("failed", f"Couldn't check: {exc}")
+
+    def update_check_now(self) -> dict:
+        """The Settings button: one check right away, whatever the setting says. {ok, state, message} with the sentence to show."""
+        r = self._run_update_check(manual=True)
+        text = r["message"]
+        if r["state"] == "blocked":
+            text = f"An update is waiting, but it can't be applied automatically: {r['reason']}" + (f": {r['command']}" if r["command"] else ".")
+        return {"ok": r["state"] not in ("failed", "skipped"), "state": r["state"], "message": text}
 
     def restart_app(self) -> dict:
         """Starts a detached helper that relaunches this command line once this process has exited, then closes the

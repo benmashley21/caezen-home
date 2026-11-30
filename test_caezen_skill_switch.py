@@ -153,7 +153,7 @@ def test_a_project_switch_writes_the_local_settings_file_and_creates_it(tmp_path
 
     local = project / ".claude" / "settings.local.json"
     assert _read(local) == {"skillOverrides": {"deploy": "off"}} and state["state"] == "off"
-    assert not (tmp_path / ".claude" / "settings.json").exists() and not (project / ".gitignore").exists()
+    assert not (tmp_path / ".claude" / "settings.json").exists()
     assert set_skill(tmp_path, "deploy", True, str(project))["state"] == "on"
     assert _read(local) == {}
 

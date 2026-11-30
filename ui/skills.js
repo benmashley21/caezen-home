@@ -192,5 +192,21 @@
     if (keepChip) { const chip = $("main").querySelector(`[data-skillfilter="${CZ.skillSwitch.filter()}"]`); if (chip) chip.focus(); }
   }
 
-  CZ.skills = { page, projectHtml, reset, cards, group, redraw };
+  // Reads the page (and each project tab already opened) again and redraws, keeping the search text, filter chip, open
+  // groups and scroll position. A failed read keeps what is on screen.
+  function refetch(then) {
+    const id = ++state.seq;
+    const keys = Object.keys(state.projects);
+    const top = $("main").scrollTop;
+    Promise.all([api.all(), ...keys.map((k) => api.project(k))]).then(([all, ...projects]) => {
+      if (id !== state.seq) return;
+      if (all && all.ok) state.all = all;
+      keys.forEach((k, i) => { if (projects[i] && projects[i].skills) state.projects[k] = projects[i]; });
+      CZ.render();
+      $("main").scrollTop = top;
+      if (then) then();
+    }, () => { if (then) then(); });
+  }
+
+  CZ.skills = { page, projectHtml, reset, cards, group, redraw, refetch };
 })();

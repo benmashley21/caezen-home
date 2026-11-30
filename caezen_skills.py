@@ -18,7 +18,7 @@ import re
 from pathlib import Path
 
 from caezen_agents import AgentFormatError, _json_dict, parse_frontmatter
-from caezen_skill_switch import effective_overrides, enabled_plugins, plugin_display, skill_display
+from caezen_skill_switch import effective_overrides, enabled_plugins, plugin_display, plugin_note, skill_display
 
 SKILL_FILE = "SKILL.md"
 GENERATION = re.compile(r"~g(\d+)$")
@@ -215,12 +215,14 @@ def plugin_skill_folders(home) -> list:
     return [(p["name"], p["folder"]) for p in plugin_sources(home)]
 
 
-def plugin_skills(home) -> list:
-    """[{plugin, id, on, required, skills}] sorted by plugin, only for plugins that have skills."""
+def plugin_skills(home, projects=()) -> list:
+    """[{plugin, id, on, required, note, skills}] sorted by plugin, only for plugins that have skills. on is the user
+    setting; note says where a project's own settings files say the opposite."""
     groups = {}
     for source in plugin_sources(home):
         group = groups.setdefault(source["id"], {"plugin": source["name"], "id": source["id"], "on": source["on"],
-                                                 "required": source["required"], "skills": []})
+                                                 "required": source["required"], "skills": [],
+                                                 "note": plugin_note(source["id"], source["on"], projects)})
         known = {card["path"] for card in group["skills"]}
         folder, name = source["folder"], source["name"]
         for card in _both(scan_skills(folder, f"{name}:"), scan_commands(folder.parent / "commands", f"{name}:")):
@@ -270,7 +272,7 @@ def collect(home, projects) -> dict:
     for card in claude_ai:  # synced because they are on there, and managed there
         card.update(state="on", state_label="On", switch="claude_ai", note="Managed on claude.ai")
     return {"yours": with_state(your_skills(home), effective_overrides(home)), "projects": project_cards,
-            "claude_ai": claude_ai, "plugins": plugin_skills(home)}
+            "claude_ai": claude_ai, "plugins": plugin_skills(home, projects)}
 
 
 def skill_folders(home, projects, plugins=None) -> list:

@@ -129,8 +129,8 @@ const cases = [
   { name: "settings: search filters by label and help, hides empty sections, and says when nothing matches", async run({ page }) {
     await page.click("#gear");
     await page.fill("#set-q", "github");
-    same(await page.$$eval(".srow:not([hidden])", (e) => e.map((x) => x.dataset.settingRow)), ["git_fetch_every"], "rows");
-    same(await page.$$eval(".snavb:not([hidden])", (e) => e.map((x) => x.textContent.trim())), ["Projects & Git"], "nav");
+    same(await page.$$eval(".srow:not([hidden])", (e) => e.map((x) => x.dataset.settingRow)), ["auto_update", "git_fetch_every"], "rows");
+    same(await page.$$eval(".snavb:not([hidden])", (e) => e.map((x) => x.textContent.trim())), ["General", "Projects & Git"], "nav");
     await page.fill("#set-q", "zzzz");
     ok(await page.$eval("#set-none", (e) => !e.hidden && e.textContent.includes("zzzz")), "no-match note");
     await page.keyboard.press("Escape");  // clears the search first

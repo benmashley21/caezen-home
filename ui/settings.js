@@ -37,6 +37,7 @@
     pick: (start) => (CZ.isApp() ? window.pywebview.api.choose_folder(start) : Promise.resolve({ ok: true, path: (window.CAEZEN_SNAPSHOT || {}).preview_pick || "C:\\Preview\\Projects" })),
     startup: (on) => (CZ.isApp() ? window.pywebview.api.set_start_with_windows(on) : Promise.resolve({ ok: true, message: "Saved", enabled: on })),
     folder: () => (CZ.isApp() ? window.pywebview.api.open_data_folder() : Promise.resolve({ ok: true, message: "Opening the data folder (preview: the app will do this)" })),
+    update: () => (CZ.isApp() ? window.pywebview.api.update_check_now() : Promise.resolve((window.CAEZEN_SNAPSHOT || {}).update_check || { ok: true, state: "uptodate", message: "Up to date" })),
     log: () => (CZ.isApp() ? window.pywebview.api.open_log() : Promise.resolve({ ok: true, message: "Opening the log (preview: the app will do this)" })),
   };
 
@@ -59,10 +60,26 @@
   }
   const rowAttrs = (e, text) => `class="srow" data-setting-row="${esc(e.key)}" data-text="${esc(text)}"${matches(text) ? "" : " hidden"}`;
 
+  // Under the Update automatically row: one check right now, with its outcome on the line beside it.
+  const updateNow = () => `<p class="shelp supdnow"><button class="btn sm" type="button" data-sset-update>Check for updates now</button> <span class="supd" role="status" aria-live="polite"></span></p>`;
+
+  async function checkUpdate(btn) {
+    const out = btn.parentElement.querySelector(".supd");
+    btn.disabled = true;
+    out.classList.remove("serr");
+    out.textContent = "Checking…";
+    let r;
+    try { r = await api.update(); } catch (err) { r = { ok: false, message: "Couldn't check: " + String((err && err.message) || err) }; }
+    out.textContent = (r && r.message) || "Couldn't check.";
+    out.classList.toggle("serr", !(r && r.ok));
+    btn.disabled = false;
+    if (window.CZUpdate) CZUpdate.refresh();  // a pull or a can't-apply reason shows in the banner now
+  }
+
   function switchRow(e) {
     const attr = e.type === "startup" ? "data-setting-startup" : `data-setting="${esc(e.key)}"`;
     return `<div ${rowAttrs(e, textOf(e.label, e.help))}>
-      <div class="stext"><label for="set-${esc(e.key)}">${esc(e.label)}</label>${describe(e)}</div>
+      <div class="stext"><label for="set-${esc(e.key)}">${esc(e.label)}</label>${describe(e, e.key === "auto_update" ? updateNow() : "")}</div>
       <input class="sw" type="checkbox" role="switch" id="set-${esc(e.key)}" ${attr} aria-describedby="${describedBy(e)}"${e.value ? " checked" : ""}${e.disabled_reason ? " disabled" : ""}>
     </div>`;
   }
@@ -348,6 +365,8 @@
     }
     const fb = e.target.closest("[data-sset-folder]");
     if (fb) { const [what, key] = fb.dataset.ssetFolder.split(":"); folderAct(what, key); return; }
+    const upd = e.target.closest("[data-sset-update]");
+    if (upd) { checkUpdate(upd); return; }
     const act = e.target.closest("[data-sset-open]");
     if (act) openPath(act.dataset.ssetOpen);
   });

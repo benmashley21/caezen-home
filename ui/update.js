@@ -1,13 +1,16 @@
 /* Caezen Home update notice: a slim banner under the top bar when the app's code on disk is newer than the code this
    window started with (a PR was merged under it). Polls window.pywebview.api.update_status() every 60 s and on window
-   focus. Restart calls restart_app(); Later hides it until the version changes again. In the preview it shows nothing
-   unless window.CAEZEN_SNAPSHOT.update is set, e.g. {updated: true, from: "a", to: "b"}. */
+   focus. Restart calls restart_app(); Later hides it until the version changes again. A second banner says an update is
+   waiting but can't be applied automatically (status.blocked, status.reason); Dismiss hides it for this session (until the
+   reason changes). In the preview it shows nothing unless window.CAEZEN_SNAPSHOT.update is set, e.g.
+   {updated: true, from: "a", to: "b"} or {blocked: true, reason: "..."}. */
 const CZUpdate = (() => {
   const $ = (id) => document.getElementById(id);
   const isApp = () => !!(window.pywebview && window.pywebview.api);
   const POLL_MS = 60 * 1000;
   let status = null;
   let later = null;     // the "to" version Later was pressed for
+  let dismissed = null; // the can't-apply reason Dismiss was pressed for
   let painted = "";
 
   async function fetchStatus() {
@@ -19,10 +22,18 @@ const CZUpdate = (() => {
     const host = $("updbanner");
     if (!host) return;
     const show = !!(status && status.updated && status.to !== later);
-    const sig = show ? String(status.to) : "";
+    const stuck = !show && !!(status && status.blocked && status.reason && status.reason !== dismissed);
+    const sig = show ? "u:" + String(status.to) : stuck ? "b:" + status.reason : "";
     if (sig === painted) return;
     painted = sig;
-    host.hidden = !show;
+    host.hidden = !show && !stuck;
+    if (stuck) {
+      host.innerHTML = `<div class="fmt warn" role="status">
+      <svg class="i fmt-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-alert"/></svg>
+      <div class="fmt-body"><p class="fmt-head" data-upd-blocked>An update for Caezen Home is waiting, but it can't be applied automatically: ${CZ.esc(status.reason)}.</p></div>
+      <div class="fmt-actions"><button class="btn sm ghost" type="button" data-upd="dismiss">Dismiss</button></div></div>`;
+      return;
+    }
     host.innerHTML = show ? `<div class="fmt warn" role="status">
       <svg class="i fmt-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-alert"/></svg>
       <div class="fmt-body"><p class="fmt-head">Caezen Home was updated — restart to use the new version.</p></div>
@@ -51,6 +62,7 @@ const CZUpdate = (() => {
     const b = ev.target.closest("[data-upd]");
     if (!b) return;
     if (b.dataset.upd === "later") { later = status && status.to; paint(); }
+    else if (b.dataset.upd === "dismiss") { dismissed = status && status.reason; paint(); }
     else restart();
   }
 

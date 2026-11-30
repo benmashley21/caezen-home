@@ -38,6 +38,7 @@ RETRY_STATUSES = (429, 503)  # the endpoint is asking for less traffic
 STALE_MS = 30 * 60 * 1000  # a reading older than this is dimmed on the page
 TIMEOUT_SECONDS = 15
 SIGN_IN_MESSAGE = "Sign in to Claude Code to see usage"
+OFF_MESSAGE = "Usage fetching is off"
 EXPIRED_MESSAGE = "Claude Code needs to refresh its sign-in — open Claude Code"
 LABELS = {
     "five_hour": "Session (5h)",
@@ -272,7 +273,8 @@ class UsageMonitor:
     """Holds the last usage reading and refreshes it. Refreshes never overlap; reads never wait on the network."""
 
     def __init__(self, *, read_token=read_access_token, fetch=fetch_usage, now_ms=None, interval=POLL_SECONDS,
-                 feed=None):
+                 feed=None, switch=lambda: True):
+        self._switch = switch  # the usage_fetch setting, read live: False means nothing is read or asked
         self._read_token = read_token
         self._fetch = fetch
         self._now = now_ms or (lambda: int(time.time() * 1000))
@@ -290,10 +292,28 @@ class UsageMonitor:
         self._thread = None
         self._stop = threading.Event()
 
-    def refresh(self, manual: bool = False) -> str:
+    def _enabled(self) -> bool:
+        try:
+            return bool(self._switch())
+        except Exception:
+            return False  # a privacy switch fails closed: an unreadable setting means off
+
+    def _go_quiet(self) -> None:
+        """Usage fetching is off: forget the reading, so nothing stale shows or alerts, and start clean when it is on."""
+        with self._state_lock:
+            self._status, self._message, self._good = "off", OFF_MESSAGE, None
+            self._next_poll, self._feed_at = 0, None
+            self._failures, self._retry_until, self._wait = 0, 0, self._interval
+
+    def refresh(self, manual: bool = False, if_due: bool = False) -> str:
         """Asks the endpoint once. A manual refresh inside a Retry-After window asks nothing and returns the notice
         "Claude asked to wait N min"; otherwise the notice is "" and a request was made. While the feed is fresh
-        nothing is asked: the notice says the status line is supplying the figures."""
+        nothing is asked: the notice says the status line is supplying the figures. With usage_fetch off, nothing is
+        read or asked, and there is no notice. if_due (the background tick) asks nothing when another thread has polled
+        since the tick saw the poll was due."""
+        if not self._enabled():
+            self._go_quiet()
+            return ""  # the banner already says it is off
         self._adopt_feed()
         if self._feed_fresh():
             return FEED_NOTICE if manual else ""
@@ -302,6 +322,9 @@ class UsageMonitor:
             if minutes:
                 return f"Claude asked to wait {minutes} min"
         with self._poll_lock:
+            with self._state_lock:
+                if if_due and self._now() < self._next_poll:
+                    return ""  # another thread polled while this one waited for the lock
             tokens = []  # every token read this time, so a message can be scrubbed of them
             now = self._now()
             try:
@@ -327,16 +350,21 @@ class UsageMonitor:
                 self._record("ok", "", good=(windows, self._now(), SOURCE_ENDPOINT))
             with self._state_lock:
                 self._next_poll = self._now() + max(self._interval, self._wait) * 1000
+            if not self._enabled():  # switched off while the request was out: keep nothing from it
+                self._go_quiet()
         return ""
 
     def tick(self) -> None:
         """One step of the background loop: adopt a changed feed, and ask the endpoint only when the feed is not fresh
         and the endpoint may be asked again."""
+        if not self._enabled():
+            self._go_quiet()
+            return
         self._adopt_feed()
         with self._state_lock:
             due = self._now() >= self._next_poll
         if due and not self._feed_fresh():
-            self.refresh()
+            self.refresh(if_due=True)
 
     def _adopt_feed(self) -> None:
         """Takes a feed reading that is newer than the reading held. An older feed never replaces a newer reading."""
@@ -389,6 +417,8 @@ class UsageMonitor:
         tokens.append(token)
         status, body = self._fetch(token)
         if status in AUTH_REFUSED:
+            if not self._enabled():
+                raise UsageUnavailable("usage fetching is off")
             token = self._read_token()  # Claude Code refreshes the file; take the new token, once
             tokens.append(token)
             status, body = self._fetch(token)

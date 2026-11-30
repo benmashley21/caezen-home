@@ -230,6 +230,18 @@ cases.push(
     await page.fill("#set-q", "suggest");
     same(await page.$$eval("[data-setting-row]:not([hidden])", (e) => e.map((x) => x.dataset.settingRow)), ["projects_folder"], "rows");
   } },
+  { name: "settings: the Fetch usage switch sits with the usage alerts, is on by default and saves", async run({ page }) {
+    await page.click("#gear");
+    await page.waitForSelector('input[data-setting="usage_fetch"]');
+    ok(await page.isChecked('input[data-setting="usage_fetch"]'), "on by default");
+    same((await page.textContent('[data-setting-row="usage_fetch"] label')).trim(), "Fetch usage from Anthropic", "label");
+    same((await page.textContent('[data-setting-row="usage_fetch"] .shelp')).trim(), "Reads your Claude sign-in to show plan usage. Uses an unofficial endpoint.", "help");
+    const rows = await page.$$eval("[data-setting-row]", (e) => e.map((x) => x.dataset.settingRow));
+    same(rows.indexOf("usage_fetch"), rows.indexOf("usage_alerts") + 1, "next to the usage alerts");
+    await page.uncheck('input[data-setting="usage_fetch"]');
+    await page.waitForFunction(() => document.getElementById("set-status").textContent === "Saved");
+    same(await page.evaluate(() => window.CAEZEN_SNAPSHOT.usage_fetch), false, "saved");
+  } },
 );
 
 module.exports = cases;

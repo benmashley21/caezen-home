@@ -6,7 +6,9 @@ message, so the page never sees a raised error. Uses Api's _run, _current, _proj
 import os
 from pathlib import Path
 
-from caezen_skills import collect, count_project_skills, project_skill_cards, skill_file_path, skill_folders
+from caezen_skills import (
+    collect, command_folders, count_project_skills, project_skill_cards, skill_file_path, skill_folders,
+)
 
 
 class SkillActions:
@@ -37,7 +39,8 @@ class SkillActions:
 
     def _open_skill_file(self, path: str) -> dict:
         projects, _ = self._current()
-        target = skill_file_path(path, skill_folders(self._skill_home(), projects))
+        home = self._skill_home()
+        target = skill_file_path(path, skill_folders(home, projects), command_folders(home, projects))
         if target is None:
             return {"ok": False, "message": "That isn't one of your skill files, so it was not opened."}
         os.startfile(str(target))  # Windows: the default editor for .md

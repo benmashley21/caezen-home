@@ -1,5 +1,5 @@
 /* UI behaviour cases for the Skills page and a project's Skills tab. Same shape as cases.cjs. The preview supplies
-   invented skills: 3 of yours, 2 in one project, 2 from claude.ai and 7 across 4 plugins (14 in all). */
+   invented skills: 4 of yours (one a slash command), 2 in one project, 2 from claude.ai and 7 across 4 plugins (15 in all). */
 const { ok, same } = require("./case-helpers.cjs");
 
 const openSkills = async (page) => {
@@ -14,9 +14,11 @@ const cases = [
   { name: "skills: the page lists each group, with plugins collapsed when there are many and a note about built-in skills", async run({ page }) {
     await openSkills(page);
     same(await headings(page), ["Your skills", "Project skills", "From claude.ai", "Plugins"], "section headings");
-    same((await count(page)).trim(), "14 skills", "total");
+    same((await count(page)).trim(), "15 skills", "total");
     ok((await page.textContent("#main")).includes("Claude Code's built-in skills (such as /code-review and /simplify) aren't listed here."), "built-in note");
-    same((await names(page)).slice(0, 3), ["/demo-broken", "/demo-notes", "/demo-report"], "your skills in order");
+    same((await names(page)).slice(0, 4), ["/demo-broken", "/demo-command", "/demo-notes", "/demo-report"], "your skills in order");
+    same(await page.locator(".skill-card", { has: page.locator('.mname:text-is("/demo-command")') }).locator(".mtype").allTextContents(), ["You or Claude", "command"], "a command carries a command tag");
+    same(await page.locator(".skill-card .mtype", { hasText: "command" }).count(), 1, "only the command is tagged");
     same(await page.locator("[data-skillplugin]").count(), 4, "plugin groups");
     same(await page.locator('[data-skillplugin][aria-expanded="true"]').count(), 0, "plugins start collapsed");
     await page.click('[data-skillplugin="sample-plugin"]');
@@ -43,7 +45,7 @@ const cases = [
     await openSkills(page);
     await page.fill("#skl-q", "DEMO-REPORT");
     same(await names(page), ["/demo-report"], "by name");
-    same((await count(page)).trim(), "1 of 14 skills", "count while filtering");
+    same((await count(page)).trim(), "1 of 15 skills", "count while filtering");
     await page.fill("#skl-q", "weekly report");
     same(await names(page), ["/demo-report"], "by description");
     await page.fill("#skl-q", "demo-tools");
@@ -52,7 +54,7 @@ const cases = [
     ok((await page.textContent("#skl-list")).includes("No skills match"), "empty state");
     same(await names(page), [], "no cards");
     await page.fill("#skl-q", "");
-    same((await count(page)).trim(), "14 skills", "count restored");
+    same((await count(page)).trim(), "15 skills", "count restored");
     same(await page.evaluate(() => document.activeElement.id), "skl-q", "typing keeps the search box focused");
   } },
   { name: "skills: the Skills tab shows on a project that has skills, and only there", async run({ page }) {

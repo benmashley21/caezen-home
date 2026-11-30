@@ -33,7 +33,7 @@ SOFTWARE.
 
 ## Installed, not included
 
-These Python packages are listed in `requirements.txt` and installed by the user with `uv pip`. They are not
+These Python packages are listed in `requirements.txt` (pillow is in `requirements-dev.txt`; only the icon builder uses it) and installed by the user with `uv pip`. They are not
 distributed with this repository.
 
 | Package | Licence |

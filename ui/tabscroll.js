@@ -18,13 +18,30 @@
     right.classList.toggle("off", bar.scrollLeft + bar.clientWidth >= bar.scrollWidth - EDGE);
     const n = chatTabs().length;
     all.hidden = !overflow || n === 0;
-    $("tabs-count").textContent = String(n);
-    all.setAttribute("aria-label", `All open tabs (${n})`);
-    all.title = `All open tabs (${n})`;
-    if (all.hidden && !menu.hidden) closeMenu(false);
+    if ($("tabs-count").textContent !== String(n)) {
+      $("tabs-count").textContent = String(n);
+      all.setAttribute("aria-label", `All open tabs (${n})`);
+      all.title = `All open tabs (${n})`;
+    }
+    // An arrow that goes dim while it has focus hands the focus on, so it is never left on <body>.
+    const a = document.activeElement;
+    if ((a === left || a === right) && (a.hidden || a.classList.contains("off"))) {
+      const other = a === left ? right : left;
+      const next = !other.hidden && !other.classList.contains("off") ? other : !all.hidden ? all : bar.querySelector("[data-tab-go], [data-view]");
+      if (next) next.focus({ preventScroll: true });
+    }
+    if (menu.hidden) return;
+    if (all.hidden) closeMenu(menu.contains(document.activeElement)); else renderMenu();
   }
 
-  function scrollBySide(dir) { bar.scrollBy({ left: dir * Math.max(40, Math.round(bar.clientWidth * 0.8)), behavior: "smooth" }); }
+  // The strip's width under the pinned Home and panel toggle, which tabs scroll beneath (as term.js revealActive counts it).
+  function visibleWidth() {
+    const b = bar.getBoundingClientRect();
+    let pinned = b.left;
+    for (const p of bar.querySelectorAll(".tab.home, .rail-toggle")) pinned = Math.max(pinned, p.getBoundingClientRect().right);
+    return Math.max(40, b.right - pinned);
+  }
+  function scrollBySide(dir) { bar.scrollBy({ left: dir * Math.round(visibleWidth() * 0.9), behavior: "smooth" }); }
   left.addEventListener("click", () => scrollBySide(-1));
   right.addEventListener("click", () => scrollBySide(1));
 
@@ -38,29 +55,46 @@
   bar.addEventListener("scroll", update, { passive: true });
   if (window.ResizeObserver) new ResizeObserver(update).observe(bar);
   window.addEventListener("resize", update);
-  if (window.MutationObserver) new MutationObserver(update).observe(bar, { childList: true, subtree: true, characterData: true });
+  if (window.MutationObserver) new MutationObserver(update).observe(bar, { childList: true, subtree: true, characterData: true, attributes: true, attributeFilter: ["aria-selected"] });
 
   // ----- the all-tabs list -----
   const items = () => [...menu.querySelectorAll(".ritem")];
 
-  function openMenu() {
+  // Draws the list from the strip's tabs. Redrawn whenever the strip changes while the list is open (a tab switched by
+  // Ctrl+Tab, closed, added or retitled); focus stays on the same tab's item, else moves to the one in front.
+  let drawn = "";
+  function renderMenu() {
     const esc = CZ.esc;
-    menu.innerHTML = chatTabs().map((t) => {
+    const html = chatTabs().map((t) => {
       const cur = t.getAttribute("aria-selected") === "true";
       return `<button class="ritem" type="button" role="menuitem" data-go="${esc(t.dataset.sid)}" style="--c:${esc(t.style.getPropertyValue("--c"))}"${cur ? ' aria-current="true"' : ""}><span class="dot"></span><span class="nm">${esc(t.querySelector(".tt").textContent.trim())}</span></button>`;
     }).join("");
+    if (html === drawn) return null;
+    drawn = html;
+    const had = menu.contains(document.activeElement), keep = had ? document.activeElement.dataset.go : "";
+    menu.innerHTML = html;
+    const mine = (keep && menu.querySelector(`[data-go="${CSS.escape(keep)}"]`)) || menu.querySelector("[aria-current]") || items()[0];
+    if (had && mine) mine.focus({ preventScroll: true });
+    return mine;
+  }
+
+  function openMenu() {
+    drawn = "";
+    const first = renderMenu();
     menu.hidden = false;
     all.setAttribute("aria-expanded", "true");
     const r = all.getBoundingClientRect();
     menu.style.top = Math.min(r.bottom + 6, innerHeight - menu.offsetHeight - 10) + "px";
     menu.style.left = Math.max(10, Math.min(r.right - menu.offsetWidth, innerWidth - menu.offsetWidth - 10)) + "px";
-    (menu.querySelector("[aria-current]") || items()[0]).focus();
+    if (first) first.focus();
   }
 
   function closeMenu(refocus) {
     menu.hidden = true;
     all.setAttribute("aria-expanded", "false");
-    if (refocus && !all.hidden) all.focus();
+    drawn = "";
+    const back = all.hidden ? bar.querySelector("[data-tab-go], [data-view]") : all;
+    if (refocus && back) back.focus({ preventScroll: true });
   }
 
   all.addEventListener("click", () => { if (menu.hidden) openMenu(); else closeMenu(true); });
@@ -75,7 +109,7 @@
 
   menu.addEventListener("keydown", (e) => {
     const list = items(), i = list.indexOf(document.activeElement);
-    const to = e.key === "ArrowDown" ? (i + 1) % list.length : e.key === "ArrowUp" ? (i - 1 + list.length) % list.length
+    const to = !list.length ? -1 : e.key === "ArrowDown" ? (i + 1) % list.length : e.key === "ArrowUp" ? (i < 0 ? list.length - 1 : (i - 1 + list.length) % list.length)
       : e.key === "Home" ? 0 : e.key === "End" ? list.length - 1 : -1;
     if (to >= 0) { e.preventDefault(); list[to].focus(); return; }
     if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); closeMenu(true); }

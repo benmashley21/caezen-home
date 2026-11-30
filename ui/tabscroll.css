@@ -8,3 +8,4 @@
 .tabnav-all[aria-expanded="true"] { background: var(--sel); color: var(--accent-text) }
 #tabmenu { min-width: 220px; max-width: 360px }
 #tabmenu .ritem { height: 30px }
+#tabmenu:focus { outline: none }

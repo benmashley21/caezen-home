@@ -83,7 +83,9 @@ class SkillActions:
             state = set_skill(home, name, on, project.path if project else None)
         except SwitchError as exc:
             return _refused(str(exc))
-        return {"ok": True, "message": f"Turned {name} {'on' if on else 'off'}. New Claude Code sessions use this.", **state}
+        added = state.pop("gitignore_added", False)
+        tail = " The new settings.local.json was added to .gitignore." if added else ""
+        return {"ok": True, "message": f"Turned {name} {'on' if on else 'off'}. New Claude Code sessions use this.{tail}", **state}
 
     def _set_plugin_on(self, plugin_id, on) -> dict:
         if not isinstance(plugin_id, str) or not isinstance(on, bool):

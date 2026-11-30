@@ -3,7 +3,7 @@
 A backup is deleted only when it is older than MAX_AGE_DAYS *and* is not one of the newest KEEP of its kind. The
 kinds are folder moves (<stamp>-move-*), chat relocations (<stamp>-chat-*), sync imports (<stamp>-sync-import*), and
 in backups/agents one kind per agent file name plus one for set-tier.ps1 (<stamp>[-n]-<name>), and in backups/skills
-one kind per settings file the Skills page changed (user-settings.json, project-settings.local.json). Age comes from the
+one kind per settings file the Skills page changed (user-settings.json, <project folder>-settings.local.json). Age comes from the
 timestamp in the name, never from file times (a copy keeps its own).
 
 Left alone, always: anything whose name is not one of those shapes, anything that is a link or junction, a move
@@ -35,8 +35,8 @@ _FOLDER = re.compile(_STAMP + r"(?:-\d+)?-(?P<kind>move|chat|sync-import)(?:-.*)
 # The writer (caezen_agent_write._backup_path) makes <stamp>-<file> or <stamp>-<n>-<file>, n >= 2, and files are
 # <agent name>.md or set-tier.ps1, names starting with a letter. Anything else is not parsed, so never pooled or pruned.
 _AGENT_FILE = re.compile(_STAMP + r"(?:-(?:[2-9]|[1-9]\d+))?-(?P<name>[a-z][a-z0-9-]*\.md|set-tier\.ps1)$")
-# caezen_skill_switch writes <stamp>[-n]-user-settings.json or <stamp>[-n]-project-settings.local.json to backups/skills.
-_SKILL_FILE = re.compile(_STAMP + r"(?:-(?:[2-9]|[1-9]\d+))?-(?P<name>user-settings\.json|project-settings\.local\.json)$")
+# caezen_skill_switch writes <stamp>[-n]-user-settings.json or <stamp>[-n]-<project folder>-settings.local.json to backups/skills.
+_SKILL_FILE = re.compile(_STAMP + r"(?:-(?:[2-9]|[1-9]\d+))?-(?P<name>user-settings\.json|[A-Za-z0-9_][A-Za-z0-9_.-]*-settings\.local\.json)$")
 FILE_FOLDERS = {"agents": (_AGENT_FILE, "agent:"), "skills": (_SKILL_FILE, "skill:")}
 
 

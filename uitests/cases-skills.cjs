@@ -107,9 +107,9 @@ const cases = [
     const sw = (invoke) => card(invoke).locator("[data-skillsw]");
     same(await sw("/demo-notes").getAttribute("role"), "switch", "role");
     same(await sw("/demo-notes").getAttribute("aria-checked"), "true", "on");
-    same(await sw("/demo-notes").getAttribute("aria-label"), "Turn /demo-notes off", "label on");
+    same(await sw("/demo-notes").getAttribute("aria-label"), "demo-notes", "the label is the name only and does not change");
     same(await sw("/demo-report").getAttribute("aria-checked"), "false", "off");
-    same(await sw("/demo-report").getAttribute("aria-label"), "Turn /demo-report on", "label off");
+    same(await sw("/demo-report").getAttribute("aria-label"), "demo-report", "same label when off");
     same((await card("/demo-report").locator(".skill-state").textContent()).trim(), "Off", "off pill");
     ok((await card("/demo-report").getAttribute("class")).includes("is-off"), "off card is dimmed");
     ok(!(await card("/demo-notes").getAttribute("class")).includes("is-off"), "on card is not");
@@ -121,11 +121,14 @@ const cases = [
       window.__calls = [];
       const skill = (name, extra = {}) => ({ name, invoke: `/${name}`, description: `${name}.`, invocation: "both", plugin: "", kind: "skill", path: `C:\\Demo\\${name}\\SKILL.md`, state: "on", state_label: "On", switch: "own", note: "", ...extra });
       window.__refuse = false;
+      window.__off = new Set();
+      const own = (name, extra = {}) => skill(name, window.__off.has(name) ? { state: "off", state_label: "Off", ...extra } : extra);
       window.pywebview = { api: {
-        get_skills: async () => ({ ok: true, message: "", yours: [skill("park"), skill("scan", { state: "partial", state_label: "Partly on (name only)" })], projects: [], claude_ai: [], plugins: [] }),
+        get_skills: async () => ({ ok: true, message: "", yours: [own("park"), own("scan", { state: "partial", state_label: "Partly on (name only)" })], projects: [], claude_ai: [], plugins: [] }),
         set_skill_on: async (scope, name, on) => {
           window.__calls.push([scope, name, on]);
           if (window.__refuse) return { ok: false, message: "Couldn't change it: ~/.claude/settings.json isn't valid JSON" };
+          if (on) window.__off.delete(name); else window.__off.add(name);
           return { ok: true, message: `Turned ${name} ${on ? "on" : "off"}.`, state: on ? "on" : "off", state_label: on ? "On" : "Off", switch: "own", note: "" };
         },
       } };
@@ -146,7 +149,7 @@ const cases = [
       await page.click('[data-name="park"]');
       await page.waitForFunction(() => document.getElementById("toast").textContent.includes("isn't valid JSON"));
       same(await page.getAttribute('[data-name="park"]', "aria-checked"), "false", "a refused change leaves the card as it was");
-    } finally { await page.evaluate(() => { delete window.pywebview; delete window.__calls; delete window.__refuse; }); }
+    } finally { await page.evaluate(() => { delete window.pywebview; delete window.__calls; delete window.__refuse; delete window.__off; }); }
   } },
   { name: "skills: the All, On and Off chips filter the list", async run({ page }) {
     await openSkills(page);
@@ -177,7 +180,7 @@ const cases = [
   { name: "skills: a plugin has one switch on its header that flips all of its skills, and a locked or required switch is disabled", async run({ page }) {
     await openSkills(page);
     const header = (id) => page.locator(`[data-pluginsw="${id}"]`);
-    same(await header("sample-plugin@demo").getAttribute("aria-label"), "Turn sample-plugin off", "label");
+    same(await header("sample-plugin@demo").getAttribute("aria-label"), "sample-plugin", "label");
     same(await header("demo-tools@demo").getAttribute("aria-checked"), "false", "an off plugin");
     ok((await page.textContent("#skl-list")).includes("Claude Code can only switch a plugin on or off as a whole. Open sessions pick this up after /reload-plugins or a new session."), "plugin note");
     await page.click('[data-skillplugin="sample-plugin"]');
@@ -197,6 +200,50 @@ const cases = [
       ok((await page.textContent("#skl-list")).includes("Set in this project's .claude/settings.json"), "says where it is set");
       same(await page.locator('[data-pluginsw="corp2@synced"]').isDisabled(), true, "a required plugin's switch is disabled");
       ok((await page.textContent("#skl-list")).includes("Required by your organisation"), "says why");
+    } finally { await page.evaluate(() => { delete window.pywebview; }); }
+  } },
+  { name: "skills: a skill setting is keyed by name, so a project skill with the same name follows; a double click sends one request", async run({ page }) {
+    await page.evaluate(() => {
+      window.__calls = []; window.__off = new Set(); window.__gate = null;
+      const skill = (name, path, extra = {}) => ({ name, invoke: `/${name}`, description: `${name}.`, invocation: "both", plugin: "", kind: "skill", path, state: window.__off.has(name) ? "off" : "on", state_label: window.__off.has(name) ? "Off" : "On", switch: "own", note: "", ...extra });
+      const project = () => ({ key: "p", name: "P", color: "#888", skills: [skill("deploy", "C:\\P\\deploy\\SKILL.md")] });
+      window.pywebview = { api: {
+        get_skills: async () => ({ ok: true, message: "", yours: [skill("deploy", "C:\\U\\deploy\\SKILL.md")], projects: [project()], claude_ai: [], plugins: [] }),
+        project_skills: async () => ({ ok: true, message: "", skills: project().skills }),
+        set_skill_on: async (scope, name, on) => {
+          window.__calls.push([scope, name, on]);
+          await new Promise((resolve) => { window.__gate = resolve; setTimeout(resolve, 150); });
+          if (on) window.__off.delete(name); else window.__off.add(name);
+          return { ok: true, message: "Turned.", state: on ? "on" : "off", state_label: on ? "On" : "Off", switch: "own", note: "" };
+        },
+      } };
+      CZ.skills.reset();
+    });
+    try {
+      await openSkills(page);
+      await page.fill("#skl-q", "deploy");
+      await page.click('[data-skillfilter="all"]');
+      same(await page.locator("[data-skillsw]").count(), 2, "two deploy cards");
+      const mine = page.locator("[data-skillsw]").first(); // yours come before the project's
+      await mine.evaluate((b) => { b.click(); b.click(); });
+      await page.waitForFunction(() => document.querySelectorAll('[data-skillsw][aria-checked="false"]').length === 2);
+      same(await page.evaluate(() => window.__calls), [["user", "deploy", false]], "the double click sent one request, for the personal skill");
+      same(await page.locator('.skill-card.is-off').count(), 2, "both cards are dimmed");
+      same(await page.inputValue("#skl-q"), "deploy", "the search text is kept");
+      same((await count(page)).trim(), "0 on · 2 off", "counts follow both");
+      same(await page.getAttribute('[data-skillfilter="all"]', "aria-pressed"), "true", "the filter is kept");
+    } finally { await page.evaluate(() => { delete window.pywebview; delete window.__calls; delete window.__off; delete window.__gate; }); }
+  } },
+  { name: "skills: a plugin header says where a project's own settings differ", async run({ page }) {
+    await page.evaluate(() => {
+      const skill = { name: "x", invoke: "tools:x", description: "", invocation: "both", plugin: "tools", kind: "skill", path: "C:\\c\\x\\SKILL.md", state: "on", state_label: "On", switch: "plugin", note: "Follows the plugin" };
+      window.pywebview = { api: { get_skills: async () => ({ ok: true, message: "", yours: [], projects: [], claude_ai: [], plugins: [{ plugin: "tools", id: "tools@synced", on: true, required: false, note: "Off in Alpha, Beta and 2 more", skills: [skill] }] }) } };
+      CZ.skills.reset();
+    });
+    try {
+      await openSkills(page);
+      ok((await page.locator(".agent-group h5").first().textContent()).includes("Off in Alpha, Beta and 2 more"), "the note is on the header");
+      same(await page.locator('[data-pluginsw="tools@synced"]').getAttribute("aria-checked"), "true", "the switch still shows the user setting");
     } finally { await page.evaluate(() => { delete window.pywebview; }); }
   } },
 ];

@@ -106,9 +106,9 @@ const cases = [
     await page.click('[data-sset-open="log"]');
     await page.waitForFunction(() => document.getElementById("toast").textContent.includes("log"));
   } },
-  { name: "settings: the app's CZ mark shows in the title bar and beside the version in About", async run({ page }) {
-    const chip = await page.$eval(".chip", (e) => getComputedStyle(e, "::before").backgroundImage);
-    ok(/caezen-mark\.png/.test(chip), chip);
+  { name: "settings: the app's name shows once (in the window title, not again in the top bar) and the CZ mark sits beside the version in About", async run({ page }) {
+    same(await page.locator("header.bar .chip").count(), 0, "no second name in the top bar");
+    same(await page.title(), "Caezen Home", "the window title carries the name");
     await page.click("#gear");
     await page.click('[data-sset-nav="about"]');
     const mark = page.locator("#set-sec-about img.sabout-mark");

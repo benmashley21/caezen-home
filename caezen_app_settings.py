@@ -54,7 +54,7 @@ class SettingsActions:
 
     def _folder_note(self) -> str:
         """Said under the Projects folder row when project sync has a claude-memory copy but no folder is chosen."""
-        paused = self._sync is not None and getattr(self._sync, "paused", False)
+        paused = self._sync is not None and getattr(self._sync, "lacks_folder", False)
         return SYNC_PAUSED_NOTE if paused else ""
 
     def _startup_state(self):

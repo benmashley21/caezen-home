@@ -56,7 +56,7 @@ def test_an_incoming_change_with_no_local_change_is_imported_with_a_notice(tmp_p
 
     assert names(data_b) == "New Name"
     assert list((data_b / "backups").glob("*-sync-import"))
-    assert b.status() == {"conflict": None, "notice": "Updated with changes from LAPTOP-A"}
+    assert b.status() == {"conflict": None, "clash": None, "notice": "Updated with changes from LAPTOP-A"}
     assert b.status()["notice"] is None  # shown once
     assert seen == ["LAPTOP-A"]
     assert b.check() == "same"

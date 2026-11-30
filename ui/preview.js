@@ -38,6 +38,8 @@ const CZPreview = (() => {
       p.depth = ups[p.key].length;
       p.children = d.projects.filter((c) => c.parent === p.key).map((c) => c.key);
       p.hidden = !!p.archived || ups[p.key].some((k) => !!by[k].archived);
+      const own = (x) => !!x.local_only_own && !x.parent && !x.misc;  // only a top-level project's own tick counts; a sub-project follows the one above it
+      p.local_only = own(p) || ups[p.key].some((k) => own(by[k]));
     });
     d.projects.forEach((p) => {
       const inside = d.projects.filter((c) => ups[c.key].includes(p.key));

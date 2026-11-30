@@ -53,6 +53,7 @@ class Project:
     misc: bool = False
     archived: bool = False
     parent: str = ""  # key of the project this one is inside; "" for top level
+    local_only: bool = False  # kept out of the sync with the other computers (a sub-project follows its parent: see caezen_sync_scope)
 
     @property
     def is_group(self) -> bool:
@@ -161,6 +162,7 @@ def load_projects(path: Path = PROJECTS_FILE) -> list:
                 misc=bool(item.get("misc", False)),
                 archived=bool(item.get("archived", False)),
                 parent=str(item.get("parent") or ""),
+                local_only=item.get("local_only") is True,
             )
             for item in raw
         ]

@@ -29,4 +29,5 @@ def _project_json(p: Project) -> dict:
     return {
         "key": p.key, "name": p.name, "path": p.path, "color": p.color,
         "sub": p.sub, "misc": p.misc, "keywords": list(p.keywords), "archived": p.archived,
+        "local_only_own": p.local_only,
     }

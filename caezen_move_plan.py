@@ -15,6 +15,7 @@ from caezen_chats import safe_id
 from caezen_data import Job
 from caezen_move_paths import clean, long_path, norm_key, same_or_under, suffix_under
 from caezen_projects import ProjectError, clean_folder_name
+from caezen_sync_scope import SHARE_FIRST, sharing_changes
 from caezen_tree import TreeError, check_parent, children_of
 
 
@@ -83,6 +84,9 @@ def build_plan(rows: list, key: str, new_parent: str, roots) -> Plan:
         check_parent(parents, misc, key, new_parent)
     except TreeError as exc:
         plan.blockers.append(str(exc))
+        return plan
+    if sharing_changes(rows, key, new_parent):
+        plan.blockers.append(SHARE_FIRST)
         return plan
     _folder_moves(plan, rows, byk, roots)
     if not plan.blockers:

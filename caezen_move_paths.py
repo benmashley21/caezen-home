@@ -6,6 +6,7 @@ a memory folder that links into a git repo is carried over as a link and never c
 """
 import ntpath
 import os
+import time
 from pathlib import Path
 
 
@@ -245,6 +246,23 @@ def map_under(path, pairs) -> str:
 
 def rename_path(src, dst) -> None:
     os.rename(long_path(src), long_path(dst))
+
+
+# Antivirus can hold a folder for a moment after it was renamed or written to ([WinError 5]): with Defender on, a
+# folder holding a .git is denied for ~50 ms. Each pause is tried in turn, about 3 s in all, so a folder really in
+# use is still refused. The pause is real time even in tests (whose roots.sleep is a no-op), because the lock is real.
+LOCK_RETRY_SECONDS = (0.05, 0.1, 0.2, 0.4, 0.8, 1.5)
+_lock_pause = time.sleep
+
+
+def rename_retrying(rename, src, dst) -> None:
+    """rename(src, dst), tried again after each pause while Windows briefly denies access to the folder."""
+    for pause in LOCK_RETRY_SECONDS:
+        try:
+            return rename(src, dst)
+        except PermissionError:
+            _lock_pause(pause)
+    rename(src, dst)
 
 
 def make_dirs(path) -> None:

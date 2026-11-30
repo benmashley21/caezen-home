@@ -16,7 +16,7 @@ import caezen_move_config as config
 import caezen_move_git as gitfix
 import caezen_move_history as history
 from caezen_move_plan import build_plan
-from caezen_move_paths import Undo, as_renames, long_path
+from caezen_move_paths import Undo, as_renames, long_path, rename_retrying
 from caezen_move_roots import MoveRoots, default_roots
 from caezen_projects import ProjectError
 from caezen_projects import _place  # the same placement rule ProjectStore.edit uses
@@ -25,6 +25,11 @@ log = logging.getLogger("caezen_move")
 PROBE_SUFFIX = ".caezen-move-check"
 ALREADY_THERE = "Already there — nothing to move"
 RUNNING, INTERRUPTED = "running", "interrupted"
+
+
+def _rename(roots: MoveRoots, src, dst) -> None:
+    """roots.rename, retried while antivirus briefly holds a folder that was just touched."""
+    rename_retrying(roots.rename, src, dst)
 
 
 class MoveRefused(Exception):
@@ -187,11 +192,11 @@ def _preflight(plan, roots: MoveRoots) -> None:
         if os.path.lexists(long_path(probe)):
             raise MoveRefused(f"{probe} already exists, so nothing was moved")
         try:
-            roots.rename(old, probe)
+            _rename(roots, old, probe)
         except OSError:
             raise MoveRefused("files are open in this folder (an editor or terminal?), so nothing was moved") from None
         try:
-            roots.rename(probe, old)
+            _rename(roots, probe, old)
         except OSError as exc:
             raise MoveStuck(f"{probe} could not be renamed back to {old} ({exc}); rename it back by hand") from exc
 
@@ -212,8 +217,8 @@ def _execute(plan, rows: list, roots: MoveRoots, journal: Journal, undo: Undo, w
         undo.add(f"remove the new group folder {new}", lambda p=new: os.rmdir(long_path(p)), phase=2)
         journal.step("create_folder", new)
     for old, new in renames:
-        roots.rename(old, new)
-        undo.add(f"move {new} back to {old}", lambda o=old, n=new: roots.rename(n, o), phase=2)
+        _rename(roots, old, new)
+        undo.add(f"move {new} back to {old}", lambda o=old, n=new: _rename(roots, n, o), phase=2)
         journal.step("move_folder", f"{old} → {new}")
     renames.forget()  # what a path resolves to changed with the folders
     sizes: dict = {}

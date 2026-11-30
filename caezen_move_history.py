@@ -17,7 +17,7 @@ from pathlib import Path
 
 from caezen_memory import encode
 from caezen_move_paths import (as_renames, clean, junction_target, long_path, make_dirs, make_junction, norm_key,
-                               rename_path, same_or_under)
+                               rename_path, rename_retrying, same_or_under)
 
 CWD_VALUE = re.compile(r'("cwd"\s*:\s*")((?:[^"\\]|\\.)*)(")')
 PROBE_LINES = 2000  # how far into a transcript to look for a cwd when a folder name only starts the same
@@ -211,7 +211,7 @@ def migrate(match: HistoryMatch, renames, backup_dir, sizes: dict, undo) -> int:
         # The copy goes only after the original is back. If the put-back fails, the copy stays and the original
         # is still in the backup folder, so nothing is lost.
         if moved_aside["done"]:
-            rename_path(kept, match.src)
+            rename_retrying(rename_path, kept, match.src)
         _undo_created(created)
 
     undo.add(f"put the original chat history back at {match.src.name} and remove its copy", undo_history)
@@ -221,6 +221,6 @@ def migrate(match: HistoryMatch, renames, backup_dir, sizes: dict, undo) -> int:
     _copy_tree(match.src, match.dst, renames, created, sizes)
     chats = chat_count(match)
     make_dirs(kept.parent)
-    rename_path(match.src, kept)
+    rename_retrying(rename_path, match.src, kept)
     moved_aside["done"] = True
     return chats

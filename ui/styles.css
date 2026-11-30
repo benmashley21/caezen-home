@@ -258,6 +258,8 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 .more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
 .card .act .more { margin-left: auto }
 .pin { color: var(--ink-3); flex: none; margin-right: 2px }
+.localonly { display: inline-flex; align-items: center; gap: 4px; color: var(--ink-3); flex: none; font-size: 12px }
+.localonly .i { width: 13px; height: 13px }
 .empty { color: var(--ink-3); padding: 12px 8px }
 .note { color: var(--ink-3); font-size: 13px }
 .dimlink { all: unset; cursor: pointer; color: var(--ink-3); text-decoration: underline; font-size: 13px }

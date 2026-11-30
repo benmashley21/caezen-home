@@ -94,7 +94,7 @@ def test_get_data_has_the_ui_shape_with_assignment_and_session_keyed_live(h):
     assert chat_by_id(data, "c2")["project"] == "alphaapp"
     assert chat_by_id(data, "c3")["project"] == "misc"
     assert set(chat_by_id(data, "c1")) == {"id", "title", "mtime", "msgs", "cwd", "project", "pinned", "archived", "job"}
-    assert set(data["projects"][0]) == {"key", "name", "path", "color", "sub", "misc", "keywords", "archived",
+    assert set(data["projects"][0]) == {"key", "name", "path", "color", "sub", "misc", "keywords", "archived", "local_only", "local_only_own",
                                         "memory_count", "has_claude_md", "agent_count", "git", "health", "parent", "children", "depth",
                                         "is_group", "hidden", "total_chats", "total_memory"}
     assert data["projects"][0]["keywords"] == ["alphaapp"]

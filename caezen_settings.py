@@ -116,6 +116,11 @@ SETTINGS = [
              "Each computer has its own. "
              "Projects already in the old folder keep their paths; changing this doesn't move anything.",
      "type": "folder", "default": "", "variants": False},  # "" = automatic: see caezen_projects.projects_folder
+    {"key": "sync_projects", "section": "Projects & Git", "label": "Sync projects with my other computers",
+     "help": "Shares your project list, assignments and chat names through your claude-memory copy. "
+             "Turn it off and this computer keeps its own list: nothing is sent or received until you turn it back on. "
+             "To keep single projects off the other computers, untick “Share with my other computers” when you edit one.",
+     "type": "bool", "default": True, "variants": False},
 ]
 
 _BY_KEY = {e["key"]: e for e in SETTINGS}

@@ -37,7 +37,7 @@ def test_the_watch_is_off_unless_started_and_does_nothing_without_a_sync():
     api = make(None)
     api._start_sync_watch(interval=0.01)
     assert api._sync_stop is None
-    assert api.sync_status() == {"conflict": None, "notice": None}
+    assert api.sync_status() == {"conflict": None, "notice": None, "clash": None}
 
 
 def test_the_timer_checks_repeatedly_and_stops():

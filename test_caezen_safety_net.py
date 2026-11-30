@@ -95,7 +95,7 @@ def test_default_sync_pauses_with_no_setting_and_no_home_projects_folder(tmp_pat
 
 class _Paused:
     def __init__(self, paused):
-        self.paused = paused
+        self.paused = self.lacks_folder = paused
 
     def export(self):
         return False

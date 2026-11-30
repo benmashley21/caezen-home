@@ -14,12 +14,12 @@ class SyncActions:
         """{conflict: {machine} | None, notice: str | None}; the notice is handed out once. Never raises."""
         sync = getattr(self, "_sync", None)
         if sync is None:
-            return {"conflict": None, "notice": None}
+            return {"conflict": None, "notice": None, "clash": None}
         try:
             return sync.status()
         except Exception:
             log.exception("sync status failed")
-            return {"conflict": None, "notice": None}
+            return {"conflict": None, "notice": None, "clash": None}
 
     def sync_resolve(self, choice: str) -> dict:
         """Settles a sync conflict: "theirs" takes the other computer's version, "mine" keeps this one's."""
@@ -33,7 +33,10 @@ class SyncActions:
             log.exception("could not settle the sync conflict")
             return {"ok": False, "message": "Couldn't settle the sync conflict."}
         if outcome in ("refused", "skipped"):  # the conflict stays; the page shows this and keeps its banner
-            why = "Sync is paused." if outcome == "skipped" else "The synced copy couldn't be read, so nothing was changed."
+            clash = getattr(sync, "_clash", None)
+            why = ("Sync is paused." if outcome == "skipped" else
+                   f"Nothing was changed: the project '{clash['name']}' is on both computers and couldn't be kept separate automatically. Tick Share on this computer's one to choose a single version." if clash
+                   else "The synced copy couldn't be read, so nothing was changed.")
             return {"ok": False, "message": why, "outcome": outcome}
         return {"ok": True, "message": "", "outcome": outcome}
 

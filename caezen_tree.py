@@ -79,6 +79,7 @@ def tree_fields(projects: list, own_chats: dict, own_memory: dict) -> dict:
     """Tree facts per project key, for get_data. projects need key, parent, path and archived."""
     parents = {p.key: p.parent for p in projects}
     archived = {p.key: bool(p.archived) for p in projects}
+    own_local = {p.key: bool(getattr(p, "local_only", False)) and not p.parent and not getattr(p, "misc", False) for p in projects}
     kids = children_of(parents)
     chats = rollup(parents, own_chats)
     memory = rollup(parents, own_memory)
@@ -91,6 +92,7 @@ def tree_fields(projects: list, own_chats: dict, own_memory: dict) -> dict:
             "depth": len(up),
             "is_group": not p.path,
             "hidden": archived[p.key] or any(archived.get(a, False) for a in up),
+            "local_only": own_local[p.key] or any(own_local.get(a, False) for a in up),  # kept off the other computers: its own flag, or the project above it
             "total_chats": chats.get(p.key, 0),
             "total_memory": memory.get(p.key, 0),
         }

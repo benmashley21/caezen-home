@@ -1,0 +1,11 @@
+/* Tab strip scrolling (tabscroll.js): edge arrows and the All tabs button sit beside the strip, never over a tab. */
+.tabnav { display: grid; place-items: center; flex: none; width: 24px; height: 28px; padding: 0; border: 0; border-radius: 6px; background: transparent; color: var(--ink-2); cursor: pointer }
+.tabnav:hover { background: var(--hover); color: var(--ink) }
+.tabnav.off { visibility: hidden }
+.tabnav .flip { transform: scaleX(-1) }
+.tabnav-all { display: inline-flex; flex: none; width: auto; gap: 2px; padding: 0 8px 0 4px; color: var(--ink-2) }
+.tabnav-all .down { transform: rotate(90deg) }
+.tabnav-all[aria-expanded="true"] { background: var(--sel); color: var(--accent-text) }
+#tabmenu { min-width: 220px; max-width: 360px }
+#tabmenu .ritem { height: 30px }
+#tabmenu:focus { outline: none }

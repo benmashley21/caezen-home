@@ -18,7 +18,7 @@ const CZPreview = (() => {
     relink(d);
     d.projects.forEach((p) => { if (!p.misc && !p.is_group && !p.git) p.git = SAMPLE_GIT; });
     const withAgents = d.projects.find((p) => p.path && !p.misc && !p.is_group); // preview: agents.js samples this one
-    d.projects.forEach((p) => { p.agent_count = p === withAgents ? 2 : 0; });
+    d.projects.forEach((p) => { p.agent_count = p === withAgents ? 2 : 0; p.skill_count = p === withAgents ? 2 : 0; });
     return d;
   };
   const previewGit = (p) => ({ ok: true, message: "", git: p.misc || p.is_group ? { is_repo: false } : SAMPLE_GIT });

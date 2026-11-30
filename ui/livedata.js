@@ -28,7 +28,7 @@
 
   function disturbing() {
     const pop = $("upop");
-    if (!$("menu").hidden || (pop && !pop.hidden) || dragging || document.querySelector("dialog[open]")) return true;
+    if (!$("menu").hidden || !$("tabmenu").hidden || (pop && !pop.hidden) || dragging || document.querySelector("dialog[open]")) return true;
     const a = document.activeElement;
     const typing = a && a.matches && a.matches("input, textarea, select, [contenteditable]");
     return !!(typing && ($("rail").contains(a) || (!railOnly() && $("main").contains(a))));

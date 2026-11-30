@@ -49,6 +49,8 @@ class AlertActions:
         saved = self._alerts.save(clean)
         if "usage_fetch" in clean:  # let the banner follow the switch now, not at the next background poll
             threading.Thread(target=self._usage.tick, name="caezen-usage-nudge", daemon=True).start()
+        if clean.get("auto_update") is False:  # a can't-apply banner from before goes away with the switch
+            self._clear_update_blocked()
         return {"ok": True, "message": "Saved", "settings": saved}
 
     def _dismiss_need(self, sid: str) -> dict:

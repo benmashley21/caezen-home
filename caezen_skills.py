@@ -2,11 +2,11 @@
 
 A skill is a folder holding a SKILL.md whose frontmatter has name, description and optional invocation flags.
 Skills come from five places: ~/.claude/skills (yours, apart from the synced subtree), ~/.claude/skills/synced
-(from claude.ai), each enabled plugin install's skills folder, ~/.claude/plugins/synced (plugins from claude.ai)
+(from claude.ai), each installed plugin's skills folder, ~/.claude/plugins/synced (plugins from claude.ai)
 and <project>/.claude/skills. Claude Code lists slash-command files beside skills, so the top-level *.md files of
 ~/.claude/commands, each plugin's commands folder and <project>/.claude/commands are read too, as cards with
 kind "command" (sub-folders are ignored; none exist on the machine this was checked on). Nothing here writes to
-any of them. Claude Code's built-in skills are not on disk, so they are not listed.
+any of them (caezen_skill_switch does the switching). Claude Code's built-in skills are not on disk, so they are not listed.
 
 Synced plugins: a folder is named after its plugin, with "~g2", "~g3" for later generations of the same plugin
 (.claude-plugin/plugin.json holds the real name). Only the highest generation of each plugin is shown. The
@@ -17,7 +17,8 @@ import os
 import re
 from pathlib import Path
 
-from caezen_agents import AgentFormatError, _json_dict, parse_frontmatter, plugin_installs
+from caezen_agents import AgentFormatError, _json_dict, parse_frontmatter
+from caezen_skill_switch import effective_overrides, enabled_plugins, plugin_display, plugin_note, skill_display
 
 SKILL_FILE = "SKILL.md"
 GENERATION = re.compile(r"~g(\d+)$")
@@ -168,32 +169,86 @@ def synced_plugins(home) -> list:
     return sorted((name, folder) for name, (_, folder) in best.items())
 
 
+def _meta_required(folder: Path) -> bool:
+    """Whether the .meta.json beside a synced plugin's folder marks it as required by the organisation."""
+    meta = _json_dict(folder.with_name(folder.name + ".meta.json"))
+    return str(meta.get("installation_preference", "")).strip().lower() == "required" or meta.get("required") is True
+
+
+def installed_plugins(home) -> list:
+    """(id, name, install folder) for each install in installed_plugins.json, switched on or not."""
+    installed = _json_dict(Path(home) / ".claude" / "plugins" / "installed_plugins.json").get("plugins")
+    out = []
+    for key, installs in (installed.items() if isinstance(installed, dict) else ()):
+        for install in installs if isinstance(installs, list) else ():
+            path = install.get("installPath") if isinstance(install, dict) else None
+            if isinstance(path, str) and path:
+                out.append((key, key.split("@")[0], Path(path)))
+    return out
+
+
+def plugin_sources(home) -> list:
+    """[{id, name, folder, on, required}] for every plugin read, folder being its skills folder. An installed plugin is
+    on only when enabledPlugins says true. A synced plugin ("<name>@synced") is on unless that says false, and is read
+    only when the plugin is not installed and on; an installed plugin that is off gives way to its synced copy."""
+    enabled = enabled_plugins(home)
+    synced = synced_plugins(home)
+    synced_names = {name for name, _ in synced}
+    out, live = [], set()
+    for key, name, root in installed_plugins(home):
+        on = enabled.get(key) is True
+        if not on and name in synced_names:
+            continue
+        if on:
+            live.add(name)
+        out.append({"id": key, "name": name, "folder": root / "skills", "on": on, "required": False})
+    for name, folder in synced:
+        if name not in live:
+            key = f"{name}@synced"
+            out.append({"id": key, "name": name, "folder": folder / "skills", "on": enabled.get(key) is not False,
+                        "required": _meta_required(folder)})
+    return out
+
+
 def plugin_skill_folders(home) -> list:
-    """(plugin name, skills folder) for every plugin read: installed ones first, then synced ones whose plugin is
-    not already installed. A plugin installed here but switched off still shows from its synced copy: that copy is
-    the one Claude Code loads from claude.ai."""
-    out = [(name, root / "skills") for name, root in plugin_installs(home)]
-    have = {name for name, _ in out}
-    return out + [(name, folder / "skills") for name, folder in synced_plugins(home) if name not in have]
+    """(plugin name, skills folder) for every plugin read; see plugin_sources."""
+    return [(p["name"], p["folder"]) for p in plugin_sources(home)]
 
 
-def plugin_skills(home) -> list:
-    """[{plugin, skills}] sorted by plugin, only for plugins that have skills."""
+def plugin_skills(home, projects=()) -> list:
+    """[{plugin, id, on, required, note, skills}] sorted by plugin, only for plugins that have skills. on is the user
+    setting; note says where a project's own settings files say the opposite."""
     groups = {}
-    for plugin, folder in plugin_skill_folders(home):
-        group = groups.setdefault(plugin, [])
-        known = {card["path"] for card in group}
-        for card in _both(scan_skills(folder, f"{plugin}:"), scan_commands(folder.parent / "commands", f"{plugin}:")):
-            card["plugin"] = plugin
+    for source in plugin_sources(home):
+        group = groups.setdefault(source["id"], {"plugin": source["name"], "id": source["id"], "on": source["on"],
+                                                 "required": source["required"], "skills": [],
+                                                 "note": plugin_note(source["id"], source["on"], projects)})
+        known = {card["path"] for card in group["skills"]}
+        folder, name = source["folder"], source["name"]
+        for card in _both(scan_skills(folder, f"{name}:"), scan_commands(folder.parent / "commands", f"{name}:")):
+            card["plugin"] = name
+            card.update(plugin_display(source["on"]))
             if card["path"] not in known:
-                group.append(card)
-    return [{"plugin": name, "skills": skills} for name, skills in sorted(groups.items()) if skills]
+                group["skills"].append(card)
+    return sorted((g for g in groups.values() if g["skills"]), key=lambda g: (g["plugin"], g["id"]))
 
 
-def project_skill_cards(path: str) -> list:
+def with_state(cards: list, overrides: dict) -> list:
+    """Adds the on/off fields to the cards of your skills or a project's: a command has no switch."""
+    for card in cards:
+        if card["kind"] == "command":
+            card.update(state="on", state_label="On", switch="command", note="Command files can't be switched off here")
+        else:
+            card.update(skill_display(overrides, card["name"]))
+    return cards
+
+
+def project_skill_cards(path: str, home=None) -> list:
+    """A project's skills. With home, each card also carries its on/off state (user, then project, then local settings)."""
     if not path:
         return []
-    return _both(scan_skills(project_folder(path)), scan_commands(Path(path) / ".claude" / "commands"))
+    cards = _both(scan_skills(project_folder(path)), scan_commands(Path(path) / ".claude" / "commands"))
+    return cards if home is None else with_state(cards, effective_overrides(home, path))
 
 
 def count_project_skills(path: str) -> int:
@@ -210,11 +265,14 @@ def collect(home, projects) -> dict:
     for project in projects:
         if not project.path or project.archived:
             continue
-        skills = project_skill_cards(project.path)
+        skills = project_skill_cards(project.path, home)
         if skills:
             project_cards.append({"key": project.key, "name": project.name, "color": project.color, "skills": skills})
-    return {"yours": your_skills(home), "projects": project_cards, "claude_ai": claude_ai_skills(home),
-            "plugins": plugin_skills(home)}
+    claude_ai = claude_ai_skills(home)
+    for card in claude_ai:  # synced because they are on there, and managed there
+        card.update(state="on", state_label="On", switch="claude_ai", note="Managed on claude.ai")
+    return {"yours": with_state(your_skills(home), effective_overrides(home)), "projects": project_cards,
+            "claude_ai": claude_ai, "plugins": plugin_skills(home, projects)}
 
 
 def skill_folders(home, projects, plugins=None) -> list:

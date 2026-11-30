@@ -36,8 +36,6 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
 
 /* Title bar: logo, tabs, search, usage, settings and New chat on one 42px line */
 .bar { position: relative; display: flex; align-items: center; gap: 6px; height: 42px; padding: 0 10px; background: var(--side); border-bottom: 1px solid var(--line); min-width: 0; flex: none }
-.chip { flex: none; display: flex; align-items: center; gap: 8px; padding-right: 8px; font-weight: 600; white-space: nowrap }
-.chip::before { content: ""; width: 20px; height: 20px; flex: none; background: url(caezen-mark.png) center / contain no-repeat }  /* the app icon, drawn by make_icon.py */
 .tabs { display: flex; align-items: stretch; height: 100%; gap: 2px; min-width: 0; flex: 1 1 0; overflow-x: auto; scrollbar-width: none }
 .tab { display: flex; align-items: center; gap: 7px; flex: none; padding: 0 6px 0 10px; border: 0; border-bottom: 2px solid transparent; background: transparent; color: var(--ink-2); max-width: 220px; white-space: nowrap }
 .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600 }
@@ -146,7 +144,6 @@ kbd { font: 11px var(--f-mono); color: var(--ink-3); border: 1px solid var(--lin
   .ubtn[data-level="checking"]::before { content: "?" }
   .ubtn[data-level="off"]::before { content: "–" }
   .ubtn[data-level="signin"]::before, .ubtn[data-level="unavailable"]::before { content: "!" }
-  .chip { font-size: 0; gap: 0; padding-right: 0 }
 }
 @media (max-width: 640px) {
   #newchat { width: 30px; padding: 0; justify-content: center }

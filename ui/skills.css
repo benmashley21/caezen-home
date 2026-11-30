@@ -4,4 +4,18 @@
 .skill-list { display: flex; flex-direction: column; gap: 10px; min-width: 0 }
 .skill-desc.clamp { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden }
 .skill-card .mname { font-family: var(--f-mono); font-size: 13px; overflow-wrap: anywhere }
-.skill-card .mactions { padding-top: 0 }
+.skill-card .mactions { padding-top: 0; align-items: center; flex-wrap: wrap }
+.skill-card .mactions .note { font-size: 12px; margin-right: auto }
+.skill-card.is-off .mhead { opacity: .6 }
+.skill-filter { display: flex; gap: 4px; align-self: flex-start }
+.skill-filter .btn[aria-pressed="true"] { background: var(--sel); color: var(--ink); font-weight: 600 }
+.skill-state { font-size: 12px; font-weight: 600; color: var(--ink-2) }
+.skill-state.off { color: var(--ink-3) }
+.agent-group h5 .skill-sw { margin-left: auto }
+.skill-sw { all: unset; box-sizing: border-box; flex: none; position: relative; width: 36px; height: 20px; border-radius: 10px; border: 1px solid var(--ink-3); background: var(--line); cursor: pointer; transition: background .15s, border-color .15s }
+.skill-sw::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--ink-3); transition: transform .15s, background .15s }
+.skill-sw[aria-checked="true"] { background: var(--accent); border-color: var(--accent) }
+.skill-sw[aria-checked="true"]::after { transform: translateX(16px); background: var(--accent-ink) }
+.skill-sw:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.skill-sw:disabled { opacity: .5; cursor: default }
+@media (prefers-reduced-motion: reduce) { .skill-sw, .skill-sw::after { transition: none } }

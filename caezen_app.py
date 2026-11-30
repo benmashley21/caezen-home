@@ -121,7 +121,7 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         self._home = home_dir  # None means the real home folder
         self._git, self._browser = git or GitCache(which=lambda name: None), browser  # default: no git runs
         self._move_roots_cfg = move_roots  # None means the real folders; tests point every root at temp folders
-        self._usage = usage_monitor or UsageMonitor(now_ms=now_ms, feed=default_feed())  # reads Claude Code's sign-in only when polled
+        self._usage = usage_monitor or UsageMonitor(now_ms=now_ms, feed=default_feed(), switch=self._usage_fetch_on)  # reads Claude Code's sign-in only when polled, and not at all with usage_fetch off
         self._mix = mix or ModelMix(memory_root, now_ms=now_ms)  # scans the transcripts only when asked
         self._alerts = None  # caezen_alerts.Alerts, once _start_alerts runs (main does; tests may not)
         self._focused_session = None  # the terminal tab in front, as reported by the page

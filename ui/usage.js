@@ -83,7 +83,8 @@
   // The words for a snapshot with no usable figures (or a sign-in prompt).
   function stateTextOf(s) {
     const hasReading = !!s.updated_at;
-    return s.status === "signin" ? "Sign in to Claude Code to see usage"
+    return s.status === "off" ? "Usage fetching is off"
+      : s.status === "signin" ? "Sign in to Claude Code to see usage"
       : s.status === "unavailable" && !hasReading ? "Usage unavailable" : s.status === "checking" ? "Checking usage…" : "";
   }
 
@@ -95,7 +96,7 @@
     const w = hasReading ? worst(s) : null;
     const stale = !!(w && (s.stale || s.status !== "ok"));
     const figures = w ? w.label + (stale ? " (out of date)" : "") : s.status === "ok" && hasReading ? "Usage: no limits reported" : "";
-    const level = s.status === "signin" ? "signin" : w ? w.level : s.status === "checking" ? "checking" : "unavailable";
+    const level = s.status === "signin" ? "signin" : s.status === "off" ? "off" : w ? w.level : s.status === "checking" ? "checking" : "unavailable";
     return { level, pct: s.status === "signin" || !w ? 0 : w.pct, stale, label: [text, figures].filter(Boolean).join(". ") || "Usage" };
   }
 

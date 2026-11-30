@@ -79,8 +79,8 @@ start it again.
 
 Caezen Home works on your computer. It reads:
 
-- your Claude Code chats and settings under `%USERPROFILE%\.claude` (chat transcripts, `~/.claude.json`, agent and
-  memory files) to list, search and open them;
+- your Claude Code chats and settings under `%USERPROFILE%\.claude` (chat transcripts, `~/.claude.json`, agent, skill
+  and memory files) to list, search and open them;
 - the folders you register as projects, and `git` information for them.
 
 It also writes files on your computer, only when you ask it to do something:

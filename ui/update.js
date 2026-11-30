@@ -30,7 +30,7 @@ const CZUpdate = (() => {
     if (stuck) {
       host.innerHTML = `<div class="fmt warn" role="status">
       <svg class="i fmt-icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-alert"/></svg>
-      <div class="fmt-body"><p class="fmt-head" data-upd-blocked>An update for Caezen Home is waiting, but it can't be applied automatically: ${CZ.esc(status.reason)}.</p></div>
+      <div class="fmt-body"><p class="fmt-head" data-upd-blocked>An update for Caezen Home is waiting, but it can't be applied automatically: ${CZ.esc(status.reason)}${status.command ? ":" : "."}</p>${status.command ? `<p class="upd-cmd"><code data-upd-cmd>${CZ.esc(status.command)}</code> <button class="btn sm ghost" type="button" data-upd="copy">Copy</button></p>` : ""}</div>
       <div class="fmt-actions"><button class="btn sm ghost" type="button" data-upd="dismiss">Dismiss</button></div></div>`;
       return;
     }
@@ -58,10 +58,17 @@ const CZUpdate = (() => {
     if (window.CZ && CZ.toast) CZ.toast((r && r.message) || "Couldn't restart.");
   }
 
+  function copyCommand() {
+    const say = (m) => { if (window.CZ && CZ.toast) CZ.toast(m); };
+    try { navigator.clipboard.writeText((status && status.command) || "").then(() => say("Command copied"), () => say("Couldn't copy the command")); }
+    catch (e) { say("Couldn't copy the command"); }
+  }
+
   function onClick(ev) {
     const b = ev.target.closest("[data-upd]");
     if (!b) return;
     if (b.dataset.upd === "later") { later = status && status.to; paint(); }
+    else if (b.dataset.upd === "copy") copyCommand();
     else if (b.dataset.upd === "dismiss") { dismissed = status && status.reason; paint(); }
     else restart();
   }

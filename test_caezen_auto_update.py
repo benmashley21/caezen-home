@@ -1,5 +1,6 @@
 """Tests for the automatic update on the bridge (caezen_app_update.UpdateActions) and the auto_update setting: off, smoke
-and variant windows make no git calls; a pull makes update_status see the new HEAD at once; a blocked update is exposed."""
+and variant windows make no background git calls; a pull makes update_status see the new HEAD at once; a blocked update
+is exposed; closing the window stops the loop."""
 import json
 import threading
 
@@ -41,20 +42,60 @@ def test_the_setting_is_a_machine_only_bool_that_defaults_on():
     assert cs.check("auto_update", "no") != "" and cs.check("auto_update", False) == ""
 
 
-def test_off_means_no_git_call_at_all_not_even_for_the_button(tmp_path, monkeypatch):
+def test_off_means_the_background_check_makes_no_git_call_but_the_button_still_works(tmp_path, monkeypatch):
     host, git = make(tmp_path, monkeypatch, saved={"auto_update": False})
     assert host._run_update_check()["state"] == "skipped"
-    r = host.update_check_now()
-    assert r["ok"] is False and "turned off" in r["message"]
     assert git.calls == []
+    r = host.update_check_now()  # asked for by the person: checks and applies whatever the setting says
+    assert r == {"ok": True, "state": "updated", "message": "Updated — restart to use it"}
+    assert any(c[0][0] == "merge" for c in git.calls)
 
 
-def test_a_missing_or_unreadable_settings_file_leaves_it_on(tmp_path, monkeypatch):
+def test_a_missing_settings_file_means_on_and_an_unreadable_one_skips_the_round(tmp_path, monkeypatch):
     host, git = make(tmp_path, monkeypatch)
-    assert host._auto_update_on() is True  # no file: the default
+    assert host._auto_update_setting() is True  # no file: a fresh install
     (tmp_path / "settings.json").write_text("{not json", encoding="utf-8")
-    assert host._auto_update_on() is True  # unreadable: fail open, as usage_fetch does
-    assert host._run_update_check()["state"] == "updated"  # and it really checks
+    assert host._auto_update_setting() is None
+    assert host._run_update_check()["state"] == "skipped" and git.calls == []  # no git; tried again next round
+    (tmp_path / "settings.json").write_text("[]", encoding="utf-8")
+    assert host._auto_update_setting() is None
+    (tmp_path / "settings.json").unlink()
+    (tmp_path / "settings.json").mkdir()  # exists but can't be read as a file (OSError)
+    assert host._auto_update_setting() is None and host._run_update_check()["state"] == "skipped" and git.calls == []
+    (tmp_path / "settings.json").rmdir()
+    (tmp_path / "settings.json").write_text("{}", encoding="utf-8")
+    assert host._auto_update_setting() is True and host._run_update_check()["state"] == "updated"
+
+
+def test_switching_it_off_clears_a_stale_cant_apply_banner(tmp_path, monkeypatch):
+    host, _ = make(tmp_path, monkeypatch, git=FakeGit(status=(0, " M x", "")))
+    host.update_check_now()
+    assert host.update_status()["blocked"] is True
+    (tmp_path / "settings.json").write_text(json.dumps({"auto_update": False}), encoding="utf-8")
+    host._run_update_check()
+    s = host.update_status()
+    assert s["blocked"] is False and s["reason"] == "" and s["command"] == ""
+
+
+def test_saving_the_setting_off_clears_the_banner_at_once():
+    import caezen_app_alerts
+    calls = []
+
+    class Alerts:
+        def save(self, clean):
+            return clean
+
+    class Api(caezen_app_alerts.AlertActions):
+        _variant = ""
+        _alerts = Alerts()
+
+        def _clear_update_blocked(self):
+            calls.append(1)
+
+    Api()._save_alert_settings({"auto_update": False})
+    assert calls == [1]
+    Api()._save_alert_settings({"auto_update": True})
+    assert calls == [1]
 
 
 def test_smoke_and_variant_windows_make_no_git_call_and_start_no_thread(tmp_path, monkeypatch):
@@ -93,6 +134,23 @@ def test_a_blocked_update_is_exposed_and_clears_when_resolved(tmp_path, monkeypa
     assert host.update_status()["blocked"] is False
 
 
+def test_not_on_main_is_shown_by_the_button_but_raises_no_banner(tmp_path, monkeypatch):
+    host, _ = make(tmp_path, monkeypatch, git=FakeGit(**{"symbolic-ref": (0, "feature/x", "")}))
+    r = host.update_check_now()
+    assert r["state"] == "blocked" and "this copy is on the feature/x branch, not main" in r["message"]
+    assert host.update_status()["blocked"] is False
+
+
+def test_the_re_point_command_travels_apart_from_the_reason(tmp_path, monkeypatch):
+    git = FakeGit(**{"merge-base|--is-ancestor|HEAD": (1, "", ""), "merge-base|HEAD": (1, "", "")})
+    host, _ = make(tmp_path, monkeypatch, git=git)
+    r = host.update_check_now()
+    assert r["message"].endswith(": git fetch origin && git checkout main && git reset --hard origin/main")
+    s = host.update_status()
+    assert s["blocked"] and s["command"] == "git fetch origin && git checkout main && git reset --hard origin/main"
+    assert "reset" not in s["reason"]
+
+
 def test_a_failed_check_keeps_the_last_reason_and_reports_could_not_check(tmp_path, monkeypatch):
     git = FakeGit(status=(0, " M x", ""))
     host, _ = make(tmp_path, monkeypatch, git=git)
@@ -125,9 +183,31 @@ def test_the_real_delays_are_a_minute_then_fifteen_minutes():
     assert caezen_app_update.FIRST_CHECK_SECONDS == 60 and caezen_app_update.CHECK_EVERY_SECONDS == 900
 
 
-def test_a_crash_inside_a_check_is_logged_not_raised(tmp_path, monkeypatch):
+def test_a_crash_inside_a_check_is_logged_not_raised(tmp_path, monkeypatch, caplog):
     def boom(argv, **kw):
         raise RuntimeError("odd")
 
     host, _ = make(tmp_path, monkeypatch, git=boom)
-    assert host._run_update_check()["state"] in ("skipped", "failed")
+    with caplog.at_level("ERROR", logger="caezen_app"):
+        r = host._run_update_check()
+    assert r["state"] == "failed" and r["message"] == "Couldn't check: odd"
+    assert any(rec.levelname == "ERROR" and rec.exc_info and "odd" in str(rec.exc_info[1]) for rec in caplog.records)
+
+
+def test_closing_the_window_stops_the_loop_and_waits_for_a_check_that_is_running(tmp_path, monkeypatch):
+    host, git = make(tmp_path, monkeypatch, git=FakeGit(**{"rev-parse|--verify": (0, HEAD, "")}))
+    host._update_first = host._update_every = 0.01
+    host._start_auto_update()
+    thread = next(t for t in threading.enumerate() if t.name == "caezen-auto-update")
+    host._stop_auto_update()
+    thread.join(timeout=5)
+    assert not thread.is_alive()
+    seen = len(git.calls)
+    threading.Event().wait(0.1)
+    assert len(git.calls) == seen  # nothing runs after the stop
+    host._update_check_lock.acquire()  # a check "in flight": stop waits for it to finish
+    releaser = threading.Timer(0.2, host._update_check_lock.release)
+    releaser.start()
+    host._stop_auto_update()
+    assert not host._update_check_lock.locked()
+    releaser.join()

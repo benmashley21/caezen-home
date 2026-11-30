@@ -48,6 +48,17 @@ const cases = [
     await page.evaluate(() => CZUpdate.refresh());
     ok((await banner(page)).hidden, "stays hidden for this session on the next poll");
   } },
+  { name: "update: a re-point command sits on its own line in a code element with a Copy button", async run({ page }) {
+    const cmd = "git fetch origin && git checkout main && git reset --hard origin/main";
+    await seed(page, { update: { updated: false, from: "a", to: "a", blocked: true, reason: "this copy has the old history; re-point it by running this in the app folder", command: cmd } });
+    await page.reload();
+    await page.waitForFunction(() => !document.getElementById("updbanner").hidden);
+    same((await page.textContent("#updbanner [data-upd-blocked]")).trim(), "An update for Caezen Home is waiting, but it can't be applied automatically: this copy has the old history; re-point it by running this in the app folder:", "ends with a colon, not a stop");
+    same((await page.textContent("#updbanner code[data-upd-cmd]")).trim(), cmd, "command in code");
+    await page.evaluate(() => { window.__copied = null; Object.defineProperty(navigator, "clipboard", { value: { writeText: (t) => { window.__copied = t; return Promise.resolve(); } }, configurable: true }); });
+    await page.click('#updbanner [data-upd="copy"]');
+    same(await page.evaluate(() => window.__copied), cmd, "copied");
+  } },
   { name: "update: a new reason after Dismiss shows the banner again, and a pulled update wins over it", async run({ page }) {
     await seed(page, { update: BLOCKED });
     await page.reload();

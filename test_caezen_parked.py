@@ -135,17 +135,89 @@ def _link_dir(link, target):
         subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)  # a junction needs no privilege
 
 
-def test_a_link_leaving_the_projects_folder_is_ignored(home, short_tmp):
+def test_a_project_folder_that_links_out_is_ignored(home, short_tmp):
     outside = short_tmp / "outside"
     (outside / "memory").mkdir(parents=True)
     (outside / "memory" / "park-evil.md").write_text(FULL, encoding="utf-8")
     projects = home / ".claude" / "projects"
-    (projects / "P-A").mkdir(parents=True)
-    _link_dir(projects / "P-B", outside)  # a whole project folder that leads outside
-    _link_dir(projects / "P-A" / "memory", outside / "memory")  # a memory folder that does
+    projects.mkdir(parents=True)
+    _link_dir(projects / "P-B", outside)
 
     assert collect(home)["items"] == []
     assert park_note_path(str(projects / "P-B" / "memory" / "park-evil.md"), home) is None
+
+
+def test_a_junctioned_memory_folder_is_listed_and_openable(home, short_tmp):
+    store = short_tmp / "store"
+    store.mkdir()
+    (store / "park-x.md").write_text(FULL, encoding="utf-8")
+    folder = home / ".claude" / "projects" / "P-A"
+    folder.mkdir(parents=True)
+    _link_dir(folder / "memory", store)
+
+    (item,) = collect(home)["items"]
+
+    assert item["thread"] == "Invoice export"
+    assert park_note_path(item["path"], home) == (store / "park-x.md").resolve()
+
+
+def test_a_note_linked_out_of_its_memory_folder_is_ignored(home, short_tmp):
+    outside = short_tmp / "park-evil.md"
+    outside.write_text(FULL, encoding="utf-8")
+    mem = home / ".claude" / "projects" / "P-A" / "memory"
+    mem.mkdir(parents=True)
+    try:
+        os.symlink(outside, mem / "park-link.md")
+    except (OSError, NotImplementedError):
+        pytest.skip("file links need privileges here")
+
+    assert collect(home)["items"] == []
+    assert park_note_path(str(mem / "park-link.md"), home) is None
+
+
+def test_bold_text_that_is_not_a_label_stays_in_its_section(home):
+    text = ("---\ndescription: T - parked 1 Dec 2026\n---\n**State:** a\n**Alex** said hi\nmore state\n"
+            "**Open items:**\n1. one\n**Note** two\n**Waiting on:**\n- Sam - keys - since 1 Dec 2026\n**Alex** replied\n"
+            "**Next step:** go\n")
+    _note(home, "P-A", "park-a.md", text)
+
+    (item,) = collect(home)["items"]
+
+    assert item["state"] == "a\n**Alex** said hi\nmore state"
+    assert "**Note** two" in item["open_items"]
+    assert [w["who"] for w in item["waiting"]] == ["Sam"] and item["next"] == "go"
+
+
+def test_a_big_note_cut_inside_a_character_is_not_reported_as_bad(home):
+    from caezen_parked import NOTE_MAX
+    head = b"---\ndescription: Big - parked 1 Dec 2026\n---\n**State:** "
+    body = head + b"x" * (NOTE_MAX - len(head) - 1) + "é".encode("utf-8") + b" and more"  # the cap splits the e-acute
+    mem = home / ".claude" / "projects" / "P-A" / "memory"
+    mem.mkdir(parents=True)
+    (mem / "park-big.md").write_bytes(body)
+    (mem / "park-bad.md").write_bytes(head + b"\xff" + b"x" * NOTE_MAX)
+
+    items = {i["slug"]: i for i in collect(home)["items"]}
+
+    assert items["park-big"]["error"] == "" and items["park-big"]["thread"] == "Big"
+    assert "valid UTF-8" in items["park-bad"]["error"]
+
+
+def test_alternate_data_streams_are_refused(home):
+    good = _note(home, "P-A", "park-x.md", FULL)
+
+    assert park_note_path(str(good) + ":evil", home) is None
+    assert park_note_path(str(good) + "::$DATA", home) is None
+
+
+def test_two_folders_with_one_display_name_do_not_interleave(home):
+    for folder, day in (("C--A-Portal", "1 Jan 2026"), ("C--B-Portal", "9 Jan 2026"), ("C--A-Portal", "5 Feb 2026"), ("C--B-Portal", "2 Feb 2026")):
+        _note(home, folder, f"park-{day.replace(' ', '')}.md", f"---\ndescription: T - parked {day}\n---\n")
+
+    items = collect(home, {"c--a-portal": "Portal", "c--b-portal": "Portal"})["items"]
+
+    assert [i["folder"] for i in items] == ["C--A-Portal"] * 2 + ["C--B-Portal"] * 2
+    assert [i["parked"] for i in items] == ["5 Feb 2026", "1 Jan 2026", "2 Feb 2026", "9 Jan 2026"]
 
 
 @pytest.mark.parametrize("text,want", [

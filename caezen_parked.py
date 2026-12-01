@@ -6,6 +6,7 @@ and "—" both split a Waiting on line, and a date may be "1 Dec 2026" or "2026-
 gets a card that says so. park_note_path is the one check for opening a note: only a park-*.md that sits in a
 memory folder directly under ~/.claude/projects (never one reached through a link that leaves it).
 """
+import os
 import re
 from datetime import date, datetime
 from pathlib import Path
@@ -49,14 +50,15 @@ def _note_files(home) -> list:
     for folder in folders:
         memory = folder / "memory"
         try:
-            if not folder.is_dir() or not memory.is_dir() or not _inside(memory, root):
+            # the memory folder may be a junction (synced memory); the project folder and each note may not leave
+            if not folder.is_dir() or not _inside(folder, root) or not memory.is_dir():
                 continue
             entries = sorted(memory.iterdir(), key=lambda p: p.name.casefold())
         except OSError:
             continue
         for entry in entries:
             try:
-                if _is_note(entry.name) and entry.is_file() and _inside(entry, root):
+                if _is_note(entry.name) and entry.is_file() and _inside(entry, memory):
                     found.append((folder.name, entry))
             except OSError:
                 continue
@@ -64,20 +66,28 @@ def _note_files(home) -> list:
 
 
 def park_note_path(path, home):
-    """The resolved path when path is a park-*.md in <home>/.claude/projects/<folder>/memory, else None.
-    A path with a .. part, a \\\\ prefix (UNC or \\\\?\\ forms) or a NUL is refused."""
+    """The resolved path when path is written as <home>/.claude/projects/<folder>/memory/park-*.md, else None.
+    The memory folder may be a junction, but the project folder must resolve inside the projects folder and the note
+    inside the memory folder. A path with a .. part, a \\\\ prefix (UNC or \\\\?\\ forms), a NUL or a : in the file
+    name (an alternate data stream) is refused."""
     if not isinstance(path, str) or not path.strip() or "\0" in path or path.startswith("\\\\"):
         return None
     if ".." in Path(path).parts:
         return None
     try:
-        target = Path(path).resolve(strict=True)
-        rel = target.relative_to(_root(home).resolve(strict=True))
+        written = Path(os.path.abspath(path))
+        root = Path(os.path.abspath(_root(home)))
+        rel = Path(os.path.normcase(written)).relative_to(os.path.normcase(root))
+        if len(rel.parts) != 3 or rel.parts[1] != "memory" or ":" in rel.parts[2] or not _is_note(rel.parts[2]):
+            return None
+        folder = root / written.relative_to(root).parts[0]
+        if not _inside(folder, root):
+            return None
+        target = written.resolve(strict=True)
+        target.relative_to((folder / "memory").resolve(strict=True))
     except (OSError, RuntimeError, ValueError):
         return None
-    if len(rel.parts) != 3 or rel.parts[1].lower() != "memory" or not _is_note(target.name) or not target.is_file():
-        return None
-    return target
+    return target if target.is_file() else None
 
 
 def parse_date(text):
@@ -114,9 +124,9 @@ def _sections(body: str) -> dict:
     out, current = {}, None
     for line in body.splitlines():
         m = LABEL.match(line)
-        if m:
-            label = re.sub(r"\(.*?\)", "", m.group(1) or m.group(3) or "").strip(" :").lower()
-            current = SECTIONS.get(label, "")  # an unknown heading ends the section before it
+        label = re.sub(r"\(.*?\)", "", m.group(1) or m.group(3) or "").strip(" :").lower() if m else ""
+        if m and (label in SECTIONS or m.group(3)):  # bold text that is not a known label is just part of the section
+            current = SECTIONS.get(label, "")  # an unknown # heading ends the section before it
             out.setdefault(current, [])
             if m.group(2) and m.group(2).strip():
                 out[current].append(m.group(2).strip())
@@ -126,10 +136,12 @@ def _sections(body: str) -> dict:
 
 
 def _waiting(text: str) -> list:
-    rows = []
+    rows, bulleted = [], False
     for line in text.splitlines():
-        if not BULLET.match(line) and (line[:1].isspace() or not line.strip()):
-            continue  # a wrapped line of the bullet above
+        if BULLET.match(line):
+            bulleted = True
+        elif bulleted or line[:1].isspace() or not line.strip():
+            continue  # a wrapped line of the bullet above, or prose after the list
         line = BULLET.sub("", line).strip(" *_`")
         if not line or line.strip(" .").lower() in ("-", "—", "n/a", "na") or line.lower().startswith(("none", "nothing", "no one", "nobody")):
             continue
@@ -162,12 +174,26 @@ def _blank(folder: str, entry: Path, names, error: str = "") -> dict:
             "next": "", "state": "", "open_items": "", "error": error}
 
 
+def _decode(raw: bytes) -> str:
+    """Strict UTF-8. A note over the cap is cut there, and a character the cut split is dropped, not reported as bad."""
+    if len(raw) <= NOTE_MAX:
+        return raw.decode("utf-8-sig")
+    raw = raw[:NOTE_MAX]
+    try:
+        return raw.decode("utf-8-sig")
+    except UnicodeDecodeError as exc:
+        if exc.reason == "unexpected end of data" and exc.end >= len(raw):
+            return raw[:exc.start].decode("utf-8-sig")
+        raise
+
+
 def _item(folder: str, entry: Path, names) -> dict:
     item = _blank(folder, entry, names)
     try:
         stamp = datetime.fromtimestamp(entry.stat().st_mtime).date()
         with open(entry, "rb") as fh:
-            text = fh.read(NOTE_MAX).decode("utf-8-sig")
+            raw = fh.read(NOTE_MAX + 1)
+        text = _decode(raw)
     except (OSError, ValueError) as exc:  # UnicodeDecodeError is a ValueError
         item["error"] = "Couldn't read this note (it isn't valid UTF-8 text)." if isinstance(exc, ValueError) else "Couldn't read this note."
         return item
@@ -207,7 +233,7 @@ def collect(home, names=None) -> dict:
         except Exception:  # one odd note must never hide the others
             items.append(_blank(folder, entry, names, "Couldn't read this note."))
     items.sort(key=lambda i: i["sort"], reverse=True)
-    items.sort(key=lambda i: i["project"].casefold())
+    items.sort(key=lambda i: (i["project"].casefold(), i["folder"].casefold()))
     seen, waiting_on = set(), []
     for item in items:
         for row in item["waiting"]:

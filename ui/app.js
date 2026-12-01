@@ -377,6 +377,7 @@ const CZ = (() => {
     if (b.dataset.view) {
       const dest = b.dataset.view === "home" ? CZ.lastPage.target(b, view) : b.dataset.view;
       if (dest !== view) projTab = "chats";
+      if (dest === "parked" && view !== "parked") CZ.parked.enter();
       view = dest; render(); $("main").scrollTop = 0; return;
     }
     if (b.dataset.open) { const c = data.chats.find((x) => x.id === b.dataset.open); if (c) openChat(c); return; }

@@ -106,6 +106,14 @@ def _write_bytes(path: Path, data: bytes, expect) -> bool:
                 pass
 
 
+def _is_todo_link(target: str) -> bool:
+    """True for todo.md written any way a person might: ./todo.md, Todo.md, <todo.md>."""
+    name = target.strip().strip("<>").replace("\\", "/")
+    while name.startswith("./"):
+        name = name[2:]
+    return name.lower() == TODO_NAME
+
+
 def _add_index_line(mem: Path) -> None:
     """Adds the todo line to MEMORY.md unless a line already links todo.md. Bytes in, bytes out: the rest is untouched."""
     index = mem / INDEX_NAME
@@ -114,7 +122,7 @@ def _add_index_line(mem: Path) -> None:
     except FileNotFoundError:
         raw = None
     text = raw.decode("utf-8") if raw is not None else ""
-    if any((m := LINK.match(line)) and m.group(2) == TODO_NAME for line in text.splitlines()):
+    if any((m := LINK.match(line)) and _is_todo_link(m.group(2)) for line in text.splitlines()):
         return
     if raw is None:
         data = f"{HEADER}\n\n{INDEX_LINE}\n".encode("utf-8")
@@ -126,7 +134,8 @@ def _add_index_line(mem: Path) -> None:
 
 
 def change(mem, home, apply) -> tuple:
-    """Applies apply(doc) to a fresh read of mem/todo.md and saves it. Returns (created, saved). apply may raise TodoError
+    """Applies apply(doc) to a fresh read of mem/todo.md and saves it. Returns (created, saved, warning). The warning is
+    "" or says the MEMORY.md line could not be added (the list is saved either way). apply may raise TodoError
     (Gone for an id that has left the file). When the file is missing, apply gets a new one, and creating it adds
     the MEMORY.md line. No change in the text means no write."""
     mem = Path(mem)
@@ -134,24 +143,28 @@ def change(mem, home, apply) -> tuple:
         for _ in range(SETTLE_TRIES):
             path = mem / TODO_NAME
             try:
-                raw = path.read_bytes()
+                with open(path, "rb") as fh:
+                    raw = fh.read(FILE_MAX + 1)
             except FileNotFoundError:
                 raw = None
             except OSError as exc:
                 raise TodoError(f"todo.md can't be read ({exc.strerror or exc}).") from None
+            if raw is not None and len(raw) > FILE_MAX:
+                raise TodoError("todo.md is too big to change here, so it was left alone.")
             text = decode(raw) if raw is not None else new_file()
             doc = Doc(text)
             apply(doc)
             out = doc.render()
             if raw is not None and out == text:
-                return False, False
+                return False, False, ""
             if raw is not None:
                 shutil.copy2(path, _backup_path(backup_dir(home), f"{_tag(mem)}-todo.md"))
             if _write_bytes(path, out.encode("utf-8"), raw):
+                warning = ""
                 if raw is None:
                     try:
                         _add_index_line(mem)
-                    except (OSError, UnicodeDecodeError):
-                        pass  # the list is saved; Claude finds todo.md by name even without the index line
-                return raw is None, True
+                    except (OSError, UnicodeDecodeError, TodoError):  # the list is saved; chats find todo.md by name anyway
+                        warning = "Couldn't add the line to MEMORY.md (in use or read-only); chats will still find todo.md."
+                return raw is None, True, warning
         raise TodoError("The to-do list kept changing while it was being saved. Try again.")

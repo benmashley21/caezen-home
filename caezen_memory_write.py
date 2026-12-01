@@ -15,7 +15,7 @@ from caezen_memory import FRONTMATTER, INDEX_NAME, MEMORY_DIR, _inside_root, enc
 TYPES = ("user", "feedback", "project", "reference")
 SLUG = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
 SLUG_MAX = 60
-RESERVED = {"memory"}  # would collide with MEMORY.md on a case-insensitive disk
+RESERVED = {"memory", "todo"}  # memory would collide with MEMORY.md on a case-insensitive disk; todo.md is the to-do list
 LINK = re.compile(r"^- \[([^\]]*)\]\(([^)]+)\)")
 HEADER = "# Memory index"
 
@@ -28,7 +28,7 @@ def check_slug(slug) -> str:
     text = str(slug or "")
     if not SLUG.match(text) or len(text) > SLUG_MAX or text in RESERVED:
         raise MemoryWriteError("A name is lowercase letters and digits joined by single hyphens, at most 60 "
-                               "characters, and not “memory”.")
+                               "characters, and not “memory” or “todo”.")
     return text
 
 

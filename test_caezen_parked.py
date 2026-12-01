@@ -247,3 +247,22 @@ def test_park_note_path_accepts_only_notes_in_memory_folders(home, short_tmp):
     for bad in ("", "  ", None, 5, base, base + "\\..\\..\\park-x.md", "\\\\?\\" + str(good), "\\\\host\\s\\park-x.md", str(good) + "\0",
                 str(good.parent / "park-missing.md")):
         assert park_note_path(bad, home) is None
+
+
+def test_a_known_folder_can_map_to_a_trail_and_groups_sort_by_it(home):
+    for folder in ("C--a", "C--b", "C--c", "C--d"):
+        _note(home, folder, "park-a.md", "---\ndescription: T - parked 1 Dec 2026\n---\n")
+    names = {"c--a": ["clients", "Acme", "Portal"], "c--b": ["Clients", "Zed"], "c--c": "Clients", "c--d": ["Archive"]}
+
+    items = collect(home, names)["items"]
+
+    assert [i["project_path"] for i in items] == [["Archive"], ["Clients"], ["clients", "Acme", "Portal"], ["Clients", "Zed"]]
+    assert [i["project"] for i in items] == ["Archive", "Clients", "Portal", "Zed"]
+
+
+def test_an_unmatched_folder_is_a_single_segment_trail(home):
+    _note(home, "C--Apps-Other", "park-a.md", FULL)
+
+    (item,) = collect(home)["items"]
+
+    assert item["project"] == "Other" and item["project_path"] == ["Other"]

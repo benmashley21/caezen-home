@@ -160,16 +160,23 @@ def _clean(text: str) -> str:
     return re.sub(r"\s*\n\s*", " ", re.sub(r"[*_`]", "", text)).strip()
 
 
-def _friendly(folder: str, names) -> str:
+def _trail(folder: str, names) -> list:
+    """Names from the top of the project tree down to the project. A known folder maps to a name or to a list of names
+    (its ancestors first); an unknown folder is one segment, the last part of the folder name."""
     known = (names or {}).get(folder.casefold())
+    if isinstance(known, (list, tuple)):
+        known = [str(n) for n in known if n]
+    elif known:
+        known = [str(known)]
     if known:
         return known
     parts = [p for p in folder.split("-") if p]
-    return parts[-1] if parts else folder
+    return [parts[-1] if parts else folder]
 
 
 def _blank(folder: str, entry: Path, names, error: str = "") -> dict:
-    return {"path": str(entry), "folder": folder, "project": _friendly(folder, names), "slug": entry.stem,
+    trail = _trail(folder, names)
+    return {"path": str(entry), "folder": folder, "project": trail[-1], "project_path": trail, "slug": entry.stem,
             "thread": entry.stem[5:] or entry.stem, "parked": "", "sort": "", "summary": "", "waiting": [],
             "next": "", "state": "", "open_items": "", "error": error}
 
@@ -225,7 +232,8 @@ def _item(folder: str, entry: Path, names) -> dict:
 
 def collect(home, names=None) -> dict:
     """Every parked note under home's ~/.claude/projects, newest first within each project, plus who is waited on.
-    names maps an encoded project folder name (any case) to the Caezen Home project's name."""
+    names maps an encoded project folder name (any case) to the Caezen Home project's name, or to the list of names from
+    its top-level project down to it (shown as a breadcrumb). Groups sort by that path, so sub-projects sit together."""
     items = []
     for folder, entry in _note_files(home):
         try:
@@ -233,7 +241,7 @@ def collect(home, names=None) -> dict:
         except Exception:  # one odd note must never hide the others
             items.append(_blank(folder, entry, names, "Couldn't read this note."))
     items.sort(key=lambda i: i["sort"], reverse=True)
-    items.sort(key=lambda i: (i["project"].casefold(), i["folder"].casefold()))
+    items.sort(key=lambda i: ([n.casefold() for n in i["project_path"]], i["folder"].casefold()))
     seen, waiting_on = set(), []
     for item in items:
         for row in item["waiting"]:

@@ -10,6 +10,17 @@ from caezen_memory import encode
 from caezen_parked import collect, park_note_path
 
 
+def _trail(project, by_key: dict) -> list:
+    """Names from the top-level project down to project, from the live parent links. A missing parent or a loop ends the
+    walk there instead of continuing."""
+    names, seen, p = [], set(), project
+    while p is not None and p.key not in seen:
+        seen.add(p.key)
+        names.append(p.name)
+        p = by_key.get(p.parent) if p.parent else None
+    return names[::-1]
+
+
 class ParkedActions:
     def get_parked(self) -> dict:
         return self._run(self._get_parked)
@@ -22,7 +33,8 @@ class ParkedActions:
 
     def _get_parked(self) -> dict:
         projects, _ = self._current()
-        names = {encode(p.path).casefold(): p.name for p in projects if p.path}
+        by_key = {p.key: p for p in projects}
+        names = {encode(p.path).casefold(): _trail(p, by_key) for p in projects if p.path}
         return {"ok": True, "message": "", **collect(self._parked_home(), names)}
 
     def _open_parked_note(self, path) -> dict:

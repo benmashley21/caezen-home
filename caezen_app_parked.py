@@ -8,6 +8,7 @@ from pathlib import Path
 
 from caezen_memory import encode
 from caezen_parked import collect, park_note_path
+from caezen_tree import descendants
 
 
 def _trail(project, by_key: dict) -> list:
@@ -25,6 +26,9 @@ class ParkedActions:
     def get_parked(self) -> dict:
         return self._run(self._get_parked)
 
+    def get_parked_for(self, project_key: str) -> dict:
+        return self._run(self._get_parked_for, project_key)
+
     def open_parked_note(self, path: str) -> dict:
         return self._run(self._open_parked_note, path)
 
@@ -35,7 +39,22 @@ class ParkedActions:
         projects, _ = self._current()
         by_key = {p.key: p for p in projects}
         names = {encode(p.path).casefold(): _trail(p, by_key) for p in projects if p.path}
-        return {"ok": True, "message": "", **collect(self._parked_home(), names)}
+        data = collect(self._parked_home(), names)
+        keys = {encode(p.path).casefold(): p.key for p in projects if p.path}
+        for item in data["items"]:  # which project the note's folder belongs to; "" when none matches
+            item["project_key"] = keys.get(item["folder"].casefold(), "")
+        return {"ok": True, "message": "", **data}
+
+    def _get_parked_for(self, project_key) -> dict:
+        """The notes for one project's page: its own first (own=True), then its sub-projects' at any depth, each part in
+        the Parked page's order. An unknown key, or a project with nothing parked, gives no items."""
+        projects, _ = self._current()
+        key = project_key if isinstance(project_key, str) else ""
+        below = descendants({p.key: p.parent for p in projects}, key) if key else set()
+        data = self._get_parked()
+        mine = [dict(i, own=i["project_key"] == key) for i in data["items"] if key and (i["project_key"] == key or i["project_key"] in below)]
+        mine.sort(key=lambda i: not i["own"])  # stable: keeps the page's order within each part
+        return {"ok": True, "message": "", "items": mine}
 
     def _open_parked_note(self, path) -> dict:
         target = park_note_path(path, self._parked_home())

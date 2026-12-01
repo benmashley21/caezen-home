@@ -7,3 +7,7 @@
 .parked-block { padding: 8px 12px 0 }
 .parked-block h6 { font: 600 12px var(--f-ui); color: var(--ink-3); margin: 0 0 2px }
 .parked-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 13px; color: var(--ink-2) }
+.parked-list h5 { align-items: baseline; min-width: 0 }
+.parked-list h5 .note { flex: none }
+.crumbs { min-width: 0; overflow-wrap: anywhere }
+.crumb-up, .crumb-sep { color: var(--ink-3); font-weight: 500 }

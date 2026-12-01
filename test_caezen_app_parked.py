@@ -3,12 +3,13 @@
 The home folder and the project list are temp data; os.startfile is replaced, so nothing opens. All names are invented.
 """
 import json
+from dataclasses import replace
 
 import pytest
 
 import caezen_app_parked
 from caezen_app import Api
-from caezen_data import Snapshot
+from caezen_data import Project, Snapshot
 from caezen_memory import encode
 from test_caezen_parked import FULL, _note
 from test_caezen_skills import _project
@@ -79,3 +80,56 @@ def test_open_parked_note_refuses_a_non_string(world):
     tmp, home, projects, _ = world
 
     assert _api(tmp, home, projects).open_parked_note(None)["ok"] is False
+
+
+def _tree(short_tmp, rows):
+    """rows: (key, name, parent); each gets a folder with one note. Returns (home, projects)."""
+    home, projects = short_tmp / "home", []
+    for key, name, parent in rows:
+        folder = short_tmp / key
+        folder.mkdir()
+        _note(home, encode(folder), "park-x.md", FULL)
+        projects.append(Project(key=key, name=name, path=str(folder), color="#0062cc", parent=parent))
+    return home, projects
+
+
+def _paths(api):
+    return {i["project"]: i["project_path"] for i in api.get_parked()["items"]}
+
+
+def test_breadcrumb_follows_nested_projects_and_ignores_unmatched_folders(short_tmp):
+    home, projects = _tree(short_tmp, [("clients", "Clients", ""), ("acme", "Acme", "clients"), ("portal", "Portal", "acme"), ("solo", "Solo", "")])
+    _note(home, "C--Apps-Stray", "park-y.md", FULL)
+    api = _api(short_tmp, home, projects)
+
+    data = api.get_parked()
+
+    assert _paths(api) == {
+        "Clients": ["Clients"], "Acme": ["Clients", "Acme"], "Portal": ["Clients", "Acme", "Portal"], "Solo": ["Solo"], "Stray": ["Stray"]}
+    assert [i["project"] for i in data["items"]] == ["Clients", "Acme", "Portal", "Solo", "Stray"]
+    json.dumps(data)
+
+
+def test_a_missing_parent_stops_the_trail(short_tmp):
+    home, projects = _tree(short_tmp, [("kid", "Kid", "gone")])
+
+    assert _paths(_api(short_tmp, home, projects)) == {"Kid": ["Kid"]}
+
+
+def test_a_parent_cycle_stops_instead_of_looping(short_tmp):
+    home, projects = _tree(short_tmp, [("a", "Aa", "b"), ("b", "Bb", "a"), ("c", "Cc", "c")])
+
+    assert _paths(_api(short_tmp, home, projects)) == {"Aa": ["Bb", "Aa"], "Bb": ["Aa", "Bb"], "Cc": ["Cc"]}
+
+
+def test_reparenting_between_loads_shows_the_new_place(short_tmp):
+    home, projects = _tree(short_tmp, [("one", "One", ""), ("two", "Two", ""), ("kid", "Kid", "one")])
+    current = {"rows": projects}
+    api = Api(snapshot_loader=lambda: Snapshot(), projects_loader=lambda: current["rows"], assign_path=short_tmp / "assign.json",
+              chat_state_path=short_tmp / "chat-state.json", now_ms=lambda: NOW, memory_root=short_tmp / "projects", home_dir=home)
+    assert _paths(api)["Kid"] == ["One", "Kid"]
+
+    current["rows"] = [replace(p, parent="two") if p.key == "kid" else p for p in projects]
+    api._reload()  # what the app does after a move or an edit
+
+    assert _paths(api)["Kid"] == ["Two", "Kid"]

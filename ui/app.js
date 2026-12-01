@@ -268,6 +268,8 @@ const CZ = (() => {
     if (group && projTab === "memory") projTab = "chats";
     if ((group || !p.path) && projTab === "agents") projTab = "chats";
     if ((group || !p.skill_count) && projTab === "skills") projTab = "chats";
+    if ((group || !p.path) && projTab === "todo") projTab = "chats";
+    const todoN = group || !p.path ? 0 : CZ.todo.count(p);  // null until read; read now, like the Parked number
     const parkedN = CZ.parkedProject.count(p);  // null until read; read now, so the number is fresh whichever tab is showing
     const tab = group && parkedN === 0 && projTab === "parked" ? "chats" : projTab;  // a group with nothing parked falls back to Chats; projTab itself is kept
     const cs = subChats(p.key).filter(matches);
@@ -283,6 +285,7 @@ const CZ = (() => {
         <button class="ptab" role="tab" type="button" data-ptab="memory" aria-selected="${projTab === "memory"}">Memory (${p.memory_count || 0})${p.has_claude_md ? `<span class="tdot" title="Has project instructions (CLAUDE.md)"></span>` : ""}</button>
         ${p.path ? `<button class="ptab" role="tab" type="button" data-ptab="agents" aria-selected="${projTab === "agents"}">Agents (${p.agent_count || 0})</button>` : ""}
         ${p.skill_count ? `<button class="ptab" role="tab" type="button" data-ptab="skills" aria-selected="${projTab === "skills"}">Skills (${p.skill_count})</button>` : ""}
+        ${p.path ? `<button class="ptab" role="tab" type="button" data-ptab="todo" aria-selected="${projTab === "todo"}">To-do${todoN === null ? "" : ` (${todoN})`}</button>` : ""}
         ${parkedTab}
       </nav>`;
     const chatList = cs.length ? CZ.projectChats.html(p, cs)
@@ -301,7 +304,7 @@ const CZ = (() => {
         <div class="acts">${folderBtn}${ghBtn}${menuBtn}${subBtn}${newBtn}</div>${where}</div>
       ${subs}
       ${tabs}
-      ${!group && projTab === "memory" ? CZ.memory.html(p) : projTab === "agents" ? CZ.agents.projectHtml(p) : projTab === "skills" ? CZ.skills.projectHtml(p) : tab === "parked" ? CZ.parkedProject.html(p) : chatList + CZ.projectChats.archivedLink(p)}`;
+      ${!group && projTab === "memory" ? CZ.memory.html(p) : projTab === "agents" ? CZ.agents.projectHtml(p) : projTab === "skills" ? CZ.skills.projectHtml(p) : !group && projTab === "todo" ? CZ.todo.html(p) : tab === "parked" ? CZ.parkedProject.html(p) : chatList + CZ.projectChats.archivedLink(p)}`;
   }
 
   // The project the user is looking at: a project key, "home", or the project of the open terminal tab.
@@ -420,7 +423,7 @@ const CZ = (() => {
   // instead of polling the data for something to appear.
   let loadedOnce; const dataLoaded = new Promise((r) => { loadedOnce = r; });
   async function load(isRefresh) {
-    if (isRefresh) { CZ.memory.reset(); CZ.agents.reset(); CZ.skills.reset(); CZ.parked.reset(); CZ.parkedProject.reset(); gitPage.key = null; }
+    if (isRefresh) { CZ.memory.reset(); CZ.agents.reset(); CZ.skills.reset(); CZ.parked.reset(); CZ.parkedProject.reset(); CZ.todo.reset(); gitPage.key = null; }
     try {
       const d = await (isRefresh ? api.refresh() : api.get());
       if (d) { data = d; if (!data.now) data.now = Date.now(); }

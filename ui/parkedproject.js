@@ -39,6 +39,7 @@
   }
 
   function reset() { seen.clear(); }
+  function stale() { seen.forEach((r) => { r.at = 0; }); }  // read again at the next draw, keeping what is shown meanwhile
 
   // How many notes, or null until the first read has come back (so a page not yet read is never taken for an empty one).
   const count = (p) => { const rec = read(p.key); return rec.loaded ? rec.items.length : null; };
@@ -60,5 +61,5 @@
       ${groups.map((g) => `<div class="agent-group"><h5>${CZ.parked.crumbs(g.path)}<span class="note">${g.items.length}</span></h5>${g.items.map(CZ.parked.card).join("")}</div>`).join("")}</section>`;
   }
 
-  CZ.parkedProject = { html, count, reset };
+  CZ.parkedProject = { html, count, reset, stale };
 })();

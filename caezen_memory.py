@@ -12,6 +12,7 @@ from pathlib import Path
 from caezen_data import CLAUDE_PROJECTS
 
 INDEX_NAME = "MEMORY.md"
+TODO_NAME = "todo.md"  # the project's to-do list has its own tab, not a place in the notes
 MEMORY_DIR = "memory"
 BODY_MAX = 200 * 1024
 NAME_CHARS = frozenset("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789")
@@ -90,9 +91,9 @@ def _inside_root(mem_dir, root) -> bool:
 
 
 def _note_entries(base) -> list:
-    """Regular *.md files in base, excluding the index. Subfolders and other files are ignored."""
+    """Regular *.md files in base, excluding the index and todo.md. Subfolders and other files are ignored."""
     try:
-        return [e for e in os.scandir(base) if e.name.endswith(".md") and e.name != INDEX_NAME and e.is_file()]
+        return [e for e in os.scandir(base) if e.name.endswith(".md") and e.name != INDEX_NAME and e.name.lower() != TODO_NAME and e.is_file()]
     except OSError:
         return []
 

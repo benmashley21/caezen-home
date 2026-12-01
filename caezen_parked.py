@@ -178,7 +178,7 @@ def _blank(folder: str, entry: Path, names, error: str = "") -> dict:
     trail = _trail(folder, names)
     return {"path": str(entry), "folder": folder, "project": trail[-1], "project_path": trail, "slug": entry.stem,
             "thread": entry.stem[5:] or entry.stem, "parked": "", "sort": "", "summary": "", "waiting": [],
-            "next": "", "state": "", "open_items": "", "error": error}
+            "next": "", "state": "", "open_items": "", "error": error, "kind": "note"}
 
 
 def _decode(raw: bytes) -> str:
@@ -240,6 +240,11 @@ def collect(home, names=None) -> dict:
             items.append(_item(folder, entry, names))
         except Exception:  # one odd note must never hide the others
             items.append(_blank(folder, entry, names, "Couldn't read this note."))
+    return arrange(items)
+
+
+def arrange(items: list) -> dict:
+    """Items in page order (project by project, newest first within one) plus who is waited on."""
     items.sort(key=lambda i: i["sort"], reverse=True)
     items.sort(key=lambda i: ([n.casefold() for n in i["project_path"]], i["folder"].casefold()))
     seen, waiting_on = set(), []

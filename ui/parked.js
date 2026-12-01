@@ -57,6 +57,7 @@
   const block = (title, text) => (text ? `<div class="parked-block"><h6>${title}</h6><p class="parked-text">${esc(text)}</p></div>` : "");
 
   function card(c) {
+    if (c.kind === "todo") return CZ.todo.parkedCard(c);  // a parked to-do item (todo.js), not a park note
     const open = state.open.has(c.path);
     const waiting = c.waiting.length ? `<ul class="parked-wait">${c.waiting.map((w) => `<li>${esc(waitText(w))}</li>`).join("")}</ul>` : "";
     const detail = open ? `${block("State", c.state)}${block("Open items", c.open_items)}${!c.state && !c.open_items && !c.error ? `<p class="note">${esc(c.summary || "No more detail in this note.")}</p>` : ""}<div class="mpath">${esc(c.path)}</div>` : "";

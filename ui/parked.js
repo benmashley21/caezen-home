@@ -1,0 +1,124 @@
+/* Parked: the Parked page (rail). One read-only list of everything /park has set aside in any Claude Code project:
+   each note's project, thread, date, who is waited on and the next step. Opening a card shows the state and open
+   items; "Open note" opens the .md file in your editor through window.pywebview.api. The preview uses invented
+   sample notes. Everything from a note is shown as escaped text. */
+(() => {
+  const CZ = window.CZ;
+  const $ = CZ.$;
+  const esc = CZ.esc;
+  const state = { all: null, loading: false, open: new Set(), seq: 0 };
+
+  const note = (project, slug, thread, parked, sort, extra = {}) => ({
+    path: `(preview) ${project}/memory/park-${slug}.md`, folder: project, project, slug: `park-${slug}`, thread, parked, sort,
+    summary: "", waiting: [], next: "", state: "", open_items: "", error: "", ...extra,
+  });
+  // Preview only: invented notes in two projects, one with nothing waited on and one that could not be read.
+  const sampleAll = () => ({
+    ok: true, message: "", waiting_on: ["Alex", "Acme billing system"],
+    items: [
+      note("Acme Portal", "invoices", "Invoice export", "28 Nov 2026", "2026-11-28", {
+        waiting: [{ who: "Alex", what: "sign-off on the layout", since: "24 Nov 2026" }, { who: "Acme billing system", what: "test credentials", since: "" }],
+        next: "Send Alex the draft layout and ask for sign-off.", state: "The export runs and the totals match.", open_items: "1. Rounding on part-paid invoices\n2. Add the VAT column" }),
+      note("Acme Portal", "login", "Login page", "3 Nov 2026", "2026-11-03", { next: "Check the reset email wording." }),
+      note("Sample Shop", "stock", "Stock sync", "30 Nov 2026", "2026-11-30", { next: "Run the sync against the test shop.", state: "Waiting for the first full run." }),
+      note("Sample Shop", "old", "Old note", "", "2026-10-01", { error: "Couldn't read this note (it isn't valid UTF-8 text)." }),
+    ],
+  });
+
+  const api = {
+    all: () => (CZ.isApp() ? window.pywebview.api.get_parked() : Promise.resolve(sampleAll())),
+    open: (path) => (CZ.isApp() ? window.pywebview.api.open_parked_note(path)
+      : Promise.resolve({ ok: true, message: "Opening the note in your editor (preview: the app will do this)" })),
+  };
+
+  function ensureAll() {
+    if (state.all || state.loading) return;
+    state.loading = true;
+    const id = state.seq;
+    const done = (d) => {
+      if (id !== state.seq) return;
+      state.loading = false;
+      state.all = d || { ok: false, message: "No reply from the app." };
+      CZ.render();
+    };
+    api.all().then(done, (e) => done({ ok: false, message: `Couldn't read parked work: ${e && e.message ? e.message : e}` }));
+  }
+
+  const chev = (open) => `<span class="chev" aria-hidden="true" style="transform:rotate(${open ? 90 : 0}deg)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-chev"/></svg></span>`;
+  const waitText = (w) => [w.who, w.what, w.since ? `since ${w.since}` : ""].filter(Boolean).join(" · ");
+  const block = (title, text) => (text ? `<div class="parked-block"><h6>${title}</h6><p class="parked-text">${esc(text)}</p></div>` : "");
+
+  function card(c) {
+    const open = state.open.has(c.path);
+    const waiting = c.waiting.length ? `<ul class="parked-wait">${c.waiting.map((w) => `<li>${esc(waitText(w))}</li>`).join("")}</ul>` : "";
+    const detail = open ? `${block("State", c.state)}${block("Open items", c.open_items)}${!c.state && !c.open_items && !c.error ? `<p class="note">${esc(c.summary || "No more detail in this note.")}</p>` : ""}<div class="mpath">${esc(c.path)}</div>` : "";
+    return `<section class="mcard parked-card">
+      <button class="mhead" type="button" data-parked="${esc(c.path)}" aria-expanded="${open}">
+        <span class="mname">${esc(c.thread)}</span>${c.parked ? `<span class="mtype">parked ${esc(c.parked)}</span>` : ""}${chev(open)}
+        ${c.error ? `<span class="mdesc err">${esc(c.error)}</span>` : ""}
+        ${waiting ? `<span class="mdesc"><strong>Waiting on</strong>${waiting}</span>` : ""}
+        ${c.next ? `<span class="mdesc"><strong>Next</strong> ${esc(c.next)}</span>` : ""}
+      </button>${detail}
+      <div class="mactions"><button class="btn sm ghost" type="button" data-parkedopen="${esc(c.path)}" aria-label="Open note ${esc(c.slug)}.md">Open note</button></div></section>`;
+  }
+
+  function summary(d) {
+    if (!d.items.length) return "Nothing parked";
+    const waiting = d.waiting_on.length ? ` · waiting on: ${d.waiting_on.join(", ")}` : "";
+    return `${d.items.length} parked${waiting}`;
+  }
+
+  function listHtml(d) {
+    if (!d.items.length) return `<p class="note">Nothing is parked. When you pause a piece of work, type /park in Claude Code and it leaves a note here: the state, what you are waiting on and the exact next step.</p>`;
+    const groups = [];
+    d.items.forEach((c) => {
+      const last = groups[groups.length - 1];
+      if (last && last.folder === c.folder) last.items.push(c); else groups.push({ folder: c.folder, name: c.project, items: [c] });
+    });
+    return groups.map((g) => `<div class="agent-group"><h5>${esc(g.name)}<span class="note">${g.items.length}</span></h5>${g.items.map(card).join("")}</div>`).join("");
+  }
+
+  function page() {
+    ensureAll();
+    const d = state.all;
+    const head = `<header class="ahead"><h2>Parked</h2><span class="note" id="park-count">${d && d.ok ? esc(summary(d)) : ""}</span></header>`;
+    if (!d) return `<div class="agents-page">${head}<p class="note">Loading parked work…</p></div>`;
+    if (!d.ok) return `<div class="agents-page">${head}<p class="err">${esc(d.message || "Couldn't read parked work.")}</p></div>`;
+    return `<div class="agents-page">${head}<p class="note">Work you parked with /park in any project. This page only reads the notes.</p>
+      <div class="parked-list" id="park-list">${listHtml(d)}</div></div>`;
+  }
+
+  function reset() {
+    state.seq++;
+    state.all = null;
+    state.loading = false;
+  }
+
+  $("main").addEventListener("click", (e) => {
+    const head = e.target.closest("[data-parked]");
+    if (head) {
+      const path = head.dataset.parked;
+      if (state.open.has(path)) state.open.delete(path); else state.open.add(path);
+      CZ.render();
+      const again = [...$("main").querySelectorAll("[data-parked]")].find((b) => b.dataset.parked === path);
+      if (again) again.focus();
+      return;
+    }
+    const opener = e.target.closest("[data-parkedopen]");
+    if (opener) CZ.run(api.open(opener.dataset.parkedopen));
+  });
+
+  // Reads the notes again when the page is entered, so a note added with /park since shows up. What is on screen stays
+  // until the new answer arrives, and a failed read keeps it.
+  function enter() {
+    const id = ++state.seq;
+    state.loading = false;
+    api.all().then((d) => {
+      if (id !== state.seq || !d || !d.ok) return;
+      state.all = d;
+      CZ.render();
+    }, () => {});
+  }
+
+  CZ.parked = { page, reset, enter };
+})();

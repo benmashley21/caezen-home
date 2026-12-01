@@ -13,3 +13,7 @@
 .crumb-up, .crumb-sep { color: var(--ink-3); font-weight: 500 }
 .pparked { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0 0 14px }
 .pparked .grp-h { margin: 0 }
+.parked-tree { display: flex; flex-direction: column; gap: 2px; min-width: 0 }
+.ptrow .ritem { gap: 8px }
+.ptrow .chev { flex: none; width: 12px; transition: transform .12s }
+.ptbody { display: flex; flex-direction: column; gap: 10px; min-width: 0; padding: 4px 0 8px calc(var(--d, 1) * 14px + 20px) }

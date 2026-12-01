@@ -1,5 +1,6 @@
-/* Parked on a project's page: the park notes that belong to this project, then its sub-projects' under their breadcrumbs,
-   with a link to the whole Parked page. Shows nothing when there is nothing parked (or the read failed). The cards are
+/* The Parked tab on a project's page: the park notes that belong to this project, then its sub-projects' under their
+   breadcrumbs, with a link to the whole Parked page. The tab's number is count(p); with nothing parked (or a failed read)
+   the tab says so and mentions /park. The cards are
    the Parked page's own (CZ.parked.card), so opening one and "Open note" work the same. The notes are read again
    whenever the page is drawn and the last read is a couple of seconds old; the page is redrawn only when they changed. */
 (() => {
@@ -34,20 +35,22 @@
 
   function reset() { seen.clear(); }
 
+  const count = (p) => read(p.key).items.length;
+
   function html(p) {
     const items = read(p.key).items;
-    if (!items.length) return "";
+    const head = `<h4 class="grp-h"><span class="nm">Parked</span><span class="ct">${items.length}</span><span class="grow"></span><button class="dimlink" type="button" data-view="parked">See all parked</button></h4>`;
+    if (!items.length) return `<section class="pparked" aria-label="Parked">${head}<p class="note">Nothing parked here. When you pause a piece of work, type /park in Claude Code and it leaves a note here: the state, what you are waiting on and the exact next step.</p></section>`;
     const own = items.filter((i) => i.own);
     const groups = [];
     items.filter((i) => !i.own).forEach((c) => {
       const last = groups[groups.length - 1];
       if (last && last.folder === c.folder) last.items.push(c); else groups.push({ folder: c.folder, path: c.project_path && c.project_path.length ? c.project_path : [c.project], items: [c] });
     });
-    return `<section class="pparked" aria-label="Parked">
-      <h4 class="grp-h"><span class="nm">Parked</span><span class="ct">${items.length}</span><span class="grow"></span><button class="dimlink" type="button" data-view="parked">See all parked</button></h4>
+    return `<section class="pparked" aria-label="Parked">${head}
       ${own.map(CZ.parked.card).join("")}
       ${groups.map((g) => `<div class="agent-group"><h5>${CZ.parked.crumbs(g.path)}<span class="note">${g.items.length}</span></h5>${g.items.map(CZ.parked.card).join("")}</div>`).join("")}</section>`;
   }
 
-  CZ.parkedProject = { html, reset };
+  CZ.parkedProject = { html, count, reset };
 })();

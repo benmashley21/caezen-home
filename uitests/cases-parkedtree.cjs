@@ -101,6 +101,47 @@ const cases = [
       same((await page.textContent("#park-count")).trim(), "Nothing parked", "summary");
     } finally { await unfeed(page); }
   } },
+  { name: "parked tree: Other can be closed and opened again", async run({ page }) {
+    await feed(page, [["", "Stray one"]]);
+    try {
+      await show(page);
+      same(await threads(page), ["Stray one"], "open at first");
+      await toggle(page, "Other").click();
+      same(await threads(page), [], "closed");
+      same((await rows(page))[0].open, "false", "aria-expanded false");
+      await toggle(page, "Other").click();
+      same(await threads(page), ["Stray one"], "open again");
+    } finally { await unfeed(page); }
+  } },
+  { name: "parked tree: an archived sub-project of a live project is listed once, among the archived, as in the rail; counts are not doubled", async run({ page }) {
+    await feed(page, [["alpha-web", "Old web"], ["alpha-api", "Live api"]]);
+    await page.evaluate(() => { const p = CZ.getData().projects.find((x) => x.key === "alpha-web"); p.hidden = true; p.archived = true; });
+    try {
+      await show(page);
+      same(await rows(page), [
+        { name: "Alpha Group", depth: "0", count: "1", open: "true" },
+        { name: "Alpha API", depth: "1", count: "1", open: "false" },
+        { name: "Alpha Web", depth: "0", count: "1", open: "true" }], "rows");
+    } finally { await unfeed(page); }
+  } },
+  { name: "parked tree: a note whose project can't be reached (its parent is missing) goes to Other, so the page matches the summary", async run({ page }) {
+    await feed(page, [["mid-site", "Lost"]]);
+    await page.evaluate(() => { CZ.getData().projects.find((x) => x.key === "mid-site").parent = "no-such-project"; });
+    try {
+      await show(page);
+      same((await page.textContent("#park-count")).trim(), "1 parked", "summary");
+      same(await names(page), ["Other"], "one Other row");
+      same(await threads(page), ["Lost"], "the note shows");
+    } finally { await unfeed(page); }
+  } },
+  { name: "parked tree: a colour that is not plain is not put into the page", async run({ page }) {
+    await feed(page, [["mid-site", "M1"]]);
+    await page.evaluate(() => { CZ.getData().projects.find((x) => x.key === "mid-site").color = 'red;" onmouseover="window.__x=1'; });
+    try {
+      await show(page);
+      same(await page.locator("#park-list [onmouseover]").count(), 0, "no injected attribute");
+    } finally { await unfeed(page); }
+  } },
 ];
 
 module.exports = cases;

@@ -95,7 +95,7 @@
 
   const tick = () => { if (!document.hidden) pollNow(); };
   const since = (ms) => Date.now() - last >= ms;
-  CZ.live = { pollNow, apply, limits };
+  CZ.live = { pollNow, apply, limits, redraw };
   CZ.dataLoaded().then(() => recheck(CZ.getData()));  // the first load may already have failed
   setInterval(tick, POLL_MS);
   // A new chat's tab stays "new" until its first message, so while one waits, look more often.

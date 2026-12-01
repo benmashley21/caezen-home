@@ -19,10 +19,20 @@
       const items = d.items || [];
       if (JSON.stringify(items) === JSON.stringify(rec.items)) return;
       rec.items = items;
-      CZ.render();
+      if (CZ.getView() === key && !busy()) CZ.render();  // else the next redraw shows them, and nothing is thrown away
     }, () => {});
     return rec;
   }
+
+  // Typing, a menu or a dialog: a redraw now could throw away what is being entered or close what is open.
+  function busy() {
+    const a = document.activeElement;
+    if (a && a.matches && a.matches("input, textarea, select, [contenteditable]")) return true;
+    return ["menu", "tabmenu", "upop"].some((id) => { const el = document.getElementById(id); return el && !el.hidden; })
+      || !!document.querySelector("dialog[open]");
+  }
+
+  function reset() { seen.clear(); }
 
   function html(p) {
     const items = read(p.key).items;
@@ -39,5 +49,5 @@
       ${groups.map((g) => `<div class="agent-group"><h5>${CZ.parked.crumbs(g.path)}<span class="note">${g.items.length}</span></h5>${g.items.map(CZ.parked.card).join("")}</div>`).join("")}</section>`;
   }
 
-  CZ.parkedProject = { html };
+  CZ.parkedProject = { html, reset };
 })();

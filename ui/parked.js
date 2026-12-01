@@ -13,7 +13,14 @@
     summary: "", waiting: [], next: "", state: "", open_items: "", error: "", ...extra,
   });
   // Preview only: invented notes in two projects, one with nothing waited on and one that could not be read.
-  const sampleAll = () => ({
+  // The first two projects with a folder stand in for Acme Portal and Sample Shop; the unreadable note matches none.
+  const sampleAll = () => {
+    const [a, b] = CZ.getData().projects.filter((p) => p.path && !p.misc && !p.is_group).map((p) => p.key);
+    const d = sampleNotes();
+    d.items.forEach((i) => { i.project_key = i.folder === "Acme Portal" ? a || "" : i.slug === "park-stock" ? b || "" : ""; });
+    return d;
+  };
+  const sampleNotes = () => ({
     ok: true, message: "", waiting_on: ["Alex", "Acme billing system"],
     items: [
       note("Acme Portal", "invoices", "Invoice export", "28 Nov 2026", "2026-11-28", { project_path: ["Clients", "Acme Portal"],
@@ -27,6 +34,7 @@
 
   const api = {
     all: () => (CZ.isApp() ? window.pywebview.api.get_parked() : Promise.resolve(sampleAll())),
+    forProject: (key) => (CZ.isApp() ? window.pywebview.api.get_parked_for(key) : Promise.resolve({ ok: true, message: "", items: [] })),  // preview: no notes
     open: (path) => (CZ.isApp() ? window.pywebview.api.open_parked_note(path)
       : Promise.resolve({ ok: true, message: "Opening the note in your editor (preview: the app will do this)" })),
   };
@@ -74,12 +82,7 @@
 
   function listHtml(d) {
     if (!d.items.length) return `<p class="note">Nothing is parked. When you pause a piece of work, type /park in Claude Code and it leaves a note here: the state, what you are waiting on and the exact next step.</p>`;
-    const groups = [];
-    d.items.forEach((c) => {
-      const last = groups[groups.length - 1];
-      if (last && last.folder === c.folder) last.items.push(c); else groups.push({ folder: c.folder, path: c.project_path && c.project_path.length ? c.project_path : [c.project], items: [c] });
-    });
-    return groups.map((g) => `<div class="agent-group"><h5>${crumbs(g.path)}<span class="note">${g.items.length}</span></h5>${g.items.map(card).join("")}</div>`).join("");
+    return CZ.parkedTree.html(d.items, card);  // the projects as a tree, like the rail (parkedtree.js)
   }
 
   function page() {
@@ -124,5 +127,5 @@
     }, () => {});
   }
 
-  CZ.parked = { page, reset, enter };
+  CZ.parked = { page, reset, enter, card, crumbs, api };
 })();

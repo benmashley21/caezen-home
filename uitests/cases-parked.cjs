@@ -90,7 +90,7 @@ const cases = [
     await page.evaluate(() => { window.pywebview = { api: { get_parked_for: async () => ({ ok: true, message: "", items: [] }), get_parked: async () => ({ ok: true, message: "", items: [], waiting_on: [] }) } }; });
     try {
       await page.click('#rail [data-view="mid-site"]');
-      same(await tabText(page), "Parked (0)", "tab with a zero");
+      await page.waitForFunction(() => document.querySelector('[data-ptab="parked"]').textContent.trim() === "Parked (0)");
       same(await page.locator(".pparked").count(), 0, "no section above the tabs");
       await page.click('[data-ptab="parked"]');
       ok((await page.textContent(".pparked .note")).includes("/park"), "friendly empty message mentions /park");
@@ -114,6 +114,75 @@ const cases = [
       await page.click('[data-ptab="parked"]');
       await page.waitForFunction(() => document.querySelectorAll(".pparked .parked-card").length === 2);
     } finally { await page.evaluate(() => { delete window.pywebview; delete window.__notes; }); }
+  } },
+  { name: "parked tab: until the first read it says Loading, not Nothing parked; a failed first read says so; a failed later read keeps the notes", async run({ page }) {
+    await page.evaluate(() => {
+      window.__mode = "wait";
+      const note = { path: "C:\\Demo\\park-a.md", folder: "M", project: "Mid Site", project_path: ["Mid Site"], own: true, slug: "park-a", thread: "First", parked: "", sort: "2026-12-01", summary: "", waiting: [], next: "", state: "", open_items: "", error: "" };
+      window.__release = null;
+      window.pywebview = { api: { get_parked: async () => ({ ok: true, message: "", items: [], waiting_on: [] }),
+        get_parked_for: () => (window.__mode === "wait" ? new Promise((r) => { window.__release = () => r({ ok: true, message: "", items: [note] }); })
+          : Promise.resolve(window.__mode === "fail" ? { ok: false, message: "no", items: [] } : { ok: true, message: "", items: [note] })) } };
+    });
+    try {
+      await page.click('#rail [data-view="mid-site"]');
+      await page.click('[data-ptab="parked"]');
+      ok((await page.textContent(".pparked")).includes("Loading"), "loading first");
+      ok(!(await page.textContent(".pparked")).includes("Nothing parked"), "never claims nothing is parked yet");
+      await page.evaluate(() => window.__release());
+      await page.waitForSelector(".pparked .parked-card");
+      await page.evaluate(() => { window.__mode = "fail"; });
+      await page.click('#rail [data-view="home"]');
+      await page.waitForTimeout(2200);
+      await page.click('#rail [data-view="mid-site"]');
+      await page.click('[data-ptab="parked"]');
+      await page.waitForTimeout(300);
+      same(await tabText(page), "Parked (1)", "a failed read keeps the last notes");
+      await page.evaluate(() => { CZ.parkedProject.reset(); });
+      await page.click('#rail [data-view="home"]');
+      await page.click('#rail [data-view="mid-site"]');
+      await page.click('[data-ptab="parked"]');
+      await page.waitForFunction(() => document.querySelector(".pparked .note").textContent.includes("Couldn't read"));
+    } finally { await page.evaluate(() => { delete window.pywebview; delete window.__mode; delete window.__release; CZ.parkedProject.reset(); }); }
+  } },
+  { name: "parked tab: a group stays on its Parked tab through Refresh, and falls back to Chats when its last note goes", async run({ page }) {
+    await page.evaluate(() => {
+      window.__notes = [{ path: "C:\\Demo\\park-a.md", folder: "A", project: "Alpha API", project_path: ["Alpha Group", "Alpha API"], own: false, slug: "park-a", thread: "Kid", parked: "", sort: "2026-12-01", summary: "", waiting: [], next: "", state: "", open_items: "", error: "" }];
+      window.pywebview = { api: { get_parked_for: async () => ({ ok: true, message: "", items: window.__notes.slice() }), get_parked: async () => ({ ok: true, message: "", items: [], waiting_on: [] }) } };
+    });
+    try {
+      await page.click('#rail [data-view="alpha-group"]');
+      await page.waitForSelector('[data-ptab="parked"]');
+      await page.click('[data-ptab="parked"]');
+      await page.waitForSelector(".pparked .parked-card");
+      await page.evaluate(() => CZ.load(true));
+      await page.waitForFunction(() => document.querySelectorAll(".pparked .parked-card").length === 1);
+      same(await page.getAttribute('[data-ptab="parked"]', "aria-selected"), "true", "still on Parked after Refresh");
+      await page.evaluate(() => { window.__notes.length = 0; });
+      await page.click('#rail [data-view="home"]');
+      await page.waitForTimeout(2200);
+      await page.click('#rail [data-view="alpha-group"]');
+      await page.waitForFunction(() => !document.querySelector('[data-ptab="parked"]'));
+      same(await page.locator(".pparked").count(), 0, "no Parked body for a group with nothing parked");
+    } finally { await page.evaluate(() => { delete window.pywebview; delete window.__notes; CZ.parkedProject.reset(); }); }
+  } },
+  { name: "parked tab: keyboard focus on a button survives the redraw when the count changes", async run({ page }) {
+    await page.evaluate(() => {
+      window.__notes = [];
+      window.pywebview = { api: { get_parked_for: async () => ({ ok: true, message: "", items: window.__notes.slice() }), get_parked: async () => ({ ok: true, message: "", items: [], waiting_on: [] }) } };
+    });
+    try {
+      await page.click('#rail [data-view="mid-site"]');
+      await page.waitForFunction(() => document.querySelector('[data-ptab="parked"]').textContent.trim() === "Parked (0)");
+      await page.evaluate(() => {
+        window.__notes.push({ path: "C:\\Demo\\park-a.md", folder: "M", project: "Mid Site", project_path: ["Mid Site"], own: true, slug: "park-a", thread: "First", parked: "", sort: "2026-12-01", summary: "", waiting: [], next: "", state: "", open_items: "", error: "" });
+        CZ.parkedProject.reset();
+        CZ.render();  // starts a re-read; the count changes when it lands
+        document.querySelector('[data-ptab="memory"]').focus();
+      });
+      await page.waitForFunction(() => document.querySelector('[data-ptab="parked"]').textContent.trim() === "Parked (1)");
+      same(await page.evaluate(() => document.activeElement.dataset.ptab || ""), "memory", "focus is back on the same tab");
+    } finally { await page.evaluate(() => { delete window.pywebview; delete window.__notes; CZ.parkedProject.reset(); }); }
   } },
 ];
 

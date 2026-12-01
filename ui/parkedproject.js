@@ -7,21 +7,26 @@
   const CZ = window.CZ;
   const esc = CZ.esc;
   const STALE_MS = 2000;
-  const seen = new Map();  // project key -> { items, at, seq }
+  const seen = new Map();  // project key -> { items, at, seq, loaded, failed }
 
   function read(key) {
-    const rec = seen.get(key) || { items: [], at: 0, seq: 0 };
+    const rec = seen.get(key) || { items: [], at: 0, seq: 0, loaded: false, failed: false };
     seen.set(key, rec);
     if (Date.now() - rec.at < STALE_MS) return rec;
     rec.at = Date.now();
     const id = ++rec.seq;
+    const redraw = () => { if (CZ.getView() === key && !busy()) CZ.live.redraw(); };  // else the next redraw shows it; focus is handed back
     CZ.parked.api.forProject(key).then((d) => {
-      if (id !== rec.seq || !d || !d.ok) return;  // a newer read, or a failed one: keep what is shown
+      if (id !== rec.seq) return;  // a newer read
+      if (!d || !d.ok) {  // a failed read keeps what is shown; with nothing read yet it says so
+        if (!rec.loaded && !rec.failed) { rec.failed = true; redraw(); }
+        return;
+      }
       const items = d.items || [];
-      if (JSON.stringify(items) === JSON.stringify(rec.items)) return;
-      rec.items = items;
-      if (CZ.getView() === key && !busy()) CZ.render();  // else the next redraw shows them, and nothing is thrown away
-    }, () => {});
+      const same = rec.loaded && !rec.failed && JSON.stringify(items) === JSON.stringify(rec.items);
+      Object.assign(rec, { items, loaded: true, failed: false });
+      if (!same) redraw();
+    }, () => { if (id === rec.seq && !rec.loaded && !rec.failed) { rec.failed = true; redraw(); } });
     return rec;
   }
 
@@ -35,11 +40,14 @@
 
   function reset() { seen.clear(); }
 
-  const count = (p) => read(p.key).items.length;
+  // How many notes, or null until the first read has come back (so a page not yet read is never taken for an empty one).
+  const count = (p) => { const rec = read(p.key); return rec.loaded ? rec.items.length : null; };
 
   function html(p) {
-    const items = read(p.key).items;
-    const head = `<h4 class="grp-h"><span class="nm">Parked</span><span class="ct">${items.length}</span><span class="grow"></span><button class="dimlink" type="button" data-view="parked">See all parked</button></h4>`;
+    const rec = read(p.key);
+    const items = rec.items;
+    const head = `<h4 class="grp-h"><span class="nm">Parked</span><span class="ct">${rec.loaded ? items.length : ""}</span><span class="grow"></span><button class="dimlink" type="button" data-view="parked">See all parked</button></h4>`;
+    if (!rec.loaded) return `<section class="pparked" aria-label="Parked">${head}<p class="note">${rec.failed ? "Couldn't read the parked notes for this project." : "Loading parked notes…"}</p></section>`;
     if (!items.length) return `<section class="pparked" aria-label="Parked">${head}<p class="note">Nothing parked here. When you pause a piece of work, type /park in Claude Code and it leaves a note here: the state, what you are waiting on and the exact next step.</p></section>`;
     const own = items.filter((i) => i.own);
     const groups = [];

@@ -268,17 +268,17 @@ const CZ = (() => {
     if (group && projTab === "memory") projTab = "chats";
     if ((group || !p.path) && projTab === "agents") projTab = "chats";
     if ((group || !p.skill_count) && projTab === "skills") projTab = "chats";
-    const parkedN = CZ.parkedProject.count(p);  // read now, so the tab's number is fresh whichever tab is showing
-    if (group && !parkedN && projTab === "parked") projTab = "chats";
+    const parkedN = CZ.parkedProject.count(p);  // null until read; read now, so the number is fresh whichever tab is showing
+    const tab = group && parkedN === 0 && projTab === "parked" ? "chats" : projTab;  // a group with nothing parked falls back to Chats; projTab itself is kept
     const cs = subChats(p.key).filter(matches);
     const banner = !p.hidden ? "" : p.archived
       ? `<div class="banner" style="--c:${p.color}"><span>This project is archived. Its chats are hidden from Home.</span><span class="grow"></span><button class="btn primary sm" type="button" data-unarchive="${p.key}">Unarchive</button></div>`
       : `<div class="banner" style="--c:${p.color}"><span>Hidden because a project above it is archived. Unarchive that project to show this one.</span></div>`;
     const subs = CZ.subTree.html(p);
-    const chatsTab = `<button class="ptab" role="tab" type="button" data-ptab="chats" aria-selected="${projTab === "chats"}">Chats (${p.total_chats})</button>`;
-    const parkedTab = `<button class="ptab" role="tab" type="button" data-ptab="parked" aria-selected="${projTab === "parked"}">Parked (${parkedN})</button>`;
+    const chatsTab = `<button class="ptab" role="tab" type="button" data-ptab="chats" aria-selected="${tab === "chats"}">Chats (${p.total_chats})</button>`;
+    const parkedTab = `<button class="ptab" role="tab" type="button" data-ptab="parked" aria-selected="${tab === "parked"}">Parked${parkedN === null ? "" : ` (${parkedN})`}</button>`;
     // A group has no Memory or Agents tabs; it gets tabs only when its sub-projects have something parked.
-    const tabs = group ? (parkedN ? `<nav class="ptabs" role="tablist" aria-label="Project sections">${chatsTab}${parkedTab}</nav>` : "") : `<nav class="ptabs" role="tablist" aria-label="Project sections">
+    const tabs = group ? (parkedN || (parkedN === null && tab === "parked") ? `<nav class="ptabs" role="tablist" aria-label="Project sections">${chatsTab}${parkedTab}</nav>` : "") : `<nav class="ptabs" role="tablist" aria-label="Project sections">
         ${chatsTab}
         <button class="ptab" role="tab" type="button" data-ptab="memory" aria-selected="${projTab === "memory"}">Memory (${p.memory_count || 0})${p.has_claude_md ? `<span class="tdot" title="Has project instructions (CLAUDE.md)"></span>` : ""}</button>
         ${p.path ? `<button class="ptab" role="tab" type="button" data-ptab="agents" aria-selected="${projTab === "agents"}">Agents (${p.agent_count || 0})</button>` : ""}
@@ -301,7 +301,7 @@ const CZ = (() => {
         <div class="acts">${folderBtn}${ghBtn}${menuBtn}${subBtn}${newBtn}</div>${where}</div>
       ${subs}
       ${tabs}
-      ${!group && projTab === "memory" ? CZ.memory.html(p) : projTab === "agents" ? CZ.agents.projectHtml(p) : projTab === "skills" ? CZ.skills.projectHtml(p) : projTab === "parked" ? CZ.parkedProject.html(p) : chatList + CZ.projectChats.archivedLink(p)}`;
+      ${!group && projTab === "memory" ? CZ.memory.html(p) : projTab === "agents" ? CZ.agents.projectHtml(p) : projTab === "skills" ? CZ.skills.projectHtml(p) : tab === "parked" ? CZ.parkedProject.html(p) : chatList + CZ.projectChats.archivedLink(p)}`;
   }
 
   // The project the user is looking at: a project key, "home", or the project of the open terminal tab.

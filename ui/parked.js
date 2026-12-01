@@ -108,5 +108,17 @@
     if (opener) CZ.run(api.open(opener.dataset.parkedopen));
   });
 
-  CZ.parked = { page, reset };
+  // Reads the notes again when the page is entered, so a note added with /park since shows up. What is on screen stays
+  // until the new answer arrives, and a failed read keeps it.
+  function enter() {
+    const id = ++state.seq;
+    state.loading = false;
+    api.all().then((d) => {
+      if (id !== state.seq || !d || !d.ok) return;
+      state.all = d;
+      CZ.render();
+    }, () => {});
+  }
+
+  CZ.parked = { page, reset, enter };
 })();

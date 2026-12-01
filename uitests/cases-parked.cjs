@@ -36,6 +36,22 @@ const cases = [
     await page.waitForFunction(() => document.getElementById("toast").textContent.includes("Opening the note"));
     same(await page.locator("#park-list input, #park-list textarea").count(), 0, "read-only");
   } },
+  { name: "parked: coming back to the page reads the notes again, so a newly parked one shows up", async run({ page }) {
+    await page.evaluate(() => {
+      window.__notes = [{ path: "C:\Demo\park-a.md", folder: "P", project: "Acme Portal", slug: "park-a", thread: "First", parked: "1 Dec 2026", sort: "2026-12-01", summary: "", waiting: [], next: "", state: "", open_items: "", error: "" }];
+      window.pywebview = { api: { get_parked: async () => ({ ok: true, message: "", items: window.__notes.slice(), waiting_on: [] }) } };
+      CZ.parked.reset();
+    });
+    try {
+      await openParked(page);
+      same(await threads(page), ["First"], "first read");
+      await page.click('#rail [data-view="home"]');
+      await page.evaluate(() => window.__notes.push({ ...window.__notes[0], path: "C:\Demo\park-b.md", slug: "park-b", thread: "Second", sort: "2026-12-02" }));
+      await page.click('#rail [data-view="parked"]');
+      await page.waitForFunction(() => document.querySelectorAll("#park-list .parked-card").length === 2);
+      same((await page.textContent("#park-count")).trim(), "2 parked", "summary");
+    } finally { await page.evaluate(() => { delete window.pywebview; delete window.__notes; }); }
+  } },
 ];
 
 module.exports = cases;

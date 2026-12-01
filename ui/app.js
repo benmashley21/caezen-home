@@ -294,6 +294,7 @@ const CZ = (() => {
       <div class="phead" style="--c:${p.color}"><div class="ptitle"><span class="dot"></span><h2>${esc(p.name)}</h2>${localMark(p, true)}</div>
         <div class="acts">${folderBtn}${ghBtn}${menuBtn}${subBtn}${newBtn}</div>${where}</div>
       ${subs}
+      ${CZ.parkedProject.html(p)}
       ${tabs}
       ${!group && projTab === "memory" ? CZ.memory.html(p) : projTab === "agents" ? CZ.agents.projectHtml(p) : projTab === "skills" ? CZ.skills.projectHtml(p) : chatList + CZ.projectChats.archivedLink(p)}`;
   }

@@ -133,3 +133,44 @@ def test_reparenting_between_loads_shows_the_new_place(short_tmp):
     api._reload()  # what the app does after a move or an edit
 
     assert _paths(api)["Kid"] == ["Two", "Kid"]
+
+
+def test_items_carry_the_key_of_the_project_they_belong_to(short_tmp):
+    home, projects = _tree(short_tmp, [("acme", "Acme", ""), ("portal", "Portal", "acme")])
+    _note(home, "C--Apps-Stray", "park-y.md", FULL)
+
+    keys = {i["project"]: i["project_key"] for i in _api(short_tmp, home, projects).get_parked()["items"]}
+
+    assert keys == {"Acme": "acme", "Portal": "portal", "Stray": ""}
+
+
+def test_get_parked_for_gives_own_notes_first_then_sub_projects_at_any_depth(short_tmp):
+    home, projects = _tree(short_tmp, [("clients", "Clients", ""), ("acme", "Acme", "clients"), ("portal", "Portal", "acme"), ("solo", "Solo", "")])
+    _note(home, "C--Apps-Stray", "park-y.md", FULL)
+    api = _api(short_tmp, home, projects)
+
+    data = api.get_parked_for("clients")
+
+    assert [(i["project"], i["own"]) for i in data["items"]] == [("Clients", True), ("Acme", False), ("Portal", False)]
+    assert data["items"][2]["project_path"] == ["Clients", "Acme", "Portal"]
+    assert [i["project"] for i in api.get_parked_for("acme")["items"]] == ["Acme", "Portal"]
+    assert [(i["project"], i["own"]) for i in api.get_parked_for("portal")["items"]] == [("Portal", True)]
+    json.dumps(data)
+
+
+def test_get_parked_for_a_project_with_nothing_parked_or_an_unknown_key_is_empty(short_tmp):
+    home, projects = _tree(short_tmp, [("acme", "Acme", "")])
+    empty = short_tmp / "empty"
+    empty.mkdir()
+    projects.append(Project(key="empty", name="Empty", path=str(empty), color="#0062cc", parent=""))
+    api = _api(short_tmp, home, projects)
+
+    for key in ("empty", "nobody", "", None):
+        assert api.get_parked_for(key) == {"ok": True, "message": "", "items": []}
+
+
+def test_get_parked_for_leaves_other_projects_and_unmatched_notes_out(short_tmp):
+    home, projects = _tree(short_tmp, [("acme", "Acme", ""), ("other", "Other", "")])
+    _note(home, "C--Apps-Stray", "park-y.md", FULL)
+
+    assert [i["project"] for i in _api(short_tmp, home, projects).get_parked_for("acme")["items"]] == ["Acme"]

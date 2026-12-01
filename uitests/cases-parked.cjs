@@ -67,6 +67,57 @@ const cases = [
       same((await page.textContent("#park-count")).trim(), "2 parked", "summary");
     } finally { await page.evaluate(() => { delete window.pywebview; delete window.__notes; }); }
   } },
+  { name: "parked on a project: its own notes, then its sub-projects' under breadcrumbs, escaped; Open note and See all parked work", async run({ page }) {
+    await page.evaluate(() => {
+      const mk = (own, project_path, slug, thread) => ({ path: `C:\\Demo\\${slug}.md`, folder: project_path.join("-"), project: project_path[project_path.length - 1], project_path, own, slug, thread, parked: "1 Dec 2026", sort: "2026-12-01", summary: "", waiting: [{ who: "Alex", what: "sign-off", since: "" }], next: "Ring Acme.", state: "", open_items: "", error: "" });
+      window.__opened = [];
+      window.pywebview = { api: {
+        get_parked_for: async (key) => ({ ok: true, message: "", items: key === "alpha-group" ? [
+          mk(true, ["Alpha Group"], "park-own", "<i>Own</i> thread"), mk(false, ["Alpha Group", "<b>Alpha API</b>"], "park-kid", "Kid thread")] : [] }),
+        get_parked: async () => ({ ok: true, message: "", items: [], waiting_on: [] }),
+        open_parked_note: async (p) => { window.__opened.push(p); return { ok: true, message: "Opened" }; },
+      } };
+    });
+    try {
+      await page.click('#rail [data-view="alpha-group"]');
+      await page.waitForSelector(".pparked .parked-card");
+      same(await page.$$eval(".pparked .mname", (els) => els.map((e) => e.textContent.trim())), ["<i>Own</i> thread", "Kid thread"], "own first, then sub-project");
+      same(await page.locator(".pparked i, .pparked b").count(), 0, "note text and names are escaped");
+      same(await page.$$eval(".pparked h5 .crumbs", (els) => els.map((e) => e.textContent)), ["Alpha Group › <b>Alpha API</b>"], "sub-project breadcrumb");
+      ok((await page.textContent(".pparked")).includes("Alex · sign-off") && (await page.textContent(".pparked")).includes("Ring Acme."), "waiting on and next step");
+      same((await page.textContent(".pparked .grp-h .ct")).trim(), "2", "count");
+      await page.locator(".pparked [data-parkedopen]").first().click();
+      await page.waitForFunction(() => window.__opened.length === 1);
+      same(await page.evaluate(() => window.__opened[0]), "C:\\Demo\\park-own.md", "opens that note");
+      await page.click(".pparked .dimlink");
+      await page.waitForSelector("#park-list");
+      same((await page.textContent("main h2")).trim(), "Parked", "See all parked opens the Parked page");
+    } finally { await page.evaluate(() => { delete window.pywebview; delete window.__opened; CZ.parked.reset(); }); }
+  } },
+  { name: "parked on a project: a project with nothing parked shows no Parked section", async run({ page }) {
+    await page.evaluate(() => { window.pywebview = { api: { get_parked_for: async () => ({ ok: true, message: "", items: [] }), get_parked: async () => ({ ok: true, message: "", items: [], waiting_on: [] }) } }; });
+    try {
+      await page.click('#rail [data-view="mid-site"]');
+      await page.waitForSelector(".phead");
+      await page.waitForTimeout(300);
+      same(await page.locator(".pparked").count(), 0, "no section");
+    } finally { await page.evaluate(() => { delete window.pywebview; }); }
+  } },
+  { name: "parked on a project: coming back to the project reads the notes again, so a fresh /park shows up", async run({ page }) {
+    await page.evaluate(() => {
+      window.__notes = [{ path: "C:\\Demo\\park-a.md", folder: "M", project: "Mid Site", project_path: ["Mid Site"], own: true, slug: "park-a", thread: "First", parked: "", sort: "2026-12-01", summary: "", waiting: [], next: "", state: "", open_items: "", error: "" }];
+      window.pywebview = { api: { get_parked_for: async () => ({ ok: true, message: "", items: window.__notes.slice() }), get_parked: async () => ({ ok: true, message: "", items: [], waiting_on: [] }) } };
+    });
+    try {
+      await page.click('#rail [data-view="mid-site"]');
+      await page.waitForFunction(() => document.querySelectorAll(".pparked .parked-card").length === 1);
+      await page.click('#rail [data-view="home"]');
+      await page.evaluate(() => window.__notes.push({ ...window.__notes[0], path: "C:\\Demo\\park-b.md", slug: "park-b", thread: "Second" }));
+      await page.waitForTimeout(2200);
+      await page.click('#rail [data-view="mid-site"]');
+      await page.waitForFunction(() => document.querySelectorAll(".pparked .parked-card").length === 2);
+    } finally { await page.evaluate(() => { delete window.pywebview; delete window.__notes; }); }
+  } },
 ];
 
 module.exports = cases;

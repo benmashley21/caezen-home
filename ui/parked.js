@@ -27,6 +27,7 @@
 
   const api = {
     all: () => (CZ.isApp() ? window.pywebview.api.get_parked() : Promise.resolve(sampleAll())),
+    forProject: (key) => (CZ.isApp() ? window.pywebview.api.get_parked_for(key) : Promise.resolve({ ok: true, message: "", items: [] })),  // preview: no notes
     open: (path) => (CZ.isApp() ? window.pywebview.api.open_parked_note(path)
       : Promise.resolve({ ok: true, message: "Opening the note in your editor (preview: the app will do this)" })),
   };
@@ -124,5 +125,5 @@
     }, () => {});
   }
 
-  CZ.parked = { page, reset, enter };
+  CZ.parked = { page, reset, enter, card, crumbs, api };
 })();

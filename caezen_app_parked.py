@@ -7,7 +7,8 @@ import os
 from pathlib import Path
 
 from caezen_memory import encode
-from caezen_parked import collect, park_note_path
+from caezen_parked import park_note_path
+from caezen_todo_parked import collect_all
 from caezen_tree import descendants
 
 
@@ -39,7 +40,7 @@ class ParkedActions:
         projects, _ = self._current()
         by_key = {p.key: p for p in projects}
         names = {encode(p.path).casefold(): _trail(p, by_key) for p in projects if p.path}
-        data = collect(self._parked_home(), names)
+        data = collect_all(self._parked_home(), names)  # park notes, and parked to-do items from each todo.md
         keys = {encode(p.path).casefold(): p.key for p in projects if p.path}
         for item in data["items"]:  # which project the note's folder belongs to; "" when none matches
             item["project_key"] = keys.get(item["folder"].casefold(), "")

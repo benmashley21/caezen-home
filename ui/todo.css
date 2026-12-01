@@ -1,0 +1,23 @@
+/* To-do tab on a project's page, and the parked to-do cards. Shares the Skills page's switch (.skill-sw, skills.css) and the
+   Agents page's card classes (styles.css). */
+.ptodo { display: flex; flex-direction: column; gap: 8px; min-width: 0; margin: 0 0 14px }
+.ptodo .grp-h { margin: 0 }
+.todo-add { display: flex; gap: 8px; align-items: center; min-width: 0 }
+.todo-input, .todo-edit { flex: 1; min-width: 0; height: 30px; padding: 0 10px; font: 13px var(--f-ui); color: var(--ink); background: var(--surface); border: 1px solid var(--line); border-radius: 6px }
+.todo-input:focus-visible, .todo-edit:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.todo-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; min-width: 0 }
+.todo-item { display: flex; align-items: flex-start; gap: 10px; min-width: 0; padding: 8px 10px; background: var(--surface); border: 1px solid var(--line); border-radius: 8px }
+.todo-chk { flex: none; margin: 3px 0 0; width: 16px; height: 16px; accent-color: var(--accent) }
+.todo-body { flex: 1; min-width: 0 }
+.todo-row { display: flex; align-items: center; gap: 8px; min-width: 0; flex-wrap: wrap }
+.todo-title { all: unset; box-sizing: border-box; min-width: 0; overflow-wrap: anywhere; font-size: 13px; color: var(--ink); cursor: text; border-radius: 4px }
+button.todo-title:hover { text-decoration: underline dotted }
+button.todo-title:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.todo-item.is-done .todo-title { color: var(--ink-3); text-decoration: line-through }
+.todo-meta { overflow-wrap: anywhere; font-size: 12px; margin-top: 2px }
+.todo-badge, .todo-tag { color: var(--accent); border-color: var(--accent) }
+.todo-park { flex: none; display: flex; align-items: center; gap: 6px }
+.todo-del { flex: none; width: 24px; height: 24px; font-size: 18px; line-height: 1 }
+.todo-phead { cursor: default }
+.todo-phead:hover { background: transparent }
+@media (max-width: 560px) { .todo-item { flex-wrap: wrap } }

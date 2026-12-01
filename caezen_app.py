@@ -18,6 +18,7 @@ from pathlib import Path
 from caezen_app_agent_write import AgentWriteActions
 from caezen_app_agents import AgentActions
 from caezen_app_parked import ParkedActions
+from caezen_app_todo import TodoActions
 from caezen_app_skills import SkillActions
 from caezen_app_alerts import AlertActions
 from caezen_app_chats import ChatActions
@@ -91,7 +92,7 @@ def _close_allowed(api: "Api") -> bool:
 
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
-          ChatActions, AgentActions, SkillActions, ParkedActions, AgentWriteActions, AlertActions, TaskActions, RelocateActions, FormatActions,
+          ChatActions, AgentActions, SkillActions, ParkedActions, TodoActions, AgentWriteActions, AlertActions, TaskActions, RelocateActions, FormatActions,
           OpenTabActions, SettingsActions, UiStateActions, UpdateActions, SyncActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,

@@ -59,7 +59,7 @@ class TodoActions:
         try:
             text, exists = read(mem) if mem is not None else ("", False)
         except TodoError as exc:
-            return {"ok": False, "message": str(exc), "items": [], "exists": True}
+            return {"ok": False, "message": str(exc), "exists": True}  # no items: the page keeps what it shows
         return {"ok": ok, "message": message, "items": items(text), "exists": exists}
 
     def _todo_get(self, key) -> dict:
@@ -73,16 +73,16 @@ class TodoActions:
         try:
             project, mem = self._todo_target(key)
         except TodoError as exc:
-            return {"ok": False, "message": str(exc), "items": [], "exists": False}
+            return {"ok": False, "message": str(exc), "exists": False}
         today = datetime.fromtimestamp(self._now() / 1000).date().isoformat()
         try:
             if mem is None and create:
                 mem = ensure_memory_dir(project.path, self._todo_root())
             if mem is None:
                 raise Gone(CHANGED)
-            change(mem, self._parked_home(), lambda doc: apply(doc, today))
+            _, _, warning = change(mem, self._parked_home(), lambda doc: apply(doc, today))
         except Gone:
             return self._todo_state(mem, False, CHANGED)
         except (TodoError, MemoryWriteError) as exc:
             return self._todo_state(mem, False, str(exc))
-        return self._todo_state(mem, True, done_message)
+        return self._todo_state(mem, True, f"{done_message}. {warning}" if warning else done_message)

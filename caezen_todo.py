@@ -18,6 +18,7 @@ import unicodedata
 
 TITLE_MAX = 200
 VALUE_MAX = 300
+EDIT_MAX = 2000  # an edit never shortens a title a chat wrote; this only stops absurd input
 ID_CHARS = "0123456789abcdefghijklmnopqrstuvwxyz"
 HEAD = re.compile(r"^-[ \t]+\[([ xX])\](?:[ \t]+(.*?))?[ \t]*$")
 ATTR = re.compile(r"^([ \t]+)([A-Za-z_][A-Za-z0-9_-]*)[ \t]*:[ \t]*(.*?)[ \t]*$")
@@ -37,7 +38,7 @@ class Gone(TodoError):
 def clean(text, cap: int) -> str:
     """One line: whitespace runs become one space, control characters go, and the result is cut to cap."""
     flat = re.sub(r"\s+", " ", str(text or ""))
-    flat = "".join(ch for ch in flat if unicodedata.category(ch) not in ("Cc", "Zl", "Zp"))
+    flat = "".join(ch for ch in flat if unicodedata.category(ch) not in ("Cc", "Cf", "Zl", "Zp"))
     return flat.strip()[:cap].rstrip()
 
 
@@ -155,7 +156,8 @@ class Doc:
         if at >= len(self.lines):
             self._tail(len(self.lines) - 1)
             if spaced and self.lines and _body(self.lines[-1]).strip():
-                self.lines.append(self.eol)
+                self.lines.append(self.eol)  # a blank line between the text above and the first item
+            at = len(self.lines)
         self.lines[at:at] = block
 
     def _place(self, block: list, done: bool) -> None:
@@ -176,6 +178,9 @@ class Doc:
     def _cut(self, item: Item) -> list:
         block = self.lines[item.start:item.end]
         del self.lines[item.start:item.end]
+        at = item.start
+        if at < len(self.lines) and not _body(self.lines[at]).strip() and (at == 0 or not _body(self.lines[at - 1]).strip()):
+            del self.lines[at]  # the gap the item left: one blank line at most, none at the very top
         self._scan()
         return block
 
@@ -218,7 +223,7 @@ class Doc:
 
     def edit_title(self, item_id: str, title: str) -> None:
         item = self._find(item_id)
-        title = clean(title, TITLE_MAX)
+        title = clean(title, EDIT_MAX)
         if not title:
             raise TodoError("A to-do needs a title. Delete it instead if you don't need it.")
         if title == item.title:

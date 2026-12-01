@@ -280,6 +280,25 @@ const cases = [
     await page.click("[data-tododone]");
     await page.waitForFunction(() => document.querySelector("[data-tododonetoggle]"));
   } },
+  { name: "todo: a refused change with no list in the answer keeps the list on screen and says why; a long title survives the edit box", async run({ page }) {
+    const long = "Long title ".repeat(30).trim();
+    await install(page, [...SOME, { id: "t004", title: long }], { todo_add: `async () => ({ ok: false, message: "todo.md isn't valid UTF-8 text, so it was left alone.", exists: true })` });
+    try {
+      await openTab(page);
+      await page.fill("#todo-new", "More");
+      await page.press("#todo-new", "Enter");
+      await page.waitForFunction(() => document.getElementById("toast").textContent.includes("valid UTF-8"));
+      same((await titles(page)).length, 3, "the list is still shown, not replaced by an empty one");
+      same(await page.inputValue("#todo-new"), "More", "the draft is kept");
+      await page.click('[data-todoedit="t004"]');
+      same(await page.inputValue(".todo-edit"), long, "the whole title is in the edit box");
+      await page.press(".todo-edit", "Escape");
+      await page.click('[data-todoedit="t004"]');
+      await page.evaluate(() => document.querySelector(".todo-edit").blur());
+      await page.waitForTimeout(200);
+      same((await calls(page)).filter((c) => c[0] === "edit").length, 0, "leaving the box unchanged saves nothing");
+    } finally { await uninstall(page); }
+  } },
 ];
 
 module.exports = cases;

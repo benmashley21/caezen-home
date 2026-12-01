@@ -175,13 +175,13 @@ def test_set_done_to_its_own_state_changes_nothing():
 
 def test_edit_touching_one_item_leaves_the_others_lines_alone():
     doc = Doc(SAMPLE)
-    doc.set_parked("t7m1qa", True, "Cutec - Key Vault")
+    doc.set_parked("t7m1qa", True, "Acme - Key Vault")
     out = doc.render()
 
     before, after = SAMPLE.split("- [ ] Check the VAT column"), out.split("- [ ] Check the VAT column")
     assert before[0] == after[0]
     assert after[1].endswith(before[1][before[1].index("- [x] Rework"):])
-    assert items(out)[1]["parked"] and items(out)[1]["waiting"] == "Cutec - Key Vault"
+    assert items(out)[1]["parked"] and items(out)[1]["waiting"] == "Acme - Key Vault"
 
 
 def test_unpark_removes_only_the_parked_line():
@@ -258,10 +258,10 @@ def _backups(mem):
 
 
 def test_first_add_creates_the_file_and_the_index_line_once(mem):
-    created, saved = store.change(mem, _home(mem), lambda d: d.add("First", TODAY))
+    created, saved, warning = store.change(mem, _home(mem), lambda d: d.add("First", TODAY))
     store.change(mem, _home(mem), lambda d: d.add("Second", TODAY))
 
-    assert (created, saved) == (True, True)
+    assert (created, saved) == (True, True) and warning == ""
     text = (mem / "todo.md").read_text("utf-8")
     assert text.startswith("---\nname: todo\n") and [i["title"] for i in items(text)] == ["First", "Second"]
     index = (mem / "MEMORY.md").read_text("utf-8")
@@ -300,7 +300,7 @@ def test_every_change_backs_up_the_old_file_first(mem):
 def test_no_change_means_no_write_and_no_backup(mem):
     (mem / "todo.md").write_text(SAMPLE, "utf-8", newline="")
 
-    assert store.change(mem, _home(mem), lambda d: d.set_done("t0a0a0", True, TODAY)) == (False, False)
+    assert store.change(mem, _home(mem), lambda d: d.set_done("t0a0a0", True, TODAY)) == (False, False, "")
     assert not _backups(mem)
 
 
@@ -394,3 +394,78 @@ def test_a_memory_folder_that_is_a_junction_is_written_through(short_tmp):
 
     assert "Through the link" in (real / "todo.md").read_text("utf-8") and (real / "MEMORY.md").exists()
     assert (projects / "memory").is_dir()  # the link itself was not replaced
+
+
+# ----- review fixes -----
+
+
+def test_a_read_only_memory_index_still_saves_the_list_and_warns(mem, monkeypatch):
+    (mem / "MEMORY.md").write_text("# Memory index\n", "utf-8")
+    real = store._replace
+
+    def refuse(tmp, path):
+        if path.name == "MEMORY.md":
+            raise PermissionError("locked")
+        real(tmp, path)
+
+    monkeypatch.setattr(store, "_replace", refuse)
+    monkeypatch.setattr(store, "REPLACE_TRIES", 1)
+
+    created, saved, warning = store.change(mem, _home(mem), lambda d: d.add("First", TODAY))
+
+    assert (created, saved) == (True, True) and "MEMORY.md" in warning and "todo.md" in warning
+    assert [i["title"] for i in items((mem / "todo.md").read_text("utf-8"))] == ["First"]
+
+
+@pytest.mark.parametrize("link", ["./todo.md", "Todo.md", "<todo.md>"])
+def test_other_spellings_of_the_todo_link_count_as_indexed(mem, link):
+    (mem / "MEMORY.md").write_text(f"# Memory index\n\n- [Tasks]({link}) — mine\n", "utf-8")
+
+    store.change(mem, _home(mem), lambda d: d.add("First", TODAY))
+
+    assert (mem / "MEMORY.md").read_text("utf-8").lower().count("todo.md") == 1
+
+
+def test_a_file_over_the_size_cap_is_refused(mem, monkeypatch):
+    (mem / "todo.md").write_bytes(b"x" * 100)
+    monkeypatch.setattr(store, "FILE_MAX", 50)
+
+    with pytest.raises(TodoError, match="too big"):
+        store.change(mem, _home(mem), lambda d: d.add("More", TODAY))
+
+
+def test_editing_never_shortens_a_long_title_a_chat_wrote():
+    long = "L" * 500
+    text = f"- [ ] {long}\n  id: t00001\n"
+    doc = Doc(text)
+
+    doc.edit_title("t00001", long)  # the box handed it back unchanged
+    assert doc.render() == text
+    doc.edit_title("t00001", long + " tail")
+    assert items(doc.render())[0]["title"] == long + " tail"
+    doc2 = Doc("")
+    doc2.add("x" * 500, TODAY)
+    assert len(items(doc2.render())[0]["title"]) == 200  # the cap is for new items only
+
+
+def test_format_characters_are_stripped():
+    assert clean("a‮b​c﻿d", 50) == "abcd"
+
+
+def test_add_to_a_frontmatter_with_no_final_newline_puts_the_blank_line_before_the_item():
+    doc = Doc("---\nname: todo\n---")
+
+    doc.add("First", TODAY)
+
+    assert doc.render().startswith("---\nname: todo\n---\n\n- [ ] First\n")
+
+
+def test_moving_items_leaves_no_doubled_or_leading_blank_lines():
+    text = "- [ ] A\n  id: t00001\n\n- [ ] B\n  id: t00002\n\n- [x] C\n  id: t00003\n"
+    doc = Doc(text)
+    doc.set_done("t00001", True, TODAY)
+    out = doc.render()
+    assert not out.startswith("\n") and "\n\n\n" not in out
+    assert [i["id"] for i in items(out)] == ["t00002", "t00003", "t00001"]
+    doc.delete("t00002")
+    assert not doc.render().startswith("\n") and "\n\n\n" not in doc.render()

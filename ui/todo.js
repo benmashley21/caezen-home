@@ -97,7 +97,7 @@
     const label = esc(title);
     const editing = ui.editing && ui.editing.key === key && ui.editing.id === i.id;
     const name = editing
-      ? `<input class="todo-edit" type="text" maxlength="200" value="${esc(ui.editing.text)}" aria-label="Edit to-do: ${label}">`
+      ? `<input class="todo-edit" type="text" maxlength="2000" value="${esc(ui.editing.text)}" aria-label="Edit to-do: ${label}">`
       : lock ? `<span class="todo-title">${label}</span>`
         : `<button class="todo-title" type="button" data-todoedit="${esc(i.id)}" title="Click to edit" aria-label="Edit: ${label}">${label}</button>`;
     const sw = lock || i.done ? "" : `<span class="todo-park"><span class="note" aria-hidden="true">Park</span><button class="skill-sw" type="button" role="switch" aria-checked="${i.parked}" aria-label="Parked: ${label}" data-todopark="${esc(i.id)}"></button></span>`;
@@ -147,7 +147,7 @@
     const rec = seen.get(k) || { items: [], at: 0, seq: 0, loaded: false, failed: false };
     seen.set(k, rec);
     rec.seq++;  // an older read still on its way must not undo this
-    if (r && r.items) Object.assign(rec, { items: r.items, loaded: true, failed: false, at: Date.now() });
+    if (r && Array.isArray(r.items)) Object.assign(rec, { items: r.items, loaded: true, failed: false, at: Date.now() });
     if (r && r.message && (!r.ok || !draw)) CZ.toast(r.message);
     if (CZ.parkedProject) CZ.parkedProject.stale();  // the Parked counts may have moved
     if (draw) CZ.live.redraw();
@@ -171,6 +171,7 @@
 
   function setDone(box) {
     const k = key(), id = box.dataset.tododone;
+    if (ui.working) { box.checked = !box.checked; return; }  // a change is still being saved: show no state the file lacks
     return act(k, async () => took(k, await api.done(k, id, box.checked)));
   }
 

@@ -229,3 +229,31 @@ def test_todo_backups_are_pruned_five_per_project_and_other_names_are_left_alone
     assert result["kinds"]["todo:C--Users-Ann-Other-todo.md"]["count"] == 2
     assert (folder / f"{stamp(90)}-notes.txt").exists()
     assert len(list(folder.iterdir())) == 11
+
+
+def test_a_read_only_memory_index_does_not_fail_the_add(world, monkeypatch):
+    import caezen_todo_store as store
+    tmp, home, mem, projects = world
+    (mem / "MEMORY.md").write_text("# Memory index\n", "utf-8")
+    real = store._replace
+
+    def refuse(tmp_name, path):
+        if path.name == "MEMORY.md":
+            raise PermissionError("locked")
+        real(tmp_name, path)
+
+    monkeypatch.setattr(store, "_replace", refuse)
+    monkeypatch.setattr(store, "REPLACE_TRIES", 1)
+
+    r = _api(tmp, home, projects).todo_add("acme", "First")
+
+    assert r["ok"] is True and "Couldn't add the line to MEMORY.md" in r["message"] and [i["title"] for i in r["items"]] == ["First"]
+
+
+def test_a_failed_read_after_a_change_carries_no_items(world):
+    tmp, home, mem, projects = world
+    (mem / "todo.md").write_bytes(b"- [ ] Caf\xe9\n  id: t00001\n")
+
+    r = _api(tmp, home, projects).todo_add("acme", "More")
+
+    assert r["ok"] is False and "items" not in r

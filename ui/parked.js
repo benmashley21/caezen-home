@@ -9,17 +9,17 @@
   const state = { all: null, loading: false, open: new Set(), seq: 0 };
 
   const note = (project, slug, thread, parked, sort, extra = {}) => ({
-    path: `(preview) ${project}/memory/park-${slug}.md`, folder: project, project, slug: `park-${slug}`, thread, parked, sort,
+    path: `(preview) ${project}/memory/park-${slug}.md`, folder: project, project, project_path: [project], slug: `park-${slug}`, thread, parked, sort,
     summary: "", waiting: [], next: "", state: "", open_items: "", error: "", ...extra,
   });
   // Preview only: invented notes in two projects, one with nothing waited on and one that could not be read.
   const sampleAll = () => ({
     ok: true, message: "", waiting_on: ["Alex", "Acme billing system"],
     items: [
-      note("Acme Portal", "invoices", "Invoice export", "28 Nov 2026", "2026-11-28", {
+      note("Acme Portal", "invoices", "Invoice export", "28 Nov 2026", "2026-11-28", { project_path: ["Clients", "Acme Portal"],
         waiting: [{ who: "Alex", what: "sign-off on the layout", since: "24 Nov 2026" }, { who: "Acme billing system", what: "test credentials", since: "" }],
         next: "Send Alex the draft layout and ask for sign-off.", state: "The export runs and the totals match.", open_items: "1. Rounding on part-paid invoices\n2. Add the VAT column" }),
-      note("Acme Portal", "login", "Login page", "3 Nov 2026", "2026-11-03", { next: "Check the reset email wording." }),
+      note("Acme Portal", "login", "Login page", "3 Nov 2026", "2026-11-03", { project_path: ["Clients", "Acme Portal"], next: "Check the reset email wording." }),
       note("Sample Shop", "stock", "Stock sync", "30 Nov 2026", "2026-11-30", { next: "Run the sync against the test shop.", state: "Waiting for the first full run." }),
       note("Sample Shop", "old", "Old note", "", "2026-10-01", { error: "Couldn't read this note (it isn't valid UTF-8 text)." }),
     ],
@@ -68,14 +68,18 @@
     return `${d.items.length} parked${waiting}`;
   }
 
+  // Ancestors muted, the project itself last; every segment escaped.
+  const crumbs = (path) => `<span class="crumbs">${path.map((n, i) => (i < path.length - 1
+    ? `<span class="crumb-up">${esc(n)}</span><span class="crumb-sep" aria-hidden="true"> › </span>` : `<span class="crumb-here">${esc(n)}</span>`)).join("")}</span>`;
+
   function listHtml(d) {
     if (!d.items.length) return `<p class="note">Nothing is parked. When you pause a piece of work, type /park in Claude Code and it leaves a note here: the state, what you are waiting on and the exact next step.</p>`;
     const groups = [];
     d.items.forEach((c) => {
       const last = groups[groups.length - 1];
-      if (last && last.folder === c.folder) last.items.push(c); else groups.push({ folder: c.folder, name: c.project, items: [c] });
+      if (last && last.folder === c.folder) last.items.push(c); else groups.push({ folder: c.folder, path: c.project_path && c.project_path.length ? c.project_path : [c.project], items: [c] });
     });
-    return groups.map((g) => `<div class="agent-group"><h5>${esc(g.name)}<span class="note">${g.items.length}</span></h5>${g.items.map(card).join("")}</div>`).join("");
+    return groups.map((g) => `<div class="agent-group"><h5>${crumbs(g.path)}<span class="note">${g.items.length}</span></h5>${g.items.map(card).join("")}</div>`).join("");
   }
 
   function page() {

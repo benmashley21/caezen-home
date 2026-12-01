@@ -415,7 +415,7 @@ const CZ = (() => {
   // instead of polling the data for something to appear.
   let loadedOnce; const dataLoaded = new Promise((r) => { loadedOnce = r; });
   async function load(isRefresh) {
-    if (isRefresh) { CZ.memory.reset(); CZ.agents.reset(); CZ.skills.reset(); CZ.parked.reset(); gitPage.key = null; }
+    if (isRefresh) { CZ.memory.reset(); CZ.agents.reset(); CZ.skills.reset(); CZ.parked.reset(); CZ.parkedProject.reset(); gitPage.key = null; }
     try {
       const d = await (isRefresh ? api.refresh() : api.get());
       if (d) { data = d; if (!data.now) data.now = Date.now(); }

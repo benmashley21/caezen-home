@@ -1,7 +1,7 @@
-/* The Parked tab on a project's page: the park notes that belong to this project, then its sub-projects' under their
-   breadcrumbs, with a link to the whole Parked page. The tab's number is count(p); with nothing parked (or a failed read)
-   the tab says so and mentions /park. The cards are
-   the Parked page's own (CZ.parked.card), so opening one and "Open note" work the same. The notes are read again
+/* The Parked section of a project's To-do tab (todoparked.js): the park notes and parked to-dos that belong to this
+   project, then its sub-projects' under their breadcrumbs, with a link to the whole To-do page. With nothing parked (or a
+   failed read) the section says so and mentions /park. The cards are
+   the To-do page's own (CZ.parked.card), so opening one and "Open note" work the same. The notes are read again
    whenever the page is drawn and the last read is a couple of seconds old; the page is redrawn only when they changed. */
 (() => {
   const CZ = window.CZ;
@@ -41,13 +41,26 @@
   function reset() { seen.clear(); }
   function stale() { seen.forEach((r) => { r.at = 0; }); }  // read again at the next draw, keeping what is shown meanwhile
 
-  // How many notes, or null until the first read has come back (so a page not yet read is never taken for an empty one).
-  const count = (p) => { const rec = read(p.key); return rec.loaded ? rec.items.length : null; };
+  // The cards of the section: the project's own first (park notes, and its parked to-dos newest first), then its
+  // sub-projects'. mine is the project's own parked to-dos made from its to-do list (todo.js), which is read at the same
+  // time as the section is drawn, so an item flipped to Parked moves at once; null (that list not read yet) keeps the
+  // app's own to-do cards instead.
+  function cards(rec, mine) {
+    const rest = mine ? rec.items.filter((i) => !(i.own && i.kind === "todo")) : rec.items;
+    const own = rest.filter((i) => i.own).concat(mine || []);
+    if (mine) own.sort((a, b) => String(b.sort || "").localeCompare(String(a.sort || "")));
+    return own.concat(rest.filter((i) => !i.own));
+  }
 
-  function html(p) {
+  // How many park notes and sub-project items, or null until the first read has come back (so a page not yet read is
+  // never taken for an empty one). The project's own parked to-dos are left out when mine is given: its to-do count has
+  // them already. With mine null (its list could not be read) the app's own cards are shown, so they are counted.
+  const count = (p, mine) => { const rec = read(p.key); return rec.loaded ? cards(rec, mine).filter((i) => !mine || !(i.own && i.kind === "todo")).length : null; };
+
+  function html(p, mine) {
     const rec = read(p.key);
-    const items = rec.items;
-    const head = `<h4 class="grp-h"><span class="nm">Parked</span><span class="ct">${rec.loaded ? items.length : ""}</span><span class="grow"></span><button class="dimlink" type="button" data-view="parked">See all parked</button></h4>`;
+    const items = cards(rec, mine);
+    const head = `<h4 class="grp-h"><span class="nm">Parked</span><span class="ct">${rec.loaded ? items.length : ""}</span><span class="grow"></span><button class="dimlink" type="button" data-view="parked">See all</button></h4>`;
     if (!rec.loaded) return `<section class="pparked" aria-label="Parked">${head}<p class="note">${rec.failed ? "Couldn't read the parked notes for this project." : "Loading parked notes…"}</p></section>`;
     if (!items.length) return `<section class="pparked" aria-label="Parked">${head}<p class="note">Nothing parked here. When you pause a piece of work, type /park in Claude Code and it leaves a note here: the state, what you are waiting on and the exact next step.</p></section>`;
     const own = items.filter((i) => i.own);

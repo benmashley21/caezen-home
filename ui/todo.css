@@ -21,3 +21,8 @@ button.todo-title:focus-visible { outline: 2px solid var(--accent); outline-offs
 .todo-phead { cursor: default }
 .todo-phead:hover { background: transparent }
 @media (max-width: 560px) { .todo-item { flex-wrap: wrap } }
+/* The To-do and Parked switches, and the tab they sit on (todoparked.js). */
+.tp { display: flex; flex-direction: column; gap: 14px; min-width: 0 }
+.tp-switches { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; margin: 0 0 10px }
+.tp .ptodo, .tp .pparked { margin: 0 }
+.tp-hint { margin: 0 }

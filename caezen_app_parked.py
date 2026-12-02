@@ -40,7 +40,7 @@ class ParkedActions:
         projects, _ = self._current()
         by_key = {p.key: p for p in projects}
         names = {encode(p.path).casefold(): _trail(p, by_key) for p in projects if p.path}
-        data = collect_all(self._parked_home(), names)  # park notes, and parked to-do items from each todo.md
+        data = collect_all(self._parked_home(), names)  # park notes, and the open to-do items (section "todo" or "parked") from each todo.md
         keys = {encode(p.path).casefold(): p.key for p in projects if p.path}
         for item in data["items"]:  # which project the note's folder belongs to; "" when none matches
             item["project_key"] = keys.get(item["folder"].casefold(), "")
@@ -48,12 +48,13 @@ class ParkedActions:
 
     def _get_parked_for(self, project_key) -> dict:
         """The notes for one project's page: its own first (own=True), then its sub-projects' at any depth, each part in
-        the Parked page's order. An unknown key, or a project with nothing parked, gives no items."""
+        the Parked page's order. Only the "parked" section (notes and parked to-dos): the project's open to-dos come from
+        get_todo. An unknown key, or a project with nothing parked, gives no items."""
         projects, _ = self._current()
         key = project_key if isinstance(project_key, str) else ""
         below = descendants({p.key: p.parent for p in projects}, key) if key else set()
         data = self._get_parked()
-        mine = [dict(i, own=i["project_key"] == key) for i in data["items"] if key and (i["project_key"] == key or i["project_key"] in below)]
+        mine = [dict(i, own=i["project_key"] == key) for i in data["items"] if key and i["section"] == "parked" and (i["project_key"] == key or i["project_key"] in below)]
         mine.sort(key=lambda i: not i["own"])  # stable: keeps the page's order within each part
         return {"ok": True, "message": "", "items": mine}
 

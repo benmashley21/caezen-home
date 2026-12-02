@@ -149,7 +149,7 @@ const CZ = (() => {
       `<button class="ritem rail-arch" type="button" data-view="archived" aria-current="${view === "archived"}"><span class="dot"></span><span class="nm">Archived chats</span><span class="ct">${data.chats.filter((c) => c.archived).length}</span></button>` +
       `<button class="ritem" type="button" data-view="agents" aria-current="${view === "agents"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Agents</span></button>` +
       `<button class="ritem" type="button" data-view="skills" aria-current="${view === "skills"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Skills</span></button>` +
-      `<button class="ritem" type="button" data-view="parked" aria-current="${view === "parked"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Parked</span></button>` +
+      `<button class="ritem" type="button" data-view="parked" aria-current="${view === "parked"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">To-do</span></button>` +
       `<button class="ritem" type="button" data-openurl="${CLOUD_URL}" title="Opens ${CLOUD_URL.replace("https://", "")} in your browser" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Cloud chats</span><span class="ct" aria-hidden="true">${ic("external")}</span><span class="sr">(opens in your browser)</span></button>` +
       `</div>`;
     rail.querySelector(".rail-scroll").scrollTop = tops[0];
@@ -268,25 +268,22 @@ const CZ = (() => {
     if (group && projTab === "memory") projTab = "chats";
     if ((group || !p.path) && projTab === "agents") projTab = "chats";
     if ((group || !p.skill_count) && projTab === "skills") projTab = "chats";
-    if ((group || !p.path) && projTab === "todo") projTab = "chats";
-    const todoN = group || !p.path ? 0 : CZ.todo.count(p);  // null until read; read now, like the Parked number
-    const parkedN = CZ.parkedProject.count(p);  // null until read; read now, so the number is fresh whichever tab is showing
-    const tab = group && parkedN === 0 && projTab === "parked" ? "chats" : projTab;  // a group with nothing parked falls back to Chats; projTab itself is kept
+    const todoN = CZ.todoParked.count(p);  // open to-dos plus the parked notes shown; null until read; read now, so the number is fresh whichever tab is showing
+    const tab = group && todoN === 0 && projTab === "todo" ? "chats" : projTab;  // a group with nothing parked falls back to Chats; projTab itself is kept
     const cs = subChats(p.key).filter(matches);
     const banner = !p.hidden ? "" : p.archived
       ? `<div class="banner" style="--c:${p.color}"><span>This project is archived. Its chats are hidden from Home.</span><span class="grow"></span><button class="btn primary sm" type="button" data-unarchive="${p.key}">Unarchive</button></div>`
       : `<div class="banner" style="--c:${p.color}"><span>Hidden because a project above it is archived. Unarchive that project to show this one.</span></div>`;
     const subs = CZ.subTree.html(p);
     const chatsTab = `<button class="ptab" role="tab" type="button" data-ptab="chats" aria-selected="${tab === "chats"}">Chats (${p.total_chats})</button>`;
-    const parkedTab = `<button class="ptab" role="tab" type="button" data-ptab="parked" aria-selected="${tab === "parked"}">Parked${parkedN === null ? "" : ` (${parkedN})`}</button>`;
+    const todoTab = `<button class="ptab" role="tab" type="button" data-ptab="todo" aria-selected="${tab === "todo"}">To-do${todoN === null ? "" : ` (${todoN})`}</button>`;
     // A group has no Memory or Agents tabs; it gets tabs only when its sub-projects have something parked.
-    const tabs = group ? (parkedN || (parkedN === null && tab === "parked") ? `<nav class="ptabs" role="tablist" aria-label="Project sections">${chatsTab}${parkedTab}</nav>` : "") : `<nav class="ptabs" role="tablist" aria-label="Project sections">
+    const tabs = group ? (todoN || (todoN === null && tab === "todo") ? `<nav class="ptabs" role="tablist" aria-label="Project sections">${chatsTab}${todoTab}</nav>` : "") : `<nav class="ptabs" role="tablist" aria-label="Project sections">
         ${chatsTab}
         <button class="ptab" role="tab" type="button" data-ptab="memory" aria-selected="${projTab === "memory"}">Memory (${p.memory_count || 0})${p.has_claude_md ? `<span class="tdot" title="Has project instructions (CLAUDE.md)"></span>` : ""}</button>
         ${p.path ? `<button class="ptab" role="tab" type="button" data-ptab="agents" aria-selected="${projTab === "agents"}">Agents (${p.agent_count || 0})</button>` : ""}
         ${p.skill_count ? `<button class="ptab" role="tab" type="button" data-ptab="skills" aria-selected="${projTab === "skills"}">Skills (${p.skill_count})</button>` : ""}
-        ${p.path ? `<button class="ptab" role="tab" type="button" data-ptab="todo" aria-selected="${projTab === "todo"}">To-do${todoN === null ? "" : ` (${todoN})`}</button>` : ""}
-        ${parkedTab}
+        ${todoTab}
       </nav>`;
     const chatList = cs.length ? CZ.projectChats.html(p, cs)
       : `<p class="note">${query ? `No chats match “${esc(query)}”.` : group ? "No chats yet. Start one in a sub-project, or add a folder in Edit." : "No chats yet. Use New chat to start one in this project's folder."}</p>`;
@@ -304,7 +301,7 @@ const CZ = (() => {
         <div class="acts">${folderBtn}${ghBtn}${menuBtn}${subBtn}${newBtn}</div>${where}</div>
       ${subs}
       ${tabs}
-      ${!group && projTab === "memory" ? CZ.memory.html(p) : projTab === "agents" ? CZ.agents.projectHtml(p) : projTab === "skills" ? CZ.skills.projectHtml(p) : !group && projTab === "todo" ? CZ.todo.html(p) : tab === "parked" ? CZ.parkedProject.html(p) : chatList + CZ.projectChats.archivedLink(p)}`;
+      ${!group && projTab === "memory" ? CZ.memory.html(p) : projTab === "agents" ? CZ.agents.projectHtml(p) : projTab === "skills" ? CZ.skills.projectHtml(p) : tab === "todo" ? CZ.todoParked.html(p) : chatList + CZ.projectChats.archivedLink(p)}`;
   }
 
   // The project the user is looking at: a project key, "home", or the project of the open terminal tab.

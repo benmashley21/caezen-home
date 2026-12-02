@@ -1,10 +1,11 @@
-/* The To-do tab on a project's page: the project's shared to-do list (todo.md in its Claude memory folder, which every
-   chat in the project also reads and changes with /todo). Add with Enter, tick an item done, click a title to edit it
-   (Enter saves, Esc cancels), switch an item Parked, delete with a confirm. Done items sit in a collapsed group at the
+/* The To-do section of a project's To-do tab (with the Parked section below it, todoparked.js): the project's shared
+   to-do list (todo.md in its Claude memory folder, which every chat in the project also reads and changes with /todo).
+   Add with Enter, tick an item done, click a title to edit it (Enter saves, Esc cancels), switch an item Parked (it
+   then moves to the Parked section), delete with a confirm. Done items sit in a collapsed group at the
    bottom. Every change goes to the app, which re-reads the file first and answers with the list as it now is.
    The list is read again whenever the page is drawn and the last read is a couple of seconds old, and the page is
    redrawn only when it changed, never while someone is typing, a menu or dialog is open, or a title is being edited.
-   Also draws the parked to-do cards on the Parked page and handles their Unpark and Done buttons.
+   Also draws the to-do cards on the To-do page and the Parked section and handles their Park, Unpark and Done buttons.
    Everything from the file is shown as escaped text. The preview keeps an in-memory list per project. */
 (() => {
   const CZ = window.CZ;
@@ -83,8 +84,9 @@
   }
 
   const reset = () => { seen.clear(); ui.editing = null; };
-  // How many open items (parked ones included), or null until the first read has come back.
-  const count = (p) => { const rec = read(p.key); return rec.loaded ? rec.items.filter((i) => !i.done).length : null; };
+  // How many open items (parked ones included), or null until the first read has come back. A list that could not be
+  // read counts as none, so the tab's number still shows the park notes.
+  const count = (p) => { const rec = read(p.key); return rec.loaded ? rec.items.filter((i) => !i.done).length : rec.failed ? 0 : null; };
 
   // ----- drawing -----
 
@@ -103,14 +105,15 @@
     const sw = lock || i.done ? "" : `<span class="todo-park"><span class="note" aria-hidden="true">Park</span><button class="skill-sw" type="button" role="switch" aria-checked="${i.parked}" aria-label="Parked: ${label}" data-todopark="${esc(i.id)}"></button></span>`;
     return `<li class="todo-item${i.done ? " is-done" : ""}">
       <input class="todo-chk" type="checkbox" data-tododone="${esc(i.id)}" aria-label="Done: ${label}"${i.done ? " checked" : ""}${lock ? " disabled" : ""}>
-      <div class="todo-body"><div class="todo-row">${name}${i.parked && !i.done ? `<span class="mtype todo-badge">Parked</span>` : ""}</div>
+      <div class="todo-body"><div class="todo-row">${name}</div>
         ${meta(i).length ? `<div class="note todo-meta">${meta(i).map(esc).join(" · ")}</div>` : ""}${lock ? `<div class="note todo-meta">${esc(i.problem)}</div>` : ""}</div>
       ${sw}${lock ? "" : `<button class="ibtn todo-del" type="button" data-tododel="${esc(i.id)}" aria-label="Delete: ${label}" title="Delete">×</button>`}</li>`;
   }
 
   function html(p) {
     const rec = read(p.key);
-    const open = rec.items.filter((i) => !i.done), done = rec.items.filter((i) => i.done);
+    const open = rec.items.filter((i) => !i.done && !i.parked), done = rec.items.filter((i) => i.done);  // parked ones are in the Parked section
+    const away = rec.items.some((i) => !i.done && i.parked);
     const draft = ui.drafts.get(p.key) || "";
     const head = `<h4 class="grp-h"><span class="nm">To-do</span><span class="ct">${rec.loaded ? open.length : ""}</span></h4>
       <form class="todo-add" data-todoadd="${esc(p.key)}"><input id="todo-new" class="todo-input" type="text" maxlength="200" autocomplete="off" value="${esc(draft)}" aria-label="Add to-do" placeholder="Add a to-do and press Enter"><button class="btn sm primary" type="submit">Add</button></form>`;
@@ -118,16 +121,36 @@
     const doneOpen = ui.doneOpen.has(p.key);
     return `<section class="ptodo" aria-label="To-do">${head}
       ${open.length ? `<ul class="todo-list" aria-label="Open to-dos">${open.map((i) => item(p.key, i)).join("")}</ul>`
-        : `<p class="note">${done.length ? "Nothing left to do here." : "Nothing on the to-do list yet. Add one above, or in a chat in this project type /todo add and what needs doing."}</p>`}
+        : `<p class="note">${done.length || away ? "Nothing left to do here." : "Nothing on the to-do list yet. Add one above, or in a chat in this project type /todo add and what needs doing."}</p>`}
       ${done.length ? `<h4 class="grp-h"><button class="dimlink" type="button" data-tododonetoggle="${esc(p.key)}" aria-expanded="${doneOpen}">Done (${done.length})</button></h4>
         ${doneOpen ? `<ul class="todo-list" aria-label="Done to-dos">${done.map((i) => item(p.key, i)).join("")}</ul>` : ""}` : ""}</section>`;
   }
 
-  // A parked to-do item as a card on the Parked page and its project tab; park notes keep their own card (parked.js).
+  const DASHES = /\s[-–—]\s/;
+  const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  const showDate = (iso) => { const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); return m && MONTHS[+m[2] - 1] ? `${+m[3]} ${MONTHS[+m[2] - 1]} ${m[1]}` : iso || ""; };
+
+  // The project's own parked to-dos as cards for its Parked section, made from the list already read so an item moves
+  // there the moment it is parked. null until the list has been read. Same shape as the app's cards (caezen_todo_parked).
+  function parkedCards(p) {
+    const rec = seen.get(p.key);
+    if (!rec || !rec.loaded) return null;
+    return rec.items.filter((i) => !i.done && i.parked).map((i) => {
+      const w = i.waiting || "", m = w.trim() ? DASHES.exec(w) : null;  // split on the first dash only, as the app does
+      const parts = !w.trim() ? null : m ? [w.slice(0, m.index), w.slice(m.index + m[0].length)] : [w];
+      return { kind: "todo", section: "parked", path: `${p.key}#${i.id || i.title}`, folder: "", project: p.name, project_key: p.key, project_path: [p.name], own: true,
+        slug: "todo", todo_id: i.id, thread: i.title || "(no title)", parked: showDate(i.added), sort: i.added || "", summary: i.title,
+        waiting: parts ? [{ who: parts[0].trim(), what: (parts[1] || "").trim(), since: "" }] : [], next: i.next, added: i.added, from: i.from, readonly: i.readonly };
+    });
+  }
+
+  // A to-do item as a card on the To-do page and a parked one on a project's Parked section; park notes keep their own
+  // card (parked.js). An open item (section "todo") offers Park and Done, a parked one Unpark and Done.
   function parkedCard(c) {
     const waiting = c.waiting.length ? `<ul class="parked-wait">${c.waiting.map((w) => `<li>${esc([w.who, w.what].filter(Boolean).join(" · "))}</li>`).join("")}</ul>` : "";
     const can = c.project_key && c.todo_id && !c.readonly;
-    const acts = can ? `<button class="btn sm ghost" type="button" data-todopact="unpark" data-todopk="${esc(c.project_key)}" data-todopid="${esc(c.todo_id)}" aria-label="Unpark ${esc(c.thread)}">Unpark</button>
+    const unpark = c.section !== "todo";
+    const acts = can ? `<button class="btn sm ghost" type="button" data-todopact="${unpark ? "unpark" : "park"}" data-todopk="${esc(c.project_key)}" data-todopid="${esc(c.todo_id)}" aria-label="${unpark ? "Unpark" : "Park"} ${esc(c.thread)}">${unpark ? "Unpark" : "Park"}</button>
         <button class="btn sm ghost" type="button" data-todopact="done" data-todopk="${esc(c.project_key)}" data-todopid="${esc(c.todo_id)}" aria-label="Mark done: ${esc(c.thread)}">Done</button>`
       : `<span class="note">Open its project to change it.</span>`;
     return `<section class="mcard parked-card todo-pcard"><div class="mhead todo-phead">
@@ -212,7 +235,7 @@
   async function parkedAction(button) {
     const { todopk: k, todopid: id, todopact: what } = button.dataset;
     await act(k, async () => {
-      const r = await (what === "done" ? api.done(k, id, true) : api.park(k, id, false));
+      const r = await (what === "done" ? api.done(k, id, true) : api.park(k, id, what === "park"));
       took(k, r, false);
       if (CZ.getView() === "parked") CZ.parked.enter(); else CZ.render();
     });
@@ -249,5 +272,5 @@
     } else if (b.dataset.todopact) parkedAction(b);
   });
 
-  CZ.todo = { html, count, reset, parkedCard };
+  CZ.todo = { html, count, reset, parkedCard, parkedCards };
 })();

@@ -1,7 +1,8 @@
-/* The Parked page's tree: the projects that have parked notes, nested the way the rail nests them (same order, same
-   colour dot and indent, a chevron), each with the number of notes in it and below. A project row opens and closes to
-   show its own notes, then its sub-projects. Only branches with notes appear: a parent shows only as the path down to a
-   project that has some. Notes whose folder matches no project go in "Other" at the bottom. Top-level rows start open,
+/* The To-do page's tree: the projects that have items to show (the caller has already applied the switches), nested the
+   way the rail nests them (same order, same colour dot and indent, a chevron), each with the number of items in it and
+   below. A project row opens and closes to show its own items (open to-dos first, then the parked ones), then its
+   sub-projects. Only branches with items appear: a parent shows only as the path down to a
+   project that has some. Items whose folder matches no project go in "Other" at the bottom. Top-level rows start open,
    deeper ones closed; what you toggle is remembered in this browser (localStorage, optional). Names are escaped. */
 (() => {
   const CZ = window.CZ;
@@ -27,6 +28,9 @@
   const chev = (open) => `<span class="chev" aria-hidden="true" style="transform:rotate(${open ? 90 : 0}deg)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-chev"/></svg></span>`;
   const row = (key, depth, color, name, n, open) => `<div class="trow ptrow" style="--d:${Math.min(depth, 5)}"><button class="ritem" type="button" data-parkedtoggle="${esc(key)}" aria-expanded="${open}" style="--c:${safeColor(color)}">${chev(open)}<span class="dot"></span><span class="nm">${esc(name)}</span><span class="ct">${n}</span></button></div>`;
 
+  // Open to-do items first, then the parked ones; each part keeps the order it came in.
+  const todoFirst = (list) => [...list.filter((c) => c.section === "todo"), ...list.filter((c) => c.section !== "todo")];
+
   function html(items, card) {
     const data = CZ.getData();
     const top = roots(data);
@@ -50,11 +54,11 @@
       const n = seen.has(p.key) ? 0 : count(p, new Set());
       if (!n) return "";  // nothing parked here or below: no row at all
       const open = isOpen(p.key, depth);
-      const body = open ? `<div class="ptbody" style="--d:${Math.min(depth + 1, 6)}">${(own.get(p.key) || []).map(card).join("")}</div>${rows(kidsOf(p), depth + 1, new Set([...seen, p.key]))}` : "";
+      const body = open ? `<div class="ptbody" style="--d:${Math.min(depth + 1, 6)}">${todoFirst(own.get(p.key) || []).map(card).join("")}</div>${rows(kidsOf(p), depth + 1, new Set([...seen, p.key]))}` : "";
       return row(p.key, depth, p.color, p.name, n, open) + body;
     }).join("");
     const tail = !other.length ? "" : row(OTHER, 0, "var(--ink-3)", "Other", other.length, isOpen(OTHER, 0))
-      + (isOpen(OTHER, 0) ? `<div class="ptbody" style="--d:1">${other.map(card).join("")}</div>` : "");
+      + (isOpen(OTHER, 0) ? `<div class="ptbody" style="--d:1">${todoFirst(other).map(card).join("")}</div>` : "");
     return `<div class="parked-tree">${rows(top, 0, new Set())}${tail}</div>`;
   }
 

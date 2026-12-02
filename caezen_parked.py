@@ -178,7 +178,7 @@ def _blank(folder: str, entry: Path, names, error: str = "") -> dict:
     trail = _trail(folder, names)
     return {"path": str(entry), "folder": folder, "project": trail[-1], "project_path": trail, "slug": entry.stem,
             "thread": entry.stem[5:] or entry.stem, "parked": "", "sort": "", "summary": "", "waiting": [],
-            "next": "", "state": "", "open_items": "", "error": error, "kind": "note"}
+            "next": "", "state": "", "open_items": "", "error": error, "kind": "note", "section": "parked"}
 
 
 def _decode(raw: bytes) -> str:

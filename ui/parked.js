@@ -1,7 +1,9 @@
-/* Parked: the Parked page (rail). One read-only list of everything /park has set aside in any Claude Code project:
-   each note's project, thread, date, who is waited on and the next step. Opening a card shows the state and open
-   items; "Open note" opens the .md file in your editor through window.pywebview.api. The preview uses invented
-   sample notes. Everything from a note is shown as escaped text. */
+/* To-do: the To-do page (rail; its view id is still "parked"). One tree of every project's open to-do items and of
+   everything /park has set aside in any Claude Code project: each note's project, thread, date, who is waited on and the
+   next step. The two switches at the top (todoparked.js, shared with the project tab) show or hide the to-do items and
+   the parked ones (park notes and parked to-dos); counts and branches follow them. Opening a note card shows the state
+   and open items; "Open note" opens the .md file in your editor through window.pywebview.api. To-do items have Park or
+   Unpark and Done (todo.js). The preview uses invented sample notes. Everything from a note is shown as escaped text. */
 (() => {
   const CZ = window.CZ;
   const $ = CZ.$;
@@ -71,29 +73,44 @@
       <div class="mactions"><button class="btn sm ghost" type="button" data-parkedopen="${esc(c.path)}" aria-label="Open note ${esc(c.slug)}.md">Open note</button></div></section>`;
   }
 
-  function summary(d) {
-    if (!d.items.length) return "Nothing parked";
-    const waiting = d.waiting_on.length ? ` · waiting on: ${d.waiting_on.join(", ")}` : "";
-    return `${d.items.length} parked${waiting}`;
+  // What the switches let through: an open to-do item is in the "todo" section, a note or a parked to-do in "parked".
+  function visible(d) {
+    const on = CZ.todoParked.show();
+    return d.items.filter((i) => (i.section === "todo" ? on.todo : on.parked));
+  }
+
+  function summary(items) {
+    const on = CZ.todoParked.show();
+    if (!on.todo && !on.parked) return "Both switched off";
+    if (!items.length) return on.todo && on.parked ? "Nothing to do or parked" : on.todo ? "Nothing to do" : "Nothing parked";
+    const todo = items.filter((i) => i.section === "todo").length;
+    const names = [], seen = new Set();  // who is waited on, among what is shown
+    items.forEach((i) => (i.waiting || []).forEach((w) => { if (!seen.has(w.who.toLowerCase())) { seen.add(w.who.toLowerCase()); names.push(w.who); } }));
+    const parts = [todo ? `${todo} to-do` : "", items.length - todo ? `${items.length - todo} parked` : ""].filter(Boolean).join(" · ");
+    return `${parts}${names.length ? ` · waiting on: ${names.join(", ")}` : ""}`;
   }
 
   // Ancestors muted, the project itself last; every segment escaped.
   const crumbs = (path) => `<span class="crumbs">${path.map((n, i) => (i < path.length - 1
     ? `<span class="crumb-up">${esc(n)}</span><span class="crumb-sep" aria-hidden="true"> › </span>` : `<span class="crumb-here">${esc(n)}</span>`)).join("")}</span>`;
 
-  function listHtml(d) {
-    if (!d.items.length) return `<p class="note">Nothing is parked. When you pause a piece of work, type /park in Claude Code and it leaves a note here: the state, what you are waiting on and the exact next step.</p>`;
-    return CZ.parkedTree.html(d.items, card);  // the projects as a tree, like the rail (parkedtree.js)
+  function listHtml(items) {
+    const on = CZ.todoParked.show();
+    if (!on.todo && !on.parked) return CZ.todoParked.hint;
+    if (!items.length) return `<p class="note">${on.todo ? "Nothing on any to-do list. Add one on a project's To-do tab, or in a chat type /todo add and what needs doing." : ""}${on.todo && on.parked ? " " : ""}${on.parked ? "Nothing is parked. When you pause a piece of work, type /park in Claude Code and it leaves a note here: the state, what you are waiting on and the exact next step." : ""}</p>`;
+    return CZ.parkedTree.html(items, card);  // the projects as a tree, like the rail (parkedtree.js)
   }
 
   function page() {
     ensureAll();
     const d = state.all;
-    const head = `<header class="ahead"><h2>Parked</h2><span class="note" id="park-count">${d && d.ok ? esc(summary(d)) : ""}</span></header>`;
-    if (!d) return `<div class="agents-page">${head}<p class="note">Loading parked work…</p></div>`;
+    const shown = d && d.ok ? visible(d) : [];
+    const head = `<header class="ahead"><h2>To-do</h2><span class="note" id="park-count">${d && d.ok ? esc(summary(shown)) : ""}</span></header>`;
+    if (!d) return `<div class="agents-page">${head}<p class="note">Loading to-do and parked work…</p></div>`;
     if (!d.ok) return `<div class="agents-page">${head}<p class="err">${esc(d.message || "Couldn't read parked work.")}</p></div>`;
-    return `<div class="agents-page">${head}<p class="note">Work you parked with /park in any project. This page only reads the notes.</p>
-      <div class="parked-list" id="park-list">${listHtml(d)}</div></div>`;
+    return `<div class="agents-page">${head}<p class="note">Every project's open to-do items, and the work you parked with /park. Park notes are read-only here.</p>
+      ${CZ.todoParked.switches(false)}
+      <div class="parked-list" id="park-list">${listHtml(shown)}</div></div>`;
   }
 
   function reset() {

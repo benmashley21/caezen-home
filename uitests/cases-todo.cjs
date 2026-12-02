@@ -1,5 +1,5 @@
-/* UI behaviour cases for the To-do tab on a project's page, and the parked to-do cards on the Parked page and its project
-   tab. Same shape as cases.cjs. A fake app (window.pywebview.api) keeps the list in memory and records its calls; the
+/* UI behaviour cases for the To-do section of a project's To-do tab, and the parked to-do cards on the To-do page and the
+   tab's Parked section. The switches and the page's open items are in cases-todoparked.cjs. Same shape as cases.cjs. A fake app (window.pywebview.api) keeps the list in memory and records its calls; the
    project is Mid Site. Every name is invented. */
 const { ok, same } = require("./case-helpers.cjs");
 
@@ -31,20 +31,21 @@ const titles = (page, list = "Open to-dos") => page.$$eval(`.ptodo [aria-label="
 const calls = (page) => page.evaluate(() => window.__todo.calls);
 const tabText = (page) => page.evaluate(() => document.querySelector('[data-ptab="todo"]').textContent.trim());
 const SOME = [
-  { id: "t001", title: "Send the invoice export", waiting: "Alex - sign-off", next: "send it once signed off", from: "Acme Portal", parked: true },
+  { id: "t001", title: "Send the invoice export", waiting: "Alex - sign-off", next: "send it once signed off", from: "Acme Portal" },
   { id: "t002", title: "Check the VAT column" },
   { id: "t003", title: "Rework the login page", done: true, done_on: "2026-12-01" },
 ];
+const HOSTING = { id: "t010", title: "Chase the hosting quote", added: "2026-11-29", parked: true };  // one parked item, for the Parked section
 
 const cases = [
-  { name: "todo: the To-do (N) tab sits just before Parked and counts open items, parked ones included; a group has none", async run({ page }) {
+  { name: "todo: one To-do (N) tab, last, with no separate Parked tab; N is open items plus park notes shown; a group has none until something is parked", async run({ page }) {
     await install(page, SOME);
     try {
       await page.click('#rail [data-view="mid-site"]');
       await page.waitForFunction(() => document.querySelector('[data-ptab="todo"]').textContent.trim() === "To-do (2)");
-      same(await page.$$eval(".ptabs .ptab", (els) => els.map((e) => e.dataset.ptab)), ["chats", "memory", "agents", "todo", "parked"], "tab order, To-do before Parked");
+      same(await page.$$eval(".ptabs .ptab", (els) => els.map((e) => e.dataset.ptab)), ["chats", "memory", "agents", "todo"], "tab order: To-do last, no Parked tab");
       await page.click('#rail [data-view="alpha-group"]');
-      same(await page.locator('[data-ptab="todo"]').count(), 0, "no To-do tab on a group");
+      same(await page.locator('[data-ptab="todo"]').count(), 0, "no To-do tab on a group with nothing parked");
     } finally { await uninstall(page); }
   } },
   { name: "todo: loading then the empty state, which says chats can add with /todo", async run({ page }) {
@@ -68,15 +69,15 @@ const cases = [
       await page.waitForFunction(() => document.querySelector(".ptodo").textContent.includes("valid UTF-8"));
     } finally { await uninstall(page); }
   } },
-  { name: "todo: open items show title, a Parked badge and the waiting line; the open list is labelled for screen readers", async run({ page }) {
+  { name: "todo: open items show title and the waiting line, each with an off Parked switch; the open list is labelled for screen readers", async run({ page }) {
     await install(page, SOME);
     try {
       await openTab(page);
       same(await titles(page), ["Send the invoice export", "Check the VAT column"], "open items in order");
       const first = page.locator(".todo-item").first();
-      ok((await first.textContent()).includes("Parked") && (await first.textContent()).includes("Waiting on: Alex - sign-off"), "badge and waiting");
+      ok((await first.textContent()).includes("Waiting on: Alex - sign-off"), "waiting");
       ok((await first.textContent()).includes("Next: send it once signed off") && (await first.textContent()).includes("from Acme Portal") && (await first.textContent()).includes("added 2026-12-01"), "meta");
-      same(await page.getAttribute('[data-todopark="t001"]', "aria-checked"), "true", "switch on for the parked one");
+      same(await page.getAttribute('[data-todopark="t001"]', "aria-checked"), "false", "switch off");
       same(await page.getAttribute('[data-todopark="t002"]', "aria-checked"), "false", "switch off for the other");
       same(await page.getAttribute('[data-tododone="t002"]', "aria-label"), "Done: Check the VAT column", "checkbox label");
     } finally { await uninstall(page); }
@@ -117,18 +118,21 @@ const cases = [
       same(await titles(page), ["Send the invoice export", "Check the VAT column"], "back in the open list");
     } finally { await uninstall(page); }
   } },
-  { name: "todo: the Parked switch parks and unparks an item, with its badge, and is a real switch", async run({ page }) {
+  { name: "todo: an item's Parked switch is a real switch that moves it into the Parked section below, and Unpark there moves it back", async run({ page }) {
     await install(page, SOME);
     try {
       await openTab(page);
       same(await page.getAttribute('[data-todopark="t002"]', "role"), "switch", "role");
       await page.click('[data-todopark="t002"]');
-      await page.waitForFunction(() => document.querySelector('[data-todopark="t002"]').getAttribute("aria-checked") === "true");
-      same(await page.locator(".todo-badge").count(), 2, "both parked now show the badge");
-      await page.click('[data-todopark="t001"]');
-      await page.waitForFunction(() => document.querySelector('[data-todopark="t001"]').getAttribute("aria-checked") === "false");
-      same((await calls(page)).map((c) => c.slice(0, 4)), [["park", "mid-site", "t002", true], ["park", "mid-site", "t001", false]], "calls");
+      await page.waitForFunction(() => document.querySelector(".pparked .todo-pcard"));
+      same(await titles(page), ["Send the invoice export"], "left the To-do section");
+      same(await page.$$eval(".pparked .todo-pcard .mname", (els) => els.map((e) => e.textContent.trim())), ["Check the VAT column"], "now in the Parked section");
+      same(await page.$$eval(".ptodo .grp-h .ct, .pparked .grp-h .ct", (els) => els.map((e) => e.textContent.trim())), ["1", "1"], "section counts");
       same(await tabText(page), "To-do (2)", "parked items still count as open");
+      await page.click('.pparked [data-todopact="unpark"]');
+      await page.waitForFunction(() => !document.querySelector(".pparked .todo-pcard"));
+      same(await titles(page), ["Send the invoice export", "Check the VAT column"], "back in the To-do section");
+      same((await calls(page)).map((c) => c.slice(0, 4)), [["park", "mid-site", "t002", true], ["park", "mid-site", "t002", false]], "calls");
     } finally { await uninstall(page); }
   } },
   { name: "todo: clicking a title edits it; Enter saves, Esc cancels, and a background refresh never redraws over the edit", async run({ page }) {
@@ -253,21 +257,30 @@ const cases = [
       same((await calls(page))[0], ["done", "mid-site", "t001", true], "Done calls the app");
     } finally { await page.evaluate(() => { delete window.__parked; }); await uninstall(page); }
   } },
-  { name: "todo: a parked to-do on a project's Parked tab has the same buttons and a count that includes it", async run({ page }) {
-    const item = { kind: "todo", path: "C:\\Demo\\todo.md#t001", folder: "M", project: "Mid Site", project_key: "mid-site", project_path: ["Mid Site"], own: true, slug: "todo", todo_id: "t001",
+  { name: "todo: a parked to-do in a project's Parked section has Unpark and Done, shows its waiting line and date, and is counted once in the tab", async run({ page }) {
+    await install(page, [...SOME, { ...HOSTING, waiting: "Sam - revised price", next: "ring on Monday" }]);
+    try {
+      await openTab(page);
+      same(await tabText(page), "To-do (3)", "two open and one parked, each counted once");
+      same(await titles(page), ["Send the invoice export", "Check the VAT column"], "the parked one is not in the To-do section");
+      const text = await page.textContent(".pparked .todo-pcard");
+      ok(text.includes("Chase the hosting quote") && text.includes("Sam · revised price") && text.includes("ring on Monday") && text.includes("added 29 Nov 2026"), "card text");
+      await page.click('.pparked [data-todopact="done"]');
+      await page.waitForFunction(() => !document.querySelector(".pparked .todo-pcard"));
+      same((await calls(page))[0], ["done", "mid-site", "t010", true], "call");
+      same(await tabText(page), "To-do (2)", "ticked off, so no longer counted");
+    } finally { await uninstall(page); }
+  } },
+  { name: "todo: with the To-do list not readable, the app's own parked to-do cards still fill the Parked section", async run({ page }) {
+    const item = { kind: "todo", section: "parked", path: "C:\\Demo\\todo.md#t001", folder: "M", project: "Mid Site", project_key: "mid-site", project_path: ["Mid Site"], own: true, slug: "todo", todo_id: "t001",
       thread: "Send the export", parked: "", sort: "2026-12-01", summary: "", waiting: [], next: "", state: "", open_items: "", error: "", readonly: false };
-    await install(page, SOME, { get_parked_for: `async () => ({ ok: true, message: "", items: window.__parked.slice() })` });
-    await page.evaluate((c) => { window.__parked = [c]; }, item);
+    await install(page, [], { get_todo: `async () => ({ ok: false, message: "no", items: [] })`, get_parked_for: `async () => ({ ok: true, message: "", items: [window.__card] })` });
+    await page.evaluate((c) => { window.__card = c; }, item);
     try {
       await page.click('#rail [data-view="mid-site"]');
-      await page.waitForFunction(() => document.querySelector('[data-ptab="parked"]').textContent.trim() === "Parked (1)");
-      await page.click('[data-ptab="parked"]');
+      await page.click('[data-ptab="todo"]');
       await page.waitForSelector(".pparked .todo-pcard");
-      await page.evaluate(() => { window.__parked.length = 0; });
-      await page.click('.pparked [data-todopact="unpark"]');
-      await page.waitForFunction(() => document.querySelector('[data-ptab="parked"]').textContent.trim() === "Parked (0)");
-      same((await calls(page))[0], ["park", "mid-site", "t001", false], "call");
-    } finally { await page.evaluate(() => { delete window.__parked; }); await uninstall(page); }
+    } finally { await page.evaluate(() => { delete window.__card; }); await uninstall(page); }
   } },
   { name: "todo: in the preview (no app) the tab still works from an in-memory list", async run({ page }) {
     await page.click('#rail [data-view="mid-site"]');

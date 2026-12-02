@@ -145,18 +145,21 @@ def test_an_empty_title_is_refused_and_a_missing_id_is_not_changed(world):
     assert (mem / "todo.md").read_text("utf-8") == "- [ ] No id\n"
 
 
-# ----- the Parked page -----
+# ----- the To-do page (open items and parked ones) -----
 
 
-def test_parked_open_items_join_the_parked_page_and_done_or_unparked_ones_do_not(world):
+def test_open_items_join_the_page_with_a_section_and_done_ones_do_not(world):
     tmp, home, mem, projects = world
     (mem / "todo.md").write_text(TODO, "utf-8", newline="")
     (mem / "park-invoices.md").write_text("---\nname: park-invoices\ndescription: Invoice export - parked 28 Nov 2026\n---\n**Next step:** Ring Alex.\n", "utf-8")
 
     data = _api(tmp, home, projects).get_parked()
 
-    assert [(i["kind"], i["thread"]) for i in data["items"]] == [("todo", "Send the invoice export"), ("note", "Invoice export")]
+    assert [(i["kind"], i["section"], i["thread"]) for i in data["items"]] == [
+        ("todo", "parked", "Send the invoice export"), ("todo", "todo", "Check the VAT column"), ("note", "parked", "Invoice export")]
     card = data["items"][0]
+    plain = data["items"][1]
+    assert plain["todo_id"] == "t7m1qa" and plain["project_key"] == "acme" and plain["parked"] == "30 Nov 2026" and plain["waiting"] == []
     assert card["project"] == "Acme Portal" and card["project_key"] == "acme" and card["todo_id"] == "t4k9x2"
     assert card["waiting"] == [{"who": "Alex", "what": "sign-off on the layout", "since": ""}]
     assert card["next"] == "send it once signed off" and card["parked"] == "1 Dec 2026" and card["path"].endswith("todo.md#t4k9x2")
@@ -169,20 +172,32 @@ def test_parked_for_a_project_includes_its_parked_todos_and_a_parents_view_inclu
     (mem / "todo.md").write_text(TODO, "utf-8", newline="")
     api = _api(tmp, home, [replace(projects[0], parent="clients"), projects[1]])
 
-    assert [i["thread"] for i in api.get_parked_for("acme")["items"]] == ["Send the invoice export"]
+    assert [i["thread"] for i in api.get_parked_for("acme")["items"]] == ["Send the invoice export"]  # the project tab's Parked section: no open items
     assert [i["thread"] for i in api.get_parked_for("clients")["items"]] == ["Send the invoice export"]
 
 
-def test_unparking_or_ticking_removes_it_from_the_parked_page(world):
+def test_unparking_moves_it_to_the_todo_section_and_ticking_removes_it(world):
     tmp, home, mem, projects = world
     (mem / "todo.md").write_text(TODO, "utf-8", newline="")
     api = _api(tmp, home, projects)
 
+    def sections():
+        return [(i["thread"], i["section"]) for i in api.get_parked()["items"]]
+
     api.todo_set_parked("acme", "t4k9x2", False)
-    assert api.get_parked()["items"] == []
+    assert sections() == [("Send the invoice export", "todo"), ("Check the VAT column", "todo")]
     api.todo_set_parked("acme", "t4k9x2", True)
     api.todo_set_done("acme", "t4k9x2", True)
-    assert api.get_parked()["items"] == []
+    assert sections() == [("Check the VAT column", "todo")]
+
+
+def test_park_notes_carry_the_parked_section(world):
+    tmp, home, mem, projects = world
+    (mem / "park-invoices.md").write_text("---\nname: park-invoices\ndescription: Invoice export - parked 28 Nov 2026\n---\n**Next step:** Ring Alex.\n", "utf-8")
+
+    items = _api(tmp, home, projects).get_parked()["items"]
+
+    assert [(i["kind"], i["section"]) for i in items] == [("note", "parked")]
 
 
 def test_a_todo_file_that_cannot_be_read_does_not_break_the_page(world):

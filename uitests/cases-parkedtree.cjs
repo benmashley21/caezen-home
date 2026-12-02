@@ -98,7 +98,7 @@ const cases = [
       await page.waitForSelector("#park-list");
       same(await page.locator("#park-list .ptrow").count(), 0, "no rows");
       ok((await page.textContent("#park-list")).includes("/park"), "message");
-      same((await page.textContent("#park-count")).trim(), "Nothing parked", "summary");
+      same((await page.textContent("#park-count")).trim(), "Nothing to do or parked", "summary");
     } finally { await unfeed(page); }
   } },
   { name: "parked tree: Other can be closed and opened again", async run({ page }) {

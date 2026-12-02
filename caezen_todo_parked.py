@@ -1,5 +1,6 @@
-"""Parked to-do items for the Parked page: the open items marked "parked: yes" in every project's todo.md, as cards of
-kind "todo" beside the park notes (kind "note"). A done item never counts as parked. Read-only, and as lenient as
+"""To-do items for the To-do page: the open items of every project's todo.md, as cards of kind "todo" beside the park
+notes (kind "note"). Every card has a section: "parked" for a park note and for an item marked "parked: yes", "todo" for
+an open item that is not parked, so the page can show either set. A done item is never listed. Read-only, and as lenient as
 caezen_parked: a todo.md that cannot be read is skipped, never a failure for the page. The card's path is
 "<todo.md>#<id>", which is unique, and the project is found the way park notes find theirs (the memory folder's name).
 """
@@ -33,11 +34,11 @@ def _cards(folder: str, entry: Path, names) -> list:
         return []
     cards = []
     for item in doc.views():
-        if item["done"] or not item["parked"]:
+        if item["done"]:
             continue
         card = _blank(folder, entry, names)
         added = parse_date(item["added"])
-        card.update({"kind": "todo", "path": f"{entry}#{item['id'] or item['title']}", "slug": "todo", "todo_id": item["id"],
+        card.update({"kind": "todo", "section": "parked" if item["parked"] else "todo", "path": f"{entry}#{item['id'] or item['title']}", "slug": "todo", "todo_id": item["id"],
                      "thread": item["title"] or "(no title)", "parked": _show_date(added) if added else "",
                      "sort": (added or stamp).isoformat(), "summary": item["title"], "waiting": _waiting(item["waiting"]),
                      "next": item["next"], "added": item["added"], "from": item["from"], "readonly": item["readonly"]})
@@ -46,7 +47,7 @@ def _cards(folder: str, entry: Path, names) -> list:
 
 
 def todo_cards(home, names=None) -> list:
-    """The parked open items of every project under home's ~/.claude/projects."""
+    """The open items (parked or not) of every project under home's ~/.claude/projects."""
     root, found = _root(home), []
     try:
         folders = sorted(root.iterdir(), key=lambda p: p.name.casefold())
@@ -63,6 +64,6 @@ def todo_cards(home, names=None) -> list:
 
 
 def collect_all(home, names=None) -> dict:
-    """collect(), with the parked to-do items among the notes."""
+    """collect(), with the open to-do items among the notes."""
     data = collect(home, names)
     return arrange(data["items"] + todo_cards(home, names))

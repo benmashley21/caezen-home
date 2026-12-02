@@ -151,6 +151,48 @@ const cases = [
       ok((await page.textContent(".tp-hint")).includes("switched off"), "hint");
     } finally { await uninstall(page); }
   } },
+  { name: "todo+parked: a project without a folder (not a group) has Parked only: no To-do switch or section", async run({ page }) {
+    await installTab(page);
+    try {
+      await page.evaluate(() => { CZ.getData().projects.find((p) => p.key === "mid-site").path = ""; });
+      await page.click('#rail [data-view="mid-site"]');
+      await page.click('[data-ptab="todo"]');
+      await page.waitForSelector(".pparked .parked-card");
+      same(await page.$$eval("[data-tpshow]", (els) => els.map((e) => e.dataset.tpshow)), ["parked"], "only the Parked switch");
+      same(await page.locator(".ptodo").count(), 0, "no To-do section");
+    } finally { await uninstall(page); }
+  } },
+  { name: "todo+parked: a failed to-do read leaves the app's own parked cards in the Parked section and counts them in the tab", async run({ page }) {
+    await installTab(page);
+    try {
+      await page.evaluate((note) => {
+        const api = window.pywebview.api;
+        api.get_todo = async () => ({ ok: false, message: "no", items: [] });
+        api.get_parked_for = async () => ({ ok: true, message: "", items: [note, { ...note, kind: "todo", section: "parked", todo_id: "t9", thread: "Backend card", path: "C:\\Demo\\todo.md#t9", project_key: "mid-site" }] });
+        CZ.todo.reset(); CZ.parkedProject.reset();
+      }, NOTE);
+      await openTab(page);
+      same(await parkedTitles(page), ["Hosting move", "Backend card"], "both cards shown");
+      same(await tabText(page), "To-do (2)", "the number matches what is shown");
+    } finally { await uninstall(page); }
+  } },
+  { name: "todo+parked: a waiting value with several dashes reads the same on the tab and on the To-do page", async run({ page }) {
+    const waiting = "Alex - sign-off - layout";
+    await installTab(page);
+    try {
+      await page.evaluate((w) => {
+        window.__tp.items.find((i) => i.id === "t002").waiting = w;
+        window.pywebview.api.get_parked = async () => ({ ok: true, message: "", waiting_on: [], items: [{ kind: "todo", section: "parked", path: "C:\\Demo\\todo.md#t002", folder: "M", project: "Mid Site", project_key: "mid-site", project_path: ["Mid Site"],
+          slug: "todo", todo_id: "t002", thread: "Chase the hosting quote", parked: "29 Nov 2026", sort: "2026-11-29", summary: "", waiting: [{ who: "Alex", what: "sign-off - layout", since: "" }], next: "", state: "", open_items: "", error: "", readonly: false }] });
+      }, waiting);
+      await openTab(page);
+      const onTab = (await page.textContent(".pparked .todo-pcard .parked-wait")).trim();
+      await page.click('#rail [data-view="parked"]');
+      await page.waitForSelector("#park-list .todo-pcard");
+      same(onTab, (await page.textContent("#park-list .todo-pcard .parked-wait")).trim(), "tab and page agree");
+      same(onTab, "Alex · sign-off - layout", "the rest of the text is kept");
+    } finally { await uninstall(page); }
+  } },
   { name: "todo+parked: parking an item moves it to the Parked section at once, with the switch it came from; the other switch keeps its place", async run({ page }) {
     await installTab(page);
     try {

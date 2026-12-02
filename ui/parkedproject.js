@@ -53,8 +53,9 @@
   }
 
   // How many park notes and sub-project items, or null until the first read has come back (so a page not yet read is
-  // never taken for an empty one). The project's own parked to-dos are left out: its to-do count has them already.
-  const count = (p, mine) => { const rec = read(p.key); return rec.loaded ? cards(rec, mine).filter((i) => !(i.own && i.kind === "todo")).length : null; };
+  // never taken for an empty one). The project's own parked to-dos are left out when mine is given: its to-do count has
+  // them already. With mine null (its list could not be read) the app's own cards are shown, so they are counted.
+  const count = (p, mine) => { const rec = read(p.key); return rec.loaded ? cards(rec, mine).filter((i) => !mine || !(i.own && i.kind === "todo")).length : null; };
 
   function html(p, mine) {
     const rec = read(p.key);

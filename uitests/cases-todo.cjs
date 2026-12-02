@@ -222,7 +222,7 @@ const cases = [
       await page.waitForFunction(() => document.querySelectorAll('.ptodo [aria-label="Open to-dos"] .todo-item').length === 4);
     } finally { await uninstall(page); }
   } },
-  { name: "todo: parked to-dos show on the Parked page with a to-do tag, project and waiting line, with Unpark and Done that call the app", async run({ page }) {
+  { name: "todo: parked to-dos show on the To-do page with a to-do tag, project and waiting line, with Unpark and Done that call the app", async run({ page }) {
     const card = (extra) => ({ kind: "todo", path: "C:\\Demo\\todo.md#t001", folder: "M", project: "Mid Site", project_key: "mid-site", project_path: ["Mid Site"], slug: "todo", todo_id: "t001",
       thread: "Send the <b>invoice</b> export", parked: "1 Dec 2026", sort: "2026-12-01", summary: "", waiting: [{ who: "Alex", what: "sign-off", since: "" }], next: "send it once signed off", state: "", open_items: "", error: "", readonly: false, ...extra });
     await install(page, SOME, { get_parked: `async () => ({ ok: true, message: "", waiting_on: ["Alex"], items: window.__parked.slice() })` });
@@ -280,6 +280,7 @@ const cases = [
       await page.click('#rail [data-view="mid-site"]');
       await page.click('[data-ptab="todo"]');
       await page.waitForSelector(".pparked .todo-pcard");
+      await page.waitForFunction(() => document.querySelector('[data-ptab="todo"]').textContent.trim() === "To-do (1)");
     } finally { await page.evaluate(() => { delete window.__card; }); await uninstall(page); }
   } },
   { name: "todo: in the preview (no app) the tab still works from an in-memory list", async run({ page }) {

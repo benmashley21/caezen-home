@@ -21,7 +21,7 @@ const toggle = (page, name) => page.locator("#park-list .ptrow button", { hasTex
 const threads = (page) => page.$$eval("#park-list .parked-card .mname", (els) => els.map((e) => e.textContent.trim()));
 
 const cases = [
-  { name: "parked tree: only branches with notes show; a parent is just the path down, and rows nest like the rail with counts for each project and below", async run({ page }) {
+  { name: "to-do page tree: only branches with notes show; a parent is just the path down, and rows nest like the rail with counts for each project and below", async run({ page }) {
     await feed(page, [["alpha-web", "W1"], ["alpha-api", "A1"], ["alpha-api", "A2"], ["mid-site", "M1"]]);
     try {
       await show(page);
@@ -37,7 +37,7 @@ const cases = [
       same(await threads(page), ["M1"], "an open top-level row shows its own notes; closed Alpha rows hide theirs");
     } finally { await unfeed(page); }
   } },
-  { name: "parked tree: a project's notes come first, then its sub-projects as nested rows", async run({ page }) {
+  { name: "to-do page tree: a project's notes come first, then its sub-projects as nested rows", async run({ page }) {
     await feed(page, [["alpha-api", "Deep"], ["alpha-group", "Own one"]]);
     try {
       await show(page);
@@ -48,7 +48,7 @@ const cases = [
       same((await rows(page))[0].count, "2", "count of the group and below");
     } finally { await unfeed(page); }
   } },
-  { name: "parked tree: a row opens and closes with the mouse and with the keyboard, and keeps focus", async run({ page }) {
+  { name: "to-do page tree: a row opens and closes with the mouse and with the keyboard, and keeps focus", async run({ page }) {
     await feed(page, [["mid-site", "M1"], ["zeta-works", "Z1"]]);
     try {
       await show(page);
@@ -66,7 +66,7 @@ const cases = [
       same(await page.evaluate(() => document.activeElement.tagName), "BUTTON", "rows are buttons");
     } finally { await unfeed(page); }
   } },
-  { name: "parked tree: what you open and close is remembered, in the session and in localStorage", async run({ page }) {
+  { name: "to-do page tree: what you open and close is remembered, in the session and in localStorage", async run({ page }) {
     await feed(page, [["alpha-api", "A1"], ["mid-site", "M1"]]);
     try {
       await show(page);
@@ -80,7 +80,7 @@ const cases = [
       same(saved, { "alpha-api": true, "mid-site": false }, "saved choices");
     } finally { await unfeed(page); }
   } },
-  { name: "parked tree: notes that match no project go in Other at the bottom; names and notes are escaped", async run({ page }) {
+  { name: "to-do page tree: notes that match no project go in Other at the bottom; names and notes are escaped", async run({ page }) {
     await feed(page, [["mid-site", "M1"], ["", "<i>Stray</i> note"]]);
     await page.evaluate(() => { CZ.getData().projects.find((p) => p.key === "mid-site").name = "<b>Mid</b>"; });
     try {
@@ -91,7 +91,7 @@ const cases = [
       same((await rows(page))[1].count, "1", "Other's count");
     } finally { await unfeed(page); }
   } },
-  { name: "parked tree: with nothing parked there is no tree, only the friendly message", async run({ page }) {
+  { name: "to-do page tree: with nothing parked there is no tree, only the friendly message", async run({ page }) {
     await feed(page, []);
     try {
       await page.click('#rail [data-view="parked"]');
@@ -101,7 +101,7 @@ const cases = [
       same((await page.textContent("#park-count")).trim(), "Nothing to do or parked", "summary");
     } finally { await unfeed(page); }
   } },
-  { name: "parked tree: Other can be closed and opened again", async run({ page }) {
+  { name: "to-do page tree: Other can be closed and opened again", async run({ page }) {
     await feed(page, [["", "Stray one"]]);
     try {
       await show(page);
@@ -113,7 +113,7 @@ const cases = [
       same(await threads(page), ["Stray one"], "open again");
     } finally { await unfeed(page); }
   } },
-  { name: "parked tree: an archived sub-project of a live project is listed once, among the archived, as in the rail; counts are not doubled", async run({ page }) {
+  { name: "to-do page tree: an archived sub-project of a live project is listed once, among the archived, as in the rail; counts are not doubled", async run({ page }) {
     await feed(page, [["alpha-web", "Old web"], ["alpha-api", "Live api"]]);
     await page.evaluate(() => { const p = CZ.getData().projects.find((x) => x.key === "alpha-web"); p.hidden = true; p.archived = true; });
     try {
@@ -124,7 +124,7 @@ const cases = [
         { name: "Alpha Web", depth: "0", count: "1", open: "true" }], "rows");
     } finally { await unfeed(page); }
   } },
-  { name: "parked tree: a note whose project can't be reached (its parent is missing) goes to Other, so the page matches the summary", async run({ page }) {
+  { name: "to-do page tree: a note whose project can't be reached (its parent is missing) goes to Other, so the page matches the summary", async run({ page }) {
     await feed(page, [["mid-site", "Lost"]]);
     await page.evaluate(() => { CZ.getData().projects.find((x) => x.key === "mid-site").parent = "no-such-project"; });
     try {
@@ -134,7 +134,7 @@ const cases = [
       same(await threads(page), ["Lost"], "the note shows");
     } finally { await unfeed(page); }
   } },
-  { name: "parked tree: a colour that is not plain is not put into the page", async run({ page }) {
+  { name: "to-do page tree: a colour that is not plain is not put into the page", async run({ page }) {
     await feed(page, [["mid-site", "M1"]]);
     await page.evaluate(() => { CZ.getData().projects.find((x) => x.key === "mid-site").color = 'red;" onmouseover="window.__x=1'; });
     try {

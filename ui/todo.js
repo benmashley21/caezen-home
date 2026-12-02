@@ -136,7 +136,8 @@
     const rec = seen.get(p.key);
     if (!rec || !rec.loaded) return null;
     return rec.items.filter((i) => !i.done && i.parked).map((i) => {
-      const parts = i.waiting && i.waiting.trim() ? i.waiting.split(DASHES, 2) : null;
+      const w = i.waiting || "", m = w.trim() ? DASHES.exec(w) : null;  // split on the first dash only, as the app does
+      const parts = !w.trim() ? null : m ? [w.slice(0, m.index), w.slice(m.index + m[0].length)] : [w];
       return { kind: "todo", section: "parked", path: `${p.key}#${i.id || i.title}`, folder: "", project: p.name, project_key: p.key, project_path: [p.name], own: true,
         slug: "todo", todo_id: i.id, thread: i.title || "(no title)", parked: showDate(i.added), sort: i.added || "", summary: i.title,
         waiting: parts ? [{ who: parts[0].trim(), what: (parts[1] || "").trim(), since: "" }] : [], next: i.next, added: i.added, from: i.from, readonly: i.readonly };

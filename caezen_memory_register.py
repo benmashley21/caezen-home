@@ -6,13 +6,17 @@ it moves a project (caezen_move_config); this does the same for a project that i
 nothing is deleted before it has been copied into the repo folder. Every problem is a warning, never an error.
 """
 import filecmp
+import logging
 import re
 import shutil
 from pathlib import Path
 
 from caezen_memory import encode
 from caezen_move_config import _dump, _memory_path, _memory_style, _read_json, atomic_write, memory_apps_for
-from caezen_move_paths import Undo, junction_target, make_junction, norm_key, same_or_under
+from caezen_move_paths import Undo, junction_target, long_path, make_junction, norm_key, same_or_under
+
+log = logging.getLogger("caezen_app")
+RESERVED = {"CON", "PRN", "AUX", "NUL", *(f"COM{i}" for i in range(1, 10)), *(f"LPT{i}" for i in range(1, 10))}
 
 
 def _entries(roots, warnings: list):
@@ -40,7 +44,8 @@ def _name_for(data: dict, roots, path: str):
 
 def _base_name(project_name: str) -> str:
     words = re.split(r"[^A-Za-z0-9]+", project_name)
-    return "".join(w[0].upper() + w[1:] for w in words if w) or "Project"
+    name = "".join(w[0].upper() + w[1:] for w in words if w) or "Project"
+    return name + "-Project" if name.upper() in RESERVED else name  # Windows cannot make a folder called CON
 
 
 def _unique(data: dict, roots, wanted: str) -> str:
@@ -106,6 +111,17 @@ def _link_target(link: Path):
         return None
 
 
+def _free_local(dst: Path, item: Path) -> Path:
+    """<stem>.local<ext>, or .local-2, .local-3 ... when that name is taken: nothing in the repo folder is overwritten."""
+    n = 1
+    while True:
+        tag = ".local" if n == 1 else f".local-{n}"
+        candidate = dst / f"{item.stem}{tag}{item.suffix}"
+        if not candidate.exists():
+            return candidate
+        n += 1
+
+
 def _merge(src: Path, dst: Path, warnings: list) -> None:
     """Copies src into dst without overwriting: a different file already there is kept and the local one is saved
     as <stem>.local<ext>, except MEMORY.md, where the repo copy wins."""
@@ -120,7 +136,7 @@ def _merge(src: Path, dst: Path, warnings: list) -> None:
             if item.name == "MEMORY.md":
                 warnings.append("memory MEMORY.md differs from the one in claude-memory; the claude-memory copy was kept.")
                 continue
-            local = dst / f"{item.stem}.local{item.suffix}"
+            local = _free_local(dst, item)
             shutil.copy2(item, local)
             warnings.append(f"memory {item.name} differs from claude-memory; the local copy was saved as {local.name}.")
 
@@ -132,7 +148,7 @@ def _has_links(folder: Path) -> bool:
 def link_memory(roots, folder_name: str, path: str, warnings: list) -> None:
     """Makes ~/.claude/projects/<key>/memory a junction to claude-memory/<folder_name>."""
     repo = Path(roots.memory_projects).parent / folder_name
-    repo.mkdir(parents=True, exist_ok=True)
+    Path(long_path(repo)).mkdir(parents=True, exist_ok=True)
     memory = Path(roots.claude_projects) / encode(path) / "memory"
     target = _link_target(memory)
     if target is not None:
@@ -143,8 +159,8 @@ def link_memory(roots, folder_name: str, path: str, warnings: list) -> None:
         if _has_links(memory):
             warnings.append(f"memory for {path} holds links, so it was left as it is.")
             return
-        _merge(memory, repo, warnings)
-        shutil.rmtree(memory)  # everything in it is in the repo folder now
+        _merge(Path(long_path(memory)), Path(long_path(repo)), warnings)
+        shutil.rmtree(long_path(memory))  # everything in it is in the repo folder now
     elif memory.exists():
         warnings.append(f"memory for {path} is a file, not a folder; left alone.")
         return
@@ -156,6 +172,8 @@ def register_memory(roots, name: str, path: str, parent_path=None) -> tuple:
     """Registers a project in claude-memory and links its memory folder. Returns (folder name or None, warnings).
     Never raises: a failure comes back as a warning."""
     warnings: list = []
+    if not path or norm_key(path) == norm_key(roots.home):
+        return None, warnings  # a group has no folder, and the home folder is not a project to link
     try:
         folder = register_project(roots, name, path, parent_path, warnings)
         if folder:
@@ -165,15 +183,39 @@ def register_memory(roots, name: str, path: str, parent_path=None) -> tuple:
         return None, warnings + [f"memory not linked: {exc}"]
 
 
+def _depth(project, by_key: dict) -> int:
+    depth, seen = 0, {project.key}
+    while project.parent in by_key and project.parent not in seen:
+        project = by_key[project.parent]
+        seen.add(project.key)
+        depth += 1
+    return depth
+
+
+def _linked(roots, folder: str, path: str) -> bool:
+    target = _link_target(Path(roots.claude_projects) / encode(path) / "memory")
+    return target is not None and norm_key(target) == norm_key(Path(roots.memory_projects).parent / folder)
+
+
 def register_missing(roots, projects) -> list:
-    """For start-up: registers each active project with a folder that has no claude-memory entry. Returns
-    (name, folder, warnings) for each one handled."""
+    """For start-up: each active project with a folder gets a claude-memory entry (parents first, so a sub-project gets
+    the prefix) and a memory link here. A project another computer registered is only linked. Returns
+    (name, folder, warnings) for each one that needed work; one failing never stops the rest."""
     done = []
-    paths = {p.key: p.path for p in projects}
-    for p in projects:
-        if not p.path or p.archived or is_registered(roots, p.path):
+    by_key = {p.key: p for p in projects}
+    for p in sorted(projects, key=lambda p: _depth(p, by_key)):
+        if not p.path or p.archived or p.misc or not Path(p.path).is_dir() or norm_key(p.path) == norm_key(roots.home):
             continue
-        folder, warnings = register_memory(roots, p.name, p.path, paths.get(p.parent) or None)
+        try:
+            data = _entries(roots, [])
+            existing = _name_for(data, roots, p.path) if data is not None else None
+            if existing and _linked(roots, existing, p.path):
+                continue
+            parent = by_key.get(p.parent)
+            folder, warnings = register_memory(roots, p.name, p.path, parent.path if parent and parent.path else None)
+        except Exception as exc:
+            log.exception("memory at start: %s failed", p.name)
+            folder, warnings = None, [f"memory not linked: {exc}"]
         if folder or warnings:
             done.append((p.name, folder, warnings))
     return done

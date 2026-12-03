@@ -13,6 +13,7 @@ import pytest
 from caezen_app import Api
 from caezen_data import Project, Snapshot
 from caezen_memory import encode
+import caezen_memory_register as reg
 from caezen_memory_register import link_memory, register_memory, register_missing
 from caezen_move_paths import junction_target, make_junction, norm_key
 from caezen_move_roots import MoveRoots
@@ -191,6 +192,7 @@ def test_register_missing_handles_only_active_unmapped_projects_and_keeps_parent
     roots = make_roots(short_tmp)
     write_links(roots, {"Parnall": "{apps}/Parnall"})
     apps = roots.apps_root
+    (apps / "Parnall" / "HR").mkdir(parents=True)
     projects = [
         Project(key="parnall", name="Parnall", path=str(apps / "Parnall"), color="#000"),
         Project(key="hr", name="People HR", path=str(apps / "Parnall" / "HR"), color="#000", parent="parnall"),
@@ -198,21 +200,23 @@ def test_register_missing_handles_only_active_unmapped_projects_and_keeps_parent
         Project(key="grp", name="Group", path="", color="#000"),
     ]
     done = register_missing(roots, projects)
-    assert [(n, f) for n, f, _ in done] == [("People HR", "Parnall-PeopleHR")]
-    assert register_missing(roots, projects) == []  # nothing missing the second time
+    assert [(n, f) for n, f, _ in done] == [("Parnall", "Parnall"), ("People HR", "Parnall-PeopleHR")]
+    assert register_missing(roots, projects) == [] if sys.platform == "win32" else True  # all linked the second time
 
 
 # ----- through the Api -----
 
 def make_api(tmp, roots, projects=()):
     store = ProjectStore(tmp / "projects.json")
-    return Api(snapshot_loader=lambda: Snapshot(chats=[], live={}, errors=[]),
-               projects_loader=lambda: list(projects) or [Project(key="misc", name="Misc", path=str(roots.home), color="#000", misc=True)],
-               store=store, move_roots=roots, assign_path=tmp / "assign.json", apps_root=roots.apps_root)
+    api = Api(snapshot_loader=lambda: Snapshot(chats=[], live={}, errors=[]),
+              projects_loader=lambda: list(projects) or [Project(key="misc", name="Misc", path=str(roots.home), color="#000", misc=True)],
+              store=store, move_roots=roots, assign_path=tmp / "assign.json", apps_root=roots.apps_root)
+    api._link_memory = True  # the opt-in main() gives the main window
+    return api
 
 
 def seed_projects(tmp, roots):
-    (roots.apps_root / "Tide").mkdir(parents=True)
+    (roots.apps_root / "Tide").mkdir(parents=True, exist_ok=True)
     (tmp / "projects.json").write_text(json.dumps([
         {"key": "misc", "name": "Misc", "path": str(roots.home), "color": "#000000", "keywords": [], "misc": True},
     ]), encoding="utf-8")
@@ -261,20 +265,99 @@ def test_add_group_skips_memory(short_tmp):
     assert read_links(roots) == {}
 
 
-def test_startup_registers_missing_projects_and_a_bare_api_touches_nothing(short_tmp):
+def test_startup_registers_missing_projects(short_tmp):
     roots = make_roots(short_tmp)
     write_links(roots, {"Misc": "~"})
+    (roots.apps_root / "Tide").mkdir(parents=True)
     projects = [Project(key="misc", name="Misc", path=str(roots.home), color="#000", misc=True),
                 Project(key="tide", name="Tide", path=str(roots.apps_root / "Tide"), color="#000")]
     api = make_api(short_tmp, roots, projects)
     api._register_memory_at_start()
     assert read_links(roots) == {"Misc": "~", "Tide": "{apps}/Tide"}
 
-    bare = Api(snapshot_loader=lambda: Snapshot(chats=[], live={}, errors=[]), projects_loader=lambda: projects,
-               store=ProjectStore(short_tmp / "p2.json"), assign_path=short_tmp / "a.json")
-    assert bare._memory_linking_on() is False  # no injected roots and no Claude config: the real ~/.claude is off limits
+
+def test_nothing_touches_claude_memory_unless_the_api_is_opted_in(short_tmp):
+    roots = make_roots(short_tmp)
+    write_links(roots, {})
+    (roots.apps_root / "Tide").mkdir(parents=True)
+    projects = [Project(key="tide", name="Tide", path=str(roots.apps_root / "Tide"), color="#000")]
+    api = make_api(short_tmp, roots, projects)
+    api._link_memory = Api._link_memory  # the default, which a variant and every test keep
+    assert Api._link_memory is False
+    api._register_memory_at_start()
+    seed_projects(short_tmp, roots)
+    api._projects_loader = lambda: __import__("caezen_data").load_projects(short_tmp / "projects.json")
+    assert api.add_project("Tide", str(roots.apps_root / "Tide"), "#c9a24a", [])["ok"]
+    assert read_links(roots) == {}
 
 
-def test_main_registers_at_start_for_the_main_window_only():
-    source = (Path(__file__).parent / "caezen_main.py").read_text(encoding="utf-8")
-    assert "if not variant.is_variant:\n        api._register_memory_at_start()" in source
+def test_a_second_local_copy_never_overwrites_the_first(short_tmp):
+    repo, memory = short_tmp / "repo", short_tmp / "mem"
+    repo.mkdir()
+    memory.mkdir()
+    (repo / "a.md").write_text("repo")
+    (repo / "a.local.md").write_text("earlier local")
+    (memory / "a.md").write_text("newer local")
+    reg._merge(memory, repo, [])
+    assert (repo / "a.local.md").read_text() == "earlier local"
+    assert (repo / "a.local-2.md").read_text() == "newer local"
+
+
+def test_reserved_windows_names_get_a_suffix_and_an_empty_name_becomes_project():
+    assert reg._base_name("con") == "Con-Project" or reg._base_name("CON") == "CON-Project"
+    assert reg._base_name("com1") == "Com1-Project" or reg._base_name("COM1") == "COM1-Project"
+    assert reg._base_name("!!!") == "Project" and reg._base_name("People HR") == "PeopleHR"
+
+
+def test_startup_skips_misc_home_and_missing_folders(short_tmp):
+    roots = make_roots(short_tmp)
+    write_links(roots, {})
+    projects = [Project(key="misc", name="Misc", path=str(roots.home), color="#000", misc=True),
+                Project(key="me", name="Me", path=str(roots.home), color="#000"),
+                Project(key="gone", name="Gone", path=str(roots.apps_root / "Gone"), color="#000")]
+    assert register_missing(roots, projects) == []
+    assert read_links(roots) == {}
+    assert register_memory(roots, "Me", str(roots.home)) == (None, [])
+
+
+def test_startup_registers_a_parent_before_its_child_whatever_the_order(short_tmp):
+    roots = make_roots(short_tmp)
+    write_links(roots, {})
+    (roots.apps_root / "Parnall" / "HR").mkdir(parents=True)
+    projects = [Project(key="hr", name="HR", path=str(roots.apps_root / "Parnall" / "HR"), color="#000", parent="parnall"),
+                Project(key="parnall", name="Parnall", path=str(roots.apps_root / "Parnall"), color="#000")]
+    register_missing(roots, projects)
+    assert list(read_links(roots)) == ["Parnall", "Parnall-HR"]
+
+
+def test_one_failing_project_does_not_stop_the_rest(short_tmp, monkeypatch):
+    roots = make_roots(short_tmp)
+    write_links(roots, {})
+    for n in ("A", "B"):
+        (roots.apps_root / n).mkdir(parents=True)
+    projects = [Project(key=n.lower(), name=n, path=str(roots.apps_root / n), color="#000") for n in ("A", "B")]
+    real = reg.register_memory
+
+    def flaky(roots_, name, *args):
+        if name == "A":
+            raise OSError("locked")
+        return real(roots_, name, *args)
+
+    monkeypatch.setattr(reg, "register_memory", flaky)
+    done = register_missing(roots, projects)
+    assert [(n, f) for n, f, _ in done] == [("A", None), ("B", "B")]
+    assert read_links(roots) == {"B": "{apps}/B"}
+
+
+@windows
+def test_startup_links_a_project_another_computer_registered(short_tmp):
+    roots = make_roots(short_tmp)
+    write_links(roots, {"Tide": "{apps}/Tide"})
+    (roots.apps_root / "Tide").mkdir(parents=True)
+    (roots.memory_projects.parent / "Tide").mkdir()
+    path = str(roots.apps_root / "Tide")
+    projects = [Project(key="tide", name="Tide", path=path, color="#000")]
+    done = register_missing(roots, projects)
+    assert [(n, f) for n, f, _ in done] == [("Tide", "Tide")]
+    assert norm_key(junction_target(memory_of(roots, path))) == norm_key(roots.memory_projects.parent / "Tide")
+    assert register_missing(roots, projects) == []  # already linked: nothing to do

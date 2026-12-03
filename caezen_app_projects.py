@@ -27,6 +27,7 @@ def _added_message(name: str, create_folder: bool, made_git: bool, group: bool) 
 
 
 class ProjectActions:
+    _link_memory = False  # on only for the main window (caezen_main): tests and variants never touch claude-memory
     _moving = False  # set while apply_move runs; see move_in_flight
 
     def add_project(self, name: str, path: str, color: str, keywords,
@@ -118,13 +119,9 @@ class ProjectActions:
         message += self._link_new_memory(row)
         return {**self._changed(message), "key": row["key"]}
 
-    def _memory_linking_on(self) -> bool:
-        """Only the real app, or a test that injected its folders, touches claude-memory: a bare Api never reads ~/.claude."""
-        return self._move_roots_cfg is not None or (self._store is not None and self._store.claude_config is not None)
-
     def _link_new_memory(self, row: dict) -> str:
         """Registers a new project's memory in claude-memory. Returns a note for the message; never raises."""
-        if not row["path"] or not self._memory_linking_on():
+        if not row["path"] or not self._link_memory:
             return ""
         try:
             projects, _ = self._current()
@@ -142,7 +139,7 @@ class ProjectActions:
     def _register_memory_at_start(self) -> None:
         """Registers every active project that claude-memory does not know yet (made on another computer or by an
         older version). Once per launch, main window only; never raises."""
-        if not self._memory_linking_on():
+        if not self._link_memory:
             return
         try:
             projects = self._projects_loader()

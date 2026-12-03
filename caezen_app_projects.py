@@ -8,6 +8,7 @@ import logging
 from pathlib import Path
 
 from caezen_data import PROJECTS_FILE
+from caezen_memory_register import register_memory, register_missing
 from caezen_move import apply_move, dismiss_interrupted, interrupted_moves, plan_move
 from caezen_move_roots import default_roots
 from caezen_move_stop import stop_and_wait
@@ -26,6 +27,7 @@ def _added_message(name: str, create_folder: bool, made_git: bool, group: bool) 
 
 
 class ProjectActions:
+    _link_memory = False  # on only for the main window (caezen_main): tests and variants never touch claude-memory
     _moving = False  # set while apply_move runs; see move_in_flight
 
     def add_project(self, name: str, path: str, color: str, keywords,
@@ -114,7 +116,42 @@ class ProjectActions:
             row = store.add(name, path, color, keywords, create_folder=create_folder, init_git=init_git, parent=parent)
             self._reload_projects()
         message = _added_message(row["name"], create_folder, made_git, not row["path"])
+        message += self._link_new_memory(row)
         return {**self._changed(message), "key": row["key"]}
+
+    def _link_new_memory(self, row: dict) -> str:
+        """Registers a new project's memory in claude-memory. Returns a note for the message; never raises."""
+        if not row["path"] or not self._link_memory:
+            return ""
+        try:
+            projects, _ = self._current()
+            parent_path = next((p.path for p in projects if p.key == row.get("parent")), "") if row.get("parent") else ""
+            folder, warnings = register_memory(self._move_roots(), row["name"], row["path"], parent_path or None)
+        except Exception as exc:
+            log.exception("could not link memory for %s", row["name"])
+            return f" (memory not linked: {exc})"
+        if folder:
+            log.info("memory: %s linked to claude-memory/%s", row["name"], folder)
+        for warning in warnings:
+            log.warning("memory for %s: %s", row["name"], warning)
+        return f" ({warnings[-1]})" if warnings and not folder else ""
+
+    def _register_memory_at_start(self) -> None:
+        """Registers every active project that claude-memory does not know yet (made on another computer or by an
+        older version). Once per launch, main window only; never raises."""
+        if not self._link_memory:
+            return
+        try:
+            projects = self._projects_loader()
+            done = register_missing(self._move_roots(), projects)
+        except Exception:
+            log.exception("could not register project memory at start")
+            return
+        for name, folder, warnings in done:
+            log.info("memory at start: %s -> %s", name, folder or "not registered")
+            for warning in warnings:
+                log.warning("memory for %s: %s", name, warning)
+        log.info("memory at start: %d project(s) handled", len(done))
 
     def _folder_info(self, path) -> dict:
         target = str(path or "").strip().strip('"')

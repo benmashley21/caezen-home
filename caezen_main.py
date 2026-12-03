@@ -82,6 +82,8 @@ def main(argv: list = None) -> int:
     api = Api(store=ProjectStore(PROJECTS_FILE, claude_config=CLAUDE_CONFIG), terms=terms, term_server=term_server,
               git=GitCache(), health=HealthCache(), startup=startup, sync=sync, variant=variant.name)
     api._trust_projects_at_start()  # underscore: not published to the page
+    api._link_memory = not variant.is_variant  # claude-memory is the main window's alone
+    api._register_memory_at_start()  # new projects from another computer or an older version get their memory linked
     api._start_usage_polling()  # underscore: not published to the page
     api._start_sync_watch()  # about every 60 s: picks up what the other computer saved (not in a variant: no sync)
     api._start_update_watch()  # the code version this window runs, for the "was updated" banner

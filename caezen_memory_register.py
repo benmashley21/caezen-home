@@ -72,6 +72,25 @@ def _entry_value(roots, path: str, warnings: list):
     return str(path)
 
 
+def _apps_unresolvable(data: dict, roots) -> bool:
+    """True when no Projects folder is chosen and projects.json has {apps} entries that cannot be matched, so a project
+    looking unregistered may well be registered already."""
+    return not getattr(roots, "memory_apps_known", True) and any(
+        isinstance(v, str) and v.startswith("{apps}/") for v in data.values())
+
+
+NOT_KNOWN = "memory not registered: choose a Projects folder in Settings first (claude-memory has {apps} entries)."
+
+
+def _linked_folder(data: dict, roots, path: str):
+    """The existing entry whose repo folder this project's memory junction already points at, or None."""
+    target = _link_target(Path(roots.claude_projects) / encode(path) / "memory")
+    repo = Path(roots.memory_projects).parent
+    if target is None or norm_key(Path(target).parent) != norm_key(repo):
+        return None
+    return next((k for k in data if k.lower() == Path(target).name.lower()), None)
+
+
 def is_registered(roots, path: str) -> bool:
     data = _entries(roots, [])
     return data is not None and _name_for(data, roots, path) is not None
@@ -85,9 +104,15 @@ def register_project(roots, name: str, path: str, parent_path, warnings: list):
     data = _entries(roots, warnings)
     if data is None:
         return None
+    linked = _linked_folder(data, roots, path)
+    if linked:
+        return linked  # already linked to an existing entry, whatever its spelling: leave it alone
     found = _name_for(data, roots, path)
     if found:
         return found
+    if _apps_unresolvable(data, roots):
+        warnings.append(NOT_KNOWN)
+        return None
     value = _entry_value(roots, path, warnings)
     if value is None:
         return None
@@ -201,7 +226,7 @@ def register_missing(roots, projects) -> list:
     """For start-up: each active project with a folder gets a claude-memory entry (parents first, so a sub-project gets
     the prefix) and a memory link here. A project another computer registered is only linked. Returns
     (name, folder, warnings) for each one that needed work; one failing never stops the rest."""
-    done = []
+    done, blocked_logged = [], False
     by_key = {p.key: p for p in projects}
     for p in sorted(projects, key=lambda p: _depth(p, by_key)):
         if not p.path or p.archived or p.misc or not Path(p.path).is_dir() or norm_key(p.path) == norm_key(roots.home):
@@ -211,6 +236,14 @@ def register_missing(roots, projects) -> list:
             existing = _name_for(data, roots, p.path) if data is not None else None
             if existing and _linked(roots, existing, p.path):
                 continue
+            if data is not None:
+                if _linked_folder(data, roots, p.path):
+                    continue  # its junction already points at an entry, whatever the spelling
+                if not existing and _apps_unresolvable(data, roots):
+                    if not blocked_logged:
+                        log.warning("memory at start: %s", NOT_KNOWN)
+                        blocked_logged = True
+                    continue
             parent = by_key.get(p.parent)
             folder, warnings = register_memory(roots, p.name, p.path, parent.path if parent and parent.path else None)
         except Exception as exc:

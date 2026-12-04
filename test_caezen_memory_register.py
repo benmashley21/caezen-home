@@ -361,3 +361,82 @@ def test_startup_links_a_project_another_computer_registered(short_tmp):
     assert [(n, f) for n, f, _ in done] == [("Tide", "Tide")]
     assert norm_key(junction_target(memory_of(roots, path))) == norm_key(roots.memory_projects.parent / "Tide")
     assert register_missing(roots, projects) == []  # already linked: nothing to do
+
+
+def test_unknown_apps_folder_adds_no_entries_creates_no_folders_and_warns_once(short_tmp, caplog):
+    roots = make_roots(short_tmp)
+    roots.memory_apps_known = False
+    write_links(roots, {"Tide": "{apps}/Tide"})
+    before = roots.memory_projects.read_bytes()
+    projects = []
+    for n in ("Tide", "Reef", "Bay"):
+        (roots.apps_root / n).mkdir(parents=True)
+        projects.append(Project(key=n.lower(), name=n, path=str(roots.apps_root / n), color="#000"))
+    with caplog.at_level("WARNING", logger="caezen_app"):
+        done = register_missing(roots, projects)
+    assert done == []
+    assert roots.memory_projects.read_bytes() == before
+    assert sorted(p.name for p in roots.memory_projects.parent.iterdir()) == ["projects.json"]
+    assert [r for r in caplog.records if "Projects folder" in r.getMessage()].__len__() == 1
+    folder, warnings = register_memory(roots, "Reef", str(roots.apps_root / "Reef"))
+    assert folder is None and "Projects folder" in warnings[0]
+    assert roots.memory_projects.read_bytes() == before
+
+
+@windows
+def test_a_junction_to_an_existing_repo_folder_means_already_registered(short_tmp):
+    roots = make_roots(short_tmp)
+    roots.memory_apps_known = False  # {apps} cannot be resolved, so the path is not found by name
+    write_links(roots, {"Tide": "{apps}/Tide", "_home": "~"})
+    path = str(roots.apps_root / "Tide")
+    (roots.apps_root / "Tide").mkdir(parents=True)
+    repo = roots.memory_projects.parent / "Tide"
+    repo.mkdir()
+    memory_of(roots, path).parent.mkdir(parents=True)
+    make_junction(memory_of(roots, path), repo)
+    before = roots.memory_projects.read_bytes()
+    roots.memory_apps_known = True
+    roots.apps_root = short_tmp / "elsewhere"  # {apps} now resolves somewhere else, so the name match fails too
+    assert register_memory(roots, "Tide", path) == ("Tide", [])
+    assert register_missing(roots, [Project(key="tide", name="Tide", path=path, color="#000")]) == []
+    assert roots.memory_projects.read_bytes() == before
+    assert sorted(p.name for p in roots.memory_projects.parent.iterdir()) == ["Tide", "projects.json"]
+
+
+@windows
+def test_the_live_scenario_leaves_projects_json_byte_identical(short_tmp):
+    roots = make_roots(short_tmp)
+    roots.memory_apps_known = False
+    write_links(roots, {"_home": "~", "Parnall": "{apps}/Parnall", "Caezen": "{apps}/Caezen"})
+    before = roots.memory_projects.read_bytes()
+    projects = []
+    for n in ("Parnall", "Caezen"):
+        path = str(roots.apps_root / n)
+        (roots.apps_root / n).mkdir(parents=True)
+        (roots.memory_projects.parent / n).mkdir()
+        memory_of(roots, path).parent.mkdir(parents=True)
+        make_junction(memory_of(roots, path), roots.memory_projects.parent / n)
+        projects.append(Project(key=n.lower(), name=n, path=path, color="#000"))
+    assert register_missing(roots, projects) == []
+    assert register_missing(roots, projects) == []
+    assert roots.memory_projects.read_bytes() == before
+    assert sorted(p.name for p in roots.memory_projects.parent.iterdir()) == ["Caezen", "Parnall", "projects.json"]
+
+
+@pytest.mark.parametrize("known", [True, False])
+@pytest.mark.parametrize("spelling", ["apps", "tilde", "absolute"])
+def test_an_existing_entry_under_any_spelling_is_never_duplicated(short_tmp, known, spelling):
+    roots = make_roots(short_tmp)
+    roots.apps_root = roots.home / "Apps"  # under home, so ~/Apps/Tide is the same folder as {apps}/Tide
+    roots.memory_apps_known = known
+    value = {"apps": "{apps}/Tide", "tilde": "~/Apps/Tide", "absolute": str(roots.apps_root / "Tide")}[spelling]
+    write_links(roots, {"Tide": value})
+    before = roots.memory_projects.read_bytes()
+    path = str(roots.apps_root / "Tide")
+    (roots.apps_root / "Tide").mkdir(parents=True)
+    projects = [Project(key="tide", name="Tide", path=path, color="#000")]
+    register_missing(roots, projects)
+    if not (spelling == "apps" and not known):
+        register_memory(roots, "Tide", path)
+    assert roots.memory_projects.read_bytes() == before
+    assert not (roots.memory_projects.parent / "Tide-2").exists()

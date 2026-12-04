@@ -104,12 +104,12 @@ def register_project(roots, name: str, path: str, parent_path, warnings: list):
     data = _entries(roots, warnings)
     if data is None:
         return None
-    found = _name_for(data, roots, path)
-    if found:
-        return found
     linked = _linked_folder(data, roots, path)
     if linked:
         return linked  # already linked to an existing entry, whatever its spelling: leave it alone
+    found = _name_for(data, roots, path)
+    if found:
+        return found
     if _apps_unresolvable(data, roots):
         warnings.append(NOT_KNOWN)
         return None
@@ -236,10 +236,10 @@ def register_missing(roots, projects) -> list:
             existing = _name_for(data, roots, p.path) if data is not None else None
             if existing and _linked(roots, existing, p.path):
                 continue
-            if not existing and data is not None:
+            if data is not None:
                 if _linked_folder(data, roots, p.path):
-                    continue
-                if _apps_unresolvable(data, roots):
+                    continue  # its junction already points at an entry, whatever the spelling
+                if not existing and _apps_unresolvable(data, roots):
                     if not blocked_logged:
                         log.warning("memory at start: %s", NOT_KNOWN)
                         blocked_logged = True

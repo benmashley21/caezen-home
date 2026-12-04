@@ -377,7 +377,7 @@ def test_unknown_apps_folder_adds_no_entries_creates_no_folders_and_warns_once(s
     assert done == []
     assert roots.memory_projects.read_bytes() == before
     assert sorted(p.name for p in roots.memory_projects.parent.iterdir()) == ["projects.json"]
-    assert [r for r in caplog.records if "Projects folder" in r.getMessage()].__len__() == 1
+    assert len([r for r in caplog.records if "Projects folder" in r.getMessage()]) == 1
     folder, warnings = register_memory(roots, "Reef", str(roots.apps_root / "Reef"))
     assert folder is None and "Projects folder" in warnings[0]
     assert roots.memory_projects.read_bytes() == before
@@ -436,7 +436,31 @@ def test_an_existing_entry_under_any_spelling_is_never_duplicated(short_tmp, kno
     (roots.apps_root / "Tide").mkdir(parents=True)
     projects = [Project(key="tide", name="Tide", path=path, color="#000")]
     register_missing(roots, projects)
-    if not (spelling == "apps" and not known):
+    if not (spelling == "apps" and not known):  # that case is the unknown-{apps} test above: nothing resolves it
         register_memory(roots, "Tide", path)
     assert roots.memory_projects.read_bytes() == before
     assert not (roots.memory_projects.parent / "Tide-2").exists()
+
+
+@windows
+@pytest.mark.parametrize("dash2_folders_exist", [True, False])
+def test_duplicate_dash_2_entries_do_not_cause_work_when_the_junction_points_at_the_original(short_tmp, dash2_folders_exist):
+    roots = make_roots(short_tmp)
+    roots.memory_apps_known = False
+    write_links(roots, {"Parnall": "{apps}/Parnall", "Parnall-2": "~/Apps/Parnall"})
+    path = str(roots.apps_root / "Parnall")
+    (roots.apps_root / "Parnall").mkdir(parents=True)
+    repo = roots.memory_projects.parent
+    (repo / "Parnall").mkdir()
+    if dash2_folders_exist:
+        (repo / "Parnall-2").mkdir()
+    memory_of(roots, path).parent.mkdir(parents=True)
+    make_junction(memory_of(roots, path), repo / "Parnall")
+    before = roots.memory_projects.read_bytes()
+    folders = sorted(p.name for p in repo.iterdir())
+    projects = [Project(key="parnall", name="Parnall", path=path, color="#000")]
+    assert register_missing(roots, projects) == []
+    assert register_missing(roots, projects) == []
+    assert register_memory(roots, "Parnall", path) == ("Parnall", [])
+    assert roots.memory_projects.read_bytes() == before
+    assert sorted(p.name for p in repo.iterdir()) == folders

@@ -1,6 +1,7 @@
 """Clients for the two kinds of local model server: Ollama, and anything OpenAI-compatible (LM Studio, llama.cpp
 server, vLLM). Plain urllib; every call has a timeout and failures become EngineError with a message fit to show.
 """
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -12,8 +13,18 @@ CHAT = 300  # seconds for one generation: a small model on a CPU can be slow
 PULL_IDLE = 120  # seconds without a progress line before a download is given up
 
 
+MAX_REPLY = 16 * 1024 * 1024  # a model server's answer is never this big; stop reading there
+
+
 class EngineError(Exception):
     pass
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """A redirect would carry the access token to an address the address check never saw, so none is followed."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise EngineError("the model server tried to redirect; not followed")
 
 
 @dataclass
@@ -38,7 +49,7 @@ class Client:
         self.base = base_url.rstrip("/")
         self.token = token
         if opener is None:
-            handlers = [urllib.request.ProxyHandler({})] if self.base.lower().startswith("http://") else []
+            handlers = [_NoRedirect()] + ([urllib.request.ProxyHandler({})] if self.base.lower().startswith("http://") else [])
             opener = urllib.request.build_opener(*handlers)
         self.opener = opener
 
@@ -55,7 +66,7 @@ class Client:
             return self.opener.open(req, timeout=timeout)
         except urllib.error.HTTPError as err:
             raise EngineError(self._http_message(err)) from None
-        except (urllib.error.URLError, OSError) as err:
+        except (urllib.error.URLError, OSError, http.client.HTTPException) as err:
             reason = getattr(err, "reason", err)
             raise EngineError(f"cannot reach the model server at {self.base} ({reason})") from None
 
@@ -74,12 +85,15 @@ class Client:
     def _json(self, path: str, body=None, timeout: float = QUICK) -> dict:
         try:
             with self._request(path, body, timeout) as resp:
-                data = json.loads(resp.read().decode("utf-8"))
+                raw = resp.read(MAX_REPLY + 1)
+                if len(raw) > MAX_REPLY:
+                    raise EngineError("the model server's answer is too large")
+                data = json.loads(raw.decode("utf-8"))
         except (ValueError, UnicodeDecodeError):
             raise EngineError("the model server sent something that is not JSON; check the address and engine") from None
         except TimeoutError:
             raise EngineError(f"the model server did not answer within {int(timeout)} seconds") from None
-        except OSError as err:
+        except (OSError, http.client.HTTPException) as err:
             raise EngineError(f"the model server connection failed ({err})") from None
         if not isinstance(data, dict):
             raise EngineError("the model server sent an unexpected answer; check the address and engine")
@@ -139,7 +153,7 @@ class OllamaClient(Client):
                     done = done or status == "success"
             except TimeoutError:
                 raise EngineError(f"download of {model} stalled (no progress for {PULL_IDLE} seconds)") from None
-            except OSError as err:
+            except (OSError, http.client.HTTPException) as err:
                 raise EngineError(f"download of {model} was interrupted ({err})") from None
         if not done:
             raise EngineError(f"download of {model} ended before it finished")

@@ -72,7 +72,8 @@ def test_address_matrix(url, ok):
 
 def test_address_reasons_are_clear():
     assert "https" in cfg.check_address("http://8.8.8.8", fake_resolve({}))[1]
-    assert "Cannot find" in cfg.check_address("http://nowhere.invalid", fake_resolve({}))[1]
+    assert "Cannot find" in cfg.check_address("http://nowhere", fake_resolve({}))[1]
+    assert "name on the internet" in cfg.check_address("http://nowhere.invalid", fake_resolve({}))[1]
 
 
 def test_problem_needs_an_address_for_other():
@@ -91,3 +92,19 @@ def test_token_missing_is_empty():
     def none(target):
         raise OSError("not found")
     assert cfg.get_token({}, cred_read=none) == ""
+
+
+@pytest.mark.parametrize("url,ok", [
+    ("http://nas", True), ("http://nas.local:11434", True), ("http://box.tailnet-1.ts.net", True), ("http://pc.lan", True),
+    ("http://rebind.example.com", False),  # resolves to a private address, but a public name could change its answer
+    ("http://evil", False), ("http://public.local", False),  # a local-looking name that resolves to a public address
+])
+def test_http_names_must_look_local_and_resolve_private(url, ok):
+    resolve = fake_resolve({"nas": ["192.168.1.9"], "nas.local": ["192.168.1.9"], "box.tailnet-1.ts.net": ["100.64.0.7"],
+                            "pc.lan": ["10.0.0.2"], "rebind.example.com": ["10.0.0.3"], "evil": ["8.8.8.8"], "public.local": ["8.8.4.4"]})
+    assert cfg.check_address(url, resolve)[0] is ok
+
+
+def test_display_url_hides_credentials():
+    assert cfg.display_url("http://user:pw@10.0.0.1:11434/x") == "http://10.0.0.1:11434/x"
+    assert cfg.display_url("http://10.0.0.1:11434") == "http://10.0.0.1:11434"

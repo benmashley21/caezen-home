@@ -14,11 +14,19 @@ import caezen_projects
 MAX_BYTES = 2 * 1024 * 1024
 MAX_FILES = 25
 SECRET_PATTERNS = (".env", ".env.*", "*.env", "*credentials*", "*.pem", "*.key", "*.pfx", "*.p12", "id_rsa*",
-                   "id_ed25519*", "*secret*", ".npmrc", ".pypirc")
+                   "id_ed25519*", "*secret*", ".npmrc", ".pypirc", ".netrc", "*password*", "*passwd*", "*.kdbx",
+                   "*.tfstate*", "*.tfvars", "local.settings.json", "*.ppk", "*.jks", "*.keystore", "*kubeconfig*",
+                   "*tokens*", "*token*.json", "*token*.txt", "*token*.yaml", "*token*.yml", "*.token", "token",
+                   "*_token", "*-token", "*access_token*")  # not a bare *token*: tokenizer.py is ordinary source
+SECRET_DIRS = {".git", ".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker"}
 
 
 class GuardError(Exception):
     """The message is shown to Claude, so it says what to do instead."""
+
+
+class OutsideRoots(GuardError):
+    pass
 
 
 def _real(path) -> Path:
@@ -42,9 +50,9 @@ def allowed_roots(settings=None, home=None) -> list:
 
 
 def is_secret_name(path) -> bool:
-    """True for a file whose name looks like it holds secrets, or that sits inside .git."""
+    """True for a file whose name looks like it holds secrets, or that sits inside .git, .ssh, .aws and the like."""
     p = Path(str(path))
-    if ".git" in (part.lower() for part in p.parts):
+    if SECRET_DIRS & {part.lower() for part in p.parts}:
         return True
     name = p.name.lower()
     return any(fnmatch.fnmatch(name, pat) for pat in SECRET_PATTERNS)
@@ -67,7 +75,7 @@ class Guard:
             raise GuardError(f"Give an absolute path, not '{path}'.")
         real = _real(text)
         if not self.inside(real):
-            raise GuardError(f"'{path}' is outside the folders local AI may read (the Projects folder, Claude memory notes "
+            raise OutsideRoots(f"'{path}' is outside the folders local AI may read (the Projects folder, Claude memory notes "
                              "and Downloads).")
         return real
 
@@ -85,31 +93,54 @@ class Guard:
                 raise GuardError(f"'{real.name}' is a binary file.")
         return real
 
+    def _literal_prefix(self, pattern: str) -> str:
+        """The leading folders of a glob pattern that have no wildcard in them."""
+        parts = Path(pattern).parts
+        keep = []
+        for part in parts:
+            if any(c in part for c in "*?["):
+                break
+            keep.append(part)
+        return str(Path(*keep)) if keep else ""
+
     def expand(self, spec) -> tuple:
-        """(files, notes) for a path, a list of paths or a glob pattern. A glob skips refused files (noted); a named
-        path that is refused raises. More than max_files files is an error."""
+        """(files, notes) for a path, a list of paths or a glob pattern. A glob must start inside an allowed folder (so
+        a pattern starting at a drive root is refused without walking anything); it skips refused files (noted) and stops
+        at more than max_files matches. A named path that is refused raises."""
         specs = [spec] if isinstance(spec, str) else list(spec or [])
         if not specs:
             raise GuardError("No path was given.")
-        files, notes = [], []
+        files, notes, outside, seen = [], [], 0, 0
         for item in specs:
             item = os.path.expanduser(str(item).strip().strip('"'))
-            if any(c in item for c in "*?["):
-                matches = sorted(glob.glob(item, recursive=True))
-                if not matches:
-                    raise GuardError(f"Nothing matches '{item}'.")
-                for m in matches:
+            if not any(c in item for c in "*?["):
+                files.append(self.check_file(item))
+            else:
+                prefix = self._literal_prefix(item)
+                if not prefix or not os.path.isabs(prefix) or not self.inside(_real(prefix)):
+                    raise OutsideRoots("That pattern does not start inside the folders local AI may read (the Projects folder, "
+                                       "Claude memory notes and Downloads). Start it with a folder inside one of them.")
+                matched = False
+                for m in glob.iglob(item, recursive=True):
                     if not os.path.isfile(m):
                         continue
+                    matched = True
+                    seen += 1
+                    if seen > self.max_files:
+                        raise GuardError(f"That is more than {self.max_files} files. Narrow the pattern or name fewer files.")
                     try:
                         files.append(self.check_file(m))
+                    except OutsideRoots:
+                        outside += 1
                     except GuardError as err:
                         notes.append(str(err))
-            else:
-                files.append(self.check_file(item))
+                if not matched:
+                    raise GuardError(f"Nothing matches '{item}'.")
             if len(files) > self.max_files:
                 raise GuardError(f"That is more than {self.max_files} files. Narrow the pattern or name fewer files.")
         files = list(dict.fromkeys(files))
+        if outside:
+            notes.append(f"{outside} matches outside the allowed folders were skipped.")
         if not files:
             raise GuardError("No readable files: " + " ".join(notes[:3]))
         return files, notes[:5]

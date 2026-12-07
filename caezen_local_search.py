@@ -69,7 +69,9 @@ def refresh(rt: Runtime, files: list, model: str) -> dict:
     index["notes"] = notes
     if changed:
         index_file(rt).parent.mkdir(parents=True, exist_ok=True)
-        index_file(rt).write_text(json.dumps(index), encoding="utf-8")
+        tmp = index_file(rt).with_suffix(".tmp")
+        tmp.write_text(json.dumps(index), encoding="utf-8")
+        os.replace(tmp, index_file(rt))  # a crash mid-write must not leave a half index
     return index
 
 

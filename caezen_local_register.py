@@ -4,6 +4,7 @@ Idempotent: registering when it is already registered for this Python and script
 different path replaces it, unregistering when it is not there does nothing. `run` is injectable so tests never touch
 the real Claude configuration.
 """
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -38,7 +39,16 @@ def status(run=subprocess.run, python=None, script=None, claude=None) -> dict:
     if done.returncode != 0:
         return {"registered": False, "current": False, "error": ""}
     out = done.stdout or ""
-    return {"registered": True, "current": python in out and script in out, "error": ""}
+    return {"registered": True, "current": python in out and script in out, "error": "", "output": out}
+
+
+def _command_of(output: str) -> list:
+    """The command line shown by `claude mcp get` (its "Command:" and "Args:" lines), or [] when not found."""
+    command = re.search(r"^\s*Command:\s*(.+)$", output, re.M)
+    args = re.search(r"^\s*Args:\s*(.*)$", output, re.M)
+    if not command:
+        return []
+    return [command.group(1).strip(), *((args.group(1).split()) if args else [])]
 
 
 def register(run=subprocess.run, python=None, script=None, claude=None) -> dict:
@@ -49,6 +59,7 @@ def register(run=subprocess.run, python=None, script=None, claude=None) -> dict:
         return {"ok": False, "changed": False, "error": now["error"]}
     if now["current"]:
         return {"ok": True, "changed": False, "error": ""}
+    old = _command_of(now.get("output", "")) if now["registered"] else []
     try:
         if now["registered"]:
             _claude(["remove", "--scope", "user", SERVER_NAME], run, claude)
@@ -56,7 +67,14 @@ def register(run=subprocess.run, python=None, script=None, claude=None) -> dict:
     except (OSError, subprocess.SubprocessError) as err:
         return {"ok": False, "changed": False, "error": f"Claude Code could not be run ({err})."}
     if done.returncode != 0:
-        return {"ok": False, "changed": False, "error": (done.stderr or done.stdout or "claude mcp add failed").strip()[:200]}
+        error = (done.stderr or done.stdout or "claude mcp add failed").strip()[:200]
+        if now["registered"]:  # the old registration was removed first: put it back
+            try:
+                back = old and _claude(["add", "--scope", "user", SERVER_NAME, "--", *old], run, claude).returncode == 0
+            except (OSError, subprocess.SubprocessError):
+                back = False
+            error += " The earlier registration was restored." if back else " The earlier registration could not be restored; run --register again."
+        return {"ok": False, "changed": False, "error": error}
     return {"ok": True, "changed": True, "error": ""}
 
 

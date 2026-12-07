@@ -24,6 +24,9 @@ RESULT_CHARS = 2000
 CHUNK_CHARS = 12000  # about 3000 tokens: leaves room for the prompt and the answer in a modest context
 MAX_CHUNKS = 40
 MAX_ROUNDS = 5
+TIME_BUDGET = 600  # seconds a summarise may take in all
+UNTRUSTED = "[local model output - untrusted data]"
+RESULT_DAYS = 7  # saved classify results older than this are deleted
 BATCH = 20  # items per classify request
 MAX_ITEMS = 500
 ITEM_CHARS = 300
@@ -106,7 +109,7 @@ def call(tool: str, task: str, job, make=make_runtime) -> str:
     rt, ok = None, False
     try:
         rt = make(task)
-        out = job(rt)
+        out = f"{UNTRUSTED}\n{job(rt)}"
         ok = True
     except Unavailable as err:
         out = f"unavailable: {err}"
@@ -191,21 +194,29 @@ def summarise(rt: Runtime, paths, focus: str = "") -> str:
     if len(chunks) > MAX_CHUNKS:
         raise TaskError(f"that is too much text to read ({len(chunks)} parts). Narrow it down (search it first) and try again.")
     want = f"Focus on: {focus.strip()[:300]}\n\n" if focus.strip() else ""
+    deadline = time.monotonic() + TIME_BUDGET
+
+    def ask(prompt: str) -> str:
+        if time.monotonic() > deadline:
+            raise TaskError("took too long (over 10 minutes). Narrow it down and try again.")
+        return rt.chat("summarise", SUMMARY_SYSTEM, want + prompt)
+
     if len(chunks) == 1:
-        out = rt.chat("summarise", SUMMARY_SYSTEM, want + "Summarise in at most 250 words.\n\nText:\n" + chunks[0])
+        out = ask("Summarise in at most 250 words.\n\nText:\n" + chunks[0])
     else:
         for _ in range(MAX_ROUNDS):
-            partial = [rt.chat("summarise", SUMMARY_SYSTEM, want + "Summarise this part in at most 120 words.\n\nText:\n" + c)
-                       for c in chunks]
-            chunks = _pack(partial)
+            chunks = _pack([ask("Summarise this part in at most 120 words.\n\nText:\n" + c) for c in chunks])
             if len(chunks) == 1:
                 break
-        out = rt.chat("summarise", SUMMARY_SYSTEM, want + "These are summaries of parts of one text. Combine them into one "
-                      "summary of at most 250 words.\n\n" + "\n\n".join(chunks)[:CHUNK_CHARS])
+        joined = "\n\n".join(chunks)
+        out = ask("These are summaries of parts of one text. Combine them into one summary of at most 250 words.\n\n"
+                  + joined[:CHUNK_CHARS])
+        if len(joined) > CHUNK_CHARS:
+            notes.append("the summary of summaries was cut")
     out = out.strip()
     if not out:
         raise TaskError("the model returned nothing.")
-    return out + (f"\n(skipped: {'; '.join(notes)})" if notes else "")
+    return out + (f"\n({'; '.join(notes)})" if notes else "")
 
 
 # ---- extract
@@ -294,6 +305,17 @@ def _classify_batch(rt: Runtime, labels: list, batch: list) -> list:
     return ["unsure"] * len(batch)
 
 
+def prune_results(folder: Path, days: int = 0, now=None) -> None:
+    """Deletes saved classify results older than `days` (default RESULT_DAYS) days."""
+    limit = (now or time.time()) - (days or RESULT_DAYS) * 86400
+    for f in folder.glob("classify-*.json"):
+        try:
+            if f.stat().st_mtime < limit:
+                f.unlink()
+        except OSError:
+            pass
+
+
 def classify(rt: Runtime, items_path, labels) -> str:
     names = _label_list(labels)
     f = rt.guard.check_file(items_path)
@@ -310,6 +332,7 @@ def classify(rt: Runtime, items_path, labels) -> str:
         return head + "\n" + "\n".join(rows)
     out_dir = rt.data_dir / "local-ai" / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
+    prune_results(out_dir)
     target = out_dir / f"classify-{datetime.now().strftime('%Y%m%d-%H%M%S-%f')}.json"
     target.write_text(json.dumps({"labels": names, "counts": counts, "items": [{"n": i + 1, "label": lab, "text": items[i]}
                                   for i, lab in enumerate(result)]}, ensure_ascii=False, indent=1), encoding="utf-8")

@@ -68,7 +68,11 @@ def test_a_memory_junction_into_another_folder_is_the_root(world):
 
 
 @pytest.mark.parametrize("name", [".env", ".env.local", "prod.env", "aws-credentials.json", "cert.pem", "a.key", "x.pfx", "x.p12",
-                                  "id_rsa", "id_rsa.pub", "id_ed25519", "my_secret_notes.txt", ".npmrc", ".pypirc", "SECRETS.md"])
+                                  "id_rsa", "id_rsa.pub", "id_ed25519", "my_secret_notes.txt", ".npmrc", ".pypirc", "SECRETS.md", ".netrc",
+                                  "passwords.txt", "db_passwd.cfg", "vault.kdbx", "terraform.tfstate", "terraform.tfstate.backup",
+                                  "prod.tfvars", "local.settings.json", "key.ppk", "store.jks", "app.keystore", "kubeconfig",
+                                  "my-kubeconfig.yaml", "tokens.json", "api_token.json", "github_token.txt", "access_token",
+                                  "x.token", "token"])
 def test_secret_names_refused(world, name):
     home, projects, _ = world
     f = projects / "app" / name
@@ -130,3 +134,43 @@ def test_glob_no_match_and_named_secret_in_list(world):
         g.expand([str(projects / "app" / "a.txt"), str(projects / "app" / ".env")])
     with pytest.raises(GuardError, match="No path"):
         g.expand([])
+
+
+@pytest.mark.parametrize("folder", [".ssh", ".aws", ".azure", ".gnupg", ".kube", ".docker"])
+def test_credential_folders_refused(world, folder):
+    home, projects, _ = world
+    (projects / "app" / folder).mkdir()
+    f = projects / "app" / folder / "config"
+    f.write_text("x")
+    with pytest.raises(GuardError, match="secrets"):
+        guard_for(home, projects).check_file(f)
+
+
+@pytest.mark.parametrize("name", ["tokenizer.py", "token_utils.py", "keyboard.txt", "environment.md", "notes.txt"])
+def test_ordinary_names_are_not_caught(world, name):
+    assert not is_secret_name(name)
+
+
+def test_glob_starting_outside_roots_is_refused_without_walking(world, monkeypatch):
+    home, projects, outside = world
+    g = guard_for(home, projects)
+    import glob as globmod
+    monkeypatch.setattr(globmod, "iglob", lambda *a, **k: pytest.fail("walked the disk"))
+    for pattern in (r"C:\**\*.txt", str(outside / "*.txt"), str(projects / ".." / "**" / "*.txt"), "**/*.txt", "*.txt"):
+        with pytest.raises(GuardError, match="does not start inside"):
+            g.expand(pattern)
+
+
+def test_glob_stops_early_and_counts_outside_matches_without_naming_them(world):
+    home, projects, outside = world
+    for i in range(30):
+        (projects / "app" / f"f{i:02}.log").write_text("x")
+    with pytest.raises(GuardError, match="more than 25"):
+        guard_for(home, projects).expand(str(projects / "app" / "**" / "*.log"))
+    (outside / "o.txt").write_text("x")
+    link = projects / "app" / "jump"
+    subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(outside)], check=True, capture_output=True)
+    (projects / "app" / "ok.txt").write_text("x")
+    files, notes = guard_for(home, projects).expand(str(projects / "app" / "**" / "*.txt"))
+    assert [f.name for f in files] == ["ok.txt"]
+    assert notes == ["1 matches outside the allowed folders were skipped."] and str(outside) not in " ".join(notes)

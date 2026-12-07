@@ -34,7 +34,7 @@ def status_info(config: cfg.LocalConfig = None, client=None, data_dir=None) -> d
     """Everything a status display needs: mode, address, whether the server answers, which chosen models are there, and
     this week's ledger totals."""
     config = config or cfg.load_config()
-    info = {"mode": config.mode, "engine": config.engine, "url": config.base_url, "usable": False, "reachable": False,
+    info = {"mode": config.mode, "engine": config.engine, "url": cfg.display_url(config.base_url), "usable": False, "reachable": False,
             "version": "", "reason": cfg.problem(config), "models_installed": [],
             "chosen": {t: {"model": config.model(t), "installed": False} for t in cfg.TASKS},
             "week": ledger.weekly_totals(data_dir)}

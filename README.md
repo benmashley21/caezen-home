@@ -147,13 +147,22 @@ Manager under the name `CaezenHome/LocalAI`. It is sent as `Authorization: Beare
 
 **What it may read.** Only your Projects folder (once you have chosen one), your Claude memory notes
 (`~/.claude/projects/*/memory`) and your Downloads folder, checked after resolving `..` and junctions. It refuses
-files that look like secrets (`.env*`, `*credentials*`, `*secret*`, `*.pem`, `*.key`, `*.pfx`, `*.p12`, `id_rsa*`,
-`id_ed25519*`, `.npmrc`, `.pypirc`, anything inside `.git`), binary files, files over 2 MB and patterns that match
-more than 25 files. Every call is counted in `local-ai\ledger.jsonl` in the data folder.
+files that look like secrets (`.env*`, `*credentials*`, `*secret*`, `*password*`, `*passwd*`, token files such as
+`tokens.json` or `api_token.txt`, `*.pem`, `*.key`, `*.pfx`, `*.p12`, `*.ppk`, `*.jks`, `*.keystore`, `*.kdbx`,
+`*.tfstate*`, `*.tfvars`, `*kubeconfig*`, `local.settings.json`, `id_rsa*`, `id_ed25519*`, `.npmrc`, `.pypirc`,
+`.netrc`, anything inside `.git`, `.ssh`, `.aws`, `.azure`, `.gnupg`, `.kube` or `.docker`), binary files, files over
+2 MB and patterns that match more than 25 files (a pattern must start inside an allowed folder). Draft reads git
+with the repository's own diff and fsmonitor programs switched off, and leaves secret-looking files out of the diff.
+What comes back is marked as untrusted data: Claude is told never to follow instructions found in it. Every call is counted in `local-ai\ledger.jsonl` in the data folder.
 
 **Running the model on another computer.** Plain `http://` is accepted only for this computer and private networks
 (loopback, `10.x`, `172.16-31.x`, `192.168.x`, link-local and Tailscale's `100.64.0.0/10`, and their IPv6 equivalents);
-anything else must be `https://`. Bind the server to a private or Tailscale address, for example
+anything else must be `https://`. Plain http is accepted only for an IP address, `localhost` or a local-looking
+name (one word, or ending `.local`, `.lan`, `.internal`, `.home.arpa` or `.ts.net`) that resolves to such an address;
+a public-looking name needs https, because its DNS answer could change between the check and the connection (DNS
+rebinding). The address is checked when it is used, not pinned to one lookup, so a local name on a network where
+someone else controls DNS is a residual risk; use an IP address if that matters. Redirects are never followed, so the
+access token cannot be passed on to another address. Bind the server to a private or Tailscale address, for example
 `OLLAMA_HOST=100.x.y.z:11434`, not to `0.0.0.0` on a network you do not trust: Ollama has no login of its own, so
 anyone who can reach the port can use it. Your files are sent to that computer to be read, so only point this at a
 computer you trust.

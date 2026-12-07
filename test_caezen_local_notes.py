@@ -261,9 +261,10 @@ def test_register_is_idempotent_and_unregisters():
     assert add[3:] == ["--scope", "user", "local-llm", "--", str(Path("C:/py/python.exe")), "C:/app/caezen_local_server.py"]
     assert register.register(**kw)["changed"] is False
     assert len([c for c in claude.calls if c[2] == "add"]) == 1
-    assert register.status(**kw) == {"registered": True, "current": True, "error": ""}
+    st = register.status(**kw)
+    assert (st["registered"], st["current"], st["error"]) == (True, True, "")
     assert register.register(**{**kw, "script": "D:/moved/caezen_local_server.py"})["changed"] is True  # replaces the old path
-    assert any(c[2] == "remove" for c in claude.calls) and "moved" in claude.servers["local-llm"]
+    assert any(c[2] == "remove" for c in claude.calls) and "moved" in " ".join(claude.servers["local-llm"])
     assert register.unregister(run=claude, claude="claude") == {"ok": True, "changed": True, "error": ""}
     assert register.unregister(run=claude, claude="claude")["changed"] is False
     assert register.status(**kw)["registered"] is False
@@ -271,7 +272,7 @@ def test_register_is_idempotent_and_unregisters():
 
 def test_register_reports_failures():
     claude = FakeClaude()
-    claude.fail_add = True
+    claude.fail_add = 1
     assert register.register(run=claude, claude="claude")["error"] == "boom"
 
     def missing(*a, **k):

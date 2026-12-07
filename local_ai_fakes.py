@@ -122,12 +122,14 @@ class FakeClaude:
             name = rest[0]
             if name not in self.servers:
                 return subprocess.CompletedProcess(cmd, 1, "", "")
-            return subprocess.CompletedProcess(cmd, 0, f"{name}:\n  Scope: User config\n  Command: {self.servers[name]}\n", "")
+            line = self.servers[name]
+            return subprocess.CompletedProcess(cmd, 0, f"{name}:\n  Scope: User config\n  Command: {line[0]}\n  Args: {' '.join(line[1:])}\n", "")
         if sub == "add":
-            if self.fail_add:
+            if self.fail_add:  # the number of next adds to fail
+                self.fail_add -= 1
                 return subprocess.CompletedProcess(cmd, 1, "", "boom")
             i = rest.index("--")
-            self.servers[rest[i - 1]] = " ".join(rest[i + 1:])
+            self.servers[rest[i - 1]] = rest[i + 1:]
             return subprocess.CompletedProcess(cmd, 0, "added", "")
         if sub == "remove":
             self.servers.pop(rest[-1], None)

@@ -22,6 +22,7 @@ DEFAULT_URLS = {"ollama": "http://127.0.0.1:11434", "openai": "http://127.0.0.1:
 ENV_PREFIX = "CAEZEN_LOCAL_AI_"
 TOKEN_ENV = ENV_PREFIX + "TOKEN"
 CRED_TARGET = "CaezenHome/LocalAI"
+LOCAL_SUFFIXES = (".localhost", ".local", ".lan", ".internal", ".home.arpa", ".ts.net")
 PRIVATE_NETWORKS = tuple(ipaddress.ip_network(n) for n in (
     "127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "169.254.0.0/16", "100.64.0.0/10",  # loopback, RFC1918, link-local, CGNAT (Tailscale)
     "::1/128", "fc00::/7", "fe80::/10"))
@@ -79,6 +80,14 @@ def load_config(settings_path=None, environ=None) -> LocalConfig:
                        url=url.strip() if isinstance(url, str) else "", models=tuple(models))
 
 
+def _local_name(host: str) -> bool:
+    """A host name that is plausibly on this computer or its own network: a bare name, localhost or a local suffix. Plain
+    http is not accepted for other names, because a public name could answer with a private address at the check and
+    a different one at the connection (DNS rebinding)."""
+    host = host.lower().rstrip(".")
+    return "." not in host or host.endswith(LOCAL_SUFFIXES)
+
+
 def _is_private(ip) -> bool:
     ip = ipaddress.ip_address(ip)
     if ip.version == 6 and ip.ipv4_mapped:
@@ -104,6 +113,9 @@ def check_address(url: str, resolve=socket.getaddrinfo) -> tuple:
         found = {str(ipaddress.ip_address(host.split("%")[0]))}  # an address as typed needs no lookup
     except ValueError:
         found = None
+        if not _local_name(host):
+            return False, (f"'{host}' is a name on the internet, so the address must use https://. For plain http use an IP "
+                           "address, localhost, or a local name (one word, or ending .local, .lan, .internal or .ts.net).")
     try:
         found = found or {info[4][0].split("%")[0] for info in resolve(host, None)}
     except OSError:
@@ -113,6 +125,18 @@ def check_address(url: str, resolve=socket.getaddrinfo) -> tuple:
         return False, (f"'{host}' is not on this computer or a private network, so the address must use https:// "
                        "(plain http would send your files in the clear).")
     return True, ""
+
+
+def display_url(url: str) -> str:
+    """The address without any user name or password, for showing."""
+    try:
+        parts = urlsplit(url)
+        if parts.username or parts.password:
+            host = parts.netloc.rsplit("@", 1)[1]
+            return parts._replace(netloc=host).geturl()
+    except ValueError:
+        pass
+    return url
 
 
 def problem(config: LocalConfig, resolve=socket.getaddrinfo) -> str:

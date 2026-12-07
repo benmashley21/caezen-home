@@ -198,7 +198,7 @@ def test_call_refuses_secret_and_logs_success(env):
         assert tasks.call("local_summarise", "summarise", lambda rt: tasks.summarise(rt, str(root / ".env")),
                           make=lambda t: runtime(fake, root, data)).startswith("refused:")
         assert tasks.call("local_summarise", "summarise", lambda rt: tasks.summarise(rt, str(root / "ok.txt")),
-                          make=lambda t: runtime(fake, root, data)) == "summary"
+                          make=lambda t: runtime(fake, root, data)) == tasks.UNTRUSTED + "\nsummary"
     week = ledger.weekly_totals(data)
     assert (week["ok"], week["errors"], week["input_tokens"], week["output_tokens"]) == (1, 1, 11, 7)
     assert week["by_tool"]["local_summarise"]["calls"] == 2

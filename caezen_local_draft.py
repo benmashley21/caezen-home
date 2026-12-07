@@ -3,6 +3,7 @@
 The source is a diff file, or a folder (a git repo) whose staged diff is used, falling back to the unstaged one.
 Changes to secret-looking files are dropped from the diff before the model sees it.
 """
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -23,20 +24,54 @@ SYSTEM = ("You write text about a code change for a developer to review. Describ
 MAX_DIFF = CHUNK_CHARS
 
 
+def _unquote(text: str) -> str:
+    """git's C-style quoting of a path (octal escapes for non-ASCII bytes), undone; unquoted text is returned as is."""
+    if not (len(text) >= 2 and text.startswith('"') and text.endswith('"')):
+        return text
+    out, body, i = bytearray(), text[1:-1], 0
+    simple = {"n": 10, "t": 9, "r": 13, "a": 7, "b": 8, "f": 12, "v": 11, '"': 34, "\\": 92}
+    while i < len(body):
+        c = body[i]
+        if c == "\\" and i + 1 < len(body):
+            m = re.match(r"[0-7]{1,3}", body[i + 1:])
+            if m:
+                out.append(int(m.group(), 8) & 255)
+                i += 1 + len(m.group())
+                continue
+            out.append(simple.get(body[i + 1], ord(body[i + 1])))
+            i += 2
+            continue
+        out += c.encode("utf-8")
+        i += 1
+    return out.decode("utf-8", "replace")
+
+
+def _header_is_secret(rest: str) -> bool:
+    """Whether a "diff --git" header names a secret-looking file. Names with spaces make the two paths ambiguous, so
+    every quoted token and every piece between spaces and slashes is tested: it may drop a harmless file, never keep a secret."""
+    tokens = [_unquote(t) for t in re.findall(r'"(?:[^"\\]|\\.)*"|\S+', rest)]
+    pieces = {p for t in tokens + [_unquote(rest.strip())] for p in re.split(r"[\\/ ]+", t) if p}
+    return any(is_secret_name(p) for p in pieces) or any(is_secret_name(t) for t in tokens)
+
+
 def strip_secret_files(diff: str) -> str:
     """The diff without the sections for files whose names look like they hold secrets."""
     keep = []
     for block in re.split(r"(?m)^(?=diff --git )", diff):
-        m = re.match(r"diff --git a/(.+?) b/(.+)", block)
-        if m and (is_secret_name(m.group(2)) or is_secret_name(m.group(1))):
+        if block.startswith("diff --git ") and _header_is_secret(block.splitlines()[0][len("diff --git "):]):
             continue
         keep.append(block)
     return "".join(keep)
 
 
+SAFE_GIT = ["git", "-c", "core.fsmonitor=false", "-c", "core.quotepath=off", "-c", "diff.external="]
+
+
 def _git(folder: Path, args: list, run) -> str:
-    done = run(["git", "-C", str(folder), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
-               timeout=30, creationflags=caezen_data.NO_WINDOW)
+    """git with the repository's own hooks into other programs switched off (diff.external, textconv, fsmonitor)."""
+    env = {k: v for k, v in os.environ.items() if k != "GIT_EXTERNAL_DIFF"}
+    done = run([*SAFE_GIT, "-C", str(folder), *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+               timeout=30, creationflags=caezen_data.NO_WINDOW, env=env)
     if done.returncode != 0:
         raise TaskError("git could not read that folder: " + (done.stderr or "").strip()[:150])
     return done.stdout
@@ -45,7 +80,10 @@ def _git(folder: Path, args: list, run) -> str:
 def read_diff(rt: Runtime, source, run=subprocess.run) -> str:
     real = rt.guard.resolve(source)
     if real.is_dir():
-        diff = _git(real, ["diff", "--cached"], run).strip() or _git(real, ["diff"], run).strip()
+        top = _git(real, ["rev-parse", "--show-toplevel"], run).strip()
+        rt.guard.resolve(top)  # a folder inside a repository whose root is elsewhere is refused
+        flags = ["--no-ext-diff", "--no-textconv"]
+        diff = _git(real, ["diff", *flags, "--cached"], run).strip() or _git(real, ["diff", *flags], run).strip()
         rt.bytes_read += len(diff.encode("utf-8", "replace"))
         if not diff:
             raise TaskError("there are no changes (nothing staged and nothing modified).")

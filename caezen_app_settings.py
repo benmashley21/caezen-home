@@ -29,6 +29,8 @@ class SettingsActions:
             return {"ok": False, "message": reason}
         if entry(key)["type"] == "folder":
             value = clean_folder(value)[0]  # quotes and spaces off, a normal Windows path
+        elif entry(key)["type"] in ("url", "model"):
+            value = value.strip()  # check() has already accepted it
         saved = self._guarded(self._save_alert_settings, {key: value})
         if not saved["ok"]:
             return {"ok": False, "message": saved["message"]}

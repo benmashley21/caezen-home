@@ -1,0 +1,39 @@
+/* Caezen Home: the Local AI section of Settings and its setup wizard (localai.js, localai-wizard.js). Colours come from
+   the theme variables, so light and dark both follow. */
+.slai { display: block }
+.slai-dl { display: grid; gap: 4px; margin: 8px 0 0 }
+.slai-r { display: grid; grid-template-columns: 190px minmax(0, 1fr); gap: 10px; font-size: 13px }
+.slai-r dt { color: var(--ink-3) }
+.slai-r dd { margin: 0; overflow-wrap: anywhere }
+.slai-btns { margin-top: 10px; flex-wrap: wrap }
+.slai-status { min-height: 1.2em }
+.slai-token, .slai-other, .slai-pull { margin-top: 12px }
+.slai label { font-size: 13px; color: var(--ink) }
+.slai input[type="text"], .slai input[type="password"], .slai select { box-sizing: border-box; min-width: 0; height: 28px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px }
+.slai input[type="text"]:focus, .slai input[type="password"]:focus, .slai select:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: var(--accent) }
+.slai-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 4px }
+.slai-line input[type="text"], .slai-line input[type="password"] { flex: 1 1 220px; max-width: 360px }
+.slai-other input[type="text"] { display: block; width: 100%; max-width: 420px; margin-top: 4px }
+.slai-wiz { margin-top: 14px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--hover) }
+.slai-wiz h4 { margin: 2px 0 8px; font-size: 16px; font-weight: 600 }
+.slai-wiz h4:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; border-radius: 4px }
+.slai-wiz h5 { margin: 0 0 2px; font-size: 13px; font-weight: 600 }
+.slai-count { margin: 0; color: var(--ink-3); font-size: 12px }
+.slai-radios { flex-direction: column; gap: 8px }
+.slai-opt { align-items: flex-start }
+.slai-opt input { margin-top: 3px }
+.slai-warn { margin: 8px 0 0; padding: 8px 10px; border-left: 3px solid var(--amber); background: var(--surface); color: var(--ink-2); font-size: 12.5px }
+.slai-ok { color: var(--green); font-size: 13px; margin: 8px 0 }
+.slai-bad { color: var(--red); font-size: 13px; margin: 8px 0 }
+.slai-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 14px; margin-top: 8px }
+.slai-pick { display: flex; flex-direction: column; gap: 3px }
+.slai-pick input { width: 100% }
+.slai-ex { margin: 4px 0 8px; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-3) }
+.slai-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 12.5px }
+.slai-bar progress { width: 220px; max-width: 100% }
+.slai-sample { margin: 6px 0 0; padding: 8px 10px; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-family: var(--f-mono); font-size: 12px }
+.slai-sample:focus-visible { outline: 2px solid var(--accent) }
+.slai-sum { margin: 4px 0; padding-left: 18px; font-size: 13px }
+.slai-msg { min-height: 1.2em; margin: 8px 0 0; font-size: 12.5px }
+.slai-nav { margin-top: 10px; flex-wrap: wrap }
+@media (max-width: 900px) { .slai-r { grid-template-columns: minmax(0, 1fr); gap: 0 } }

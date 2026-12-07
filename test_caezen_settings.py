@@ -33,7 +33,7 @@ def test_every_entry_is_complete():
 
 
 def test_defaults_and_old_names_derive_from_the_registry():
-    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "needs_input": True, "taskbar_badge": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "theme": "system", "rail_chats": False, "projects_folder": "", "sync_projects": True, "usage_fetch": True, "auto_update": True}
+    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "needs_input": True, "taskbar_badge": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "theme": "system", "rail_chats": False, "projects_folder": "", "sync_projects": True, "usage_fetch": True, "auto_update": True, "local_ai_mode": "off", "local_ai_engine": "ollama", "local_ai_url": "", "local_ai_model_summarise": "", "local_ai_model_extract": "", "local_ai_model_classify": "", "local_ai_model_draft": "", "local_ai_model_search": ""}
     assert caezen_alerts.DEFAULT_SETTINGS is cs.DEFAULT_SETTINGS
     assert caezen_alerts.REOPEN_MODES == cs.REOPEN_MODES == ("auto", "ask", "off")
     assert "start_with_windows" not in cs.DEFAULT_SETTINGS  # it is the Startup shortcut, not a stored value
@@ -249,7 +249,8 @@ const fs = require("fs"), vm = require("vm");
 const settingsPage = JSON.parse(fs.readFileSync(0, "utf8"));
 const el = () => ({ addEventListener() {}, setAttribute() {}, focus() {}, hidden: false });
 const CZ = { $: () => el(), esc: (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])),
-  isApp: () => false, getView: () => "settings", setView() {}, render() {}, toast() {} };
+  isApp: () => false, getView: () => "settings", setView() {}, render() {}, toast() {},
+  localai: { rows: () => '<div data-setting-row="local-ai"></div>', reset() {} } };  // the Local AI section is ui/localai.js's (uitests/cases-settings.cjs)
 const window = { CZ, CAEZEN_SNAPSHOT: { settings_page: settingsPage } };
 vm.runInNewContext(fs.readFileSync("ui/settings.js", "utf8"), { window, document: { activeElement: null, querySelector: () => null, querySelectorAll: () => [] }, setTimeout, clearTimeout, Promise });
 const s = window.CZ.settings;
@@ -273,7 +274,8 @@ def test_the_page_renders_every_registry_entry():
     done = subprocess.run([node, "-e", NODE_RENDER], input=page.stdout, capture_output=True, text=True, encoding="utf-8", cwd=root, timeout=30)
     assert done.returncode == 0, done.stderr
     out = json.loads(done.stdout)
-    for e in cs.SETTINGS:
+    assert 'data-setting-row="local-ai"' in out["html"]
+    for e in (e for e in cs.SETTINGS if e["section"] != "Local AI"):  # that section draws its own rows
         assert f'data-setting-row="{e["key"]}"' in out["html"], e["key"]
         assert e["label"].replace("&", "&amp;") in out["html"], e["label"]
         assert e["help"] in out["html"], e["key"]

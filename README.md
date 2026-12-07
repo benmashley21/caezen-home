@@ -108,7 +108,63 @@ Nothing is sent to a Caezen server, and there is no telemetry. The only network 
 - **Git and GitHub.** `git fetch` on your projects (every 15 minutes by default; change it in Settings) and, if the
   GitHub CLI is installed, `gh pr list` for the pull requests on a project's page. These use your existing git and
   GitHub sign-in.
+- **Local AI.** Only if you turn it on (see Local AI below): requests to the model server you chose, which is this
+  computer unless you name another.
 - **Claude Code itself.** Opening or starting a chat runs the `claude` command, which makes its own requests.
+
+## Local AI (optional)
+
+Claude Code stays in charge, but it can hand bulky, low-risk reading to a free model that runs on your own computer
+(or another one you control), so those tokens do not use your Claude credits. Claude passes file paths; the local
+model reads them; only a short result (about 2000 characters) goes back into the chat. It is an MCP server named
+`local-llm` (`caezen_local_server.py`) with six tools: `local_summarise`, `local_extract`, `local_classify`,
+`local_draft`, `local_search` and `local_status`. Claude is told to use it for long logs, test output, docs, CSVs and
+transcripts, a first sort of feedback or emails, draft commit messages and searching your memory notes, and never
+for code, design, debugging or the final wording of anything a client reads.
+
+This is the server only: setting it up is done by hand for now. A Settings section and a setup wizard come later.
+
+**Engines.** Ollama, or anything that speaks the OpenAI API (LM Studio, llama.cpp server, vLLM). The address is what
+matters: Ollama listens on port 11434 and LM Studio on 1234 by default.
+
+**Settings.** The server reads `settings.json` in the Caezen Home data folder (per computer):
+
+    "local_ai_mode": "this",            // off | this (this computer) | other (another computer, needs local_ai_url)
+    "local_ai_engine": "ollama",        // ollama | openai
+    "local_ai_url": "",                 // blank means the engine's usual local address
+    "local_ai_model_summarise": "",     // a model per job; blank means none chosen, and that job is not offered
+    "local_ai_model_extract": "", "local_ai_model_classify": "", "local_ai_model_draft": "",
+    "local_ai_model_search": ""         // the embedding model
+
+Each can be overridden with an environment variable, `CAEZEN_LOCAL_AI_MODE`, `CAEZEN_LOCAL_AI_URL`,
+`CAEZEN_LOCAL_AI_MODEL_SUMMARISE` and so on, so the server also runs outside Caezen Home. An access token, if the
+server needs one, is never kept in `settings.json`: set `CAEZEN_LOCAL_AI_TOKEN`, or store it in Windows Credential
+Manager under the name `CaezenHome/LocalAI`. It is sent as `Authorization: Bearer`.
+
+**Register it with Claude Code** (for every chat of your user), from the repository folder with the venv's Python:
+
+    python caezen_local_server.py --register      # also --unregister and --status
+
+**What it may read.** Only your Projects folder (once you have chosen one), your Claude memory notes
+(`~/.claude/projects/*/memory`) and your Downloads folder, checked after resolving `..` and junctions. It refuses
+files that look like secrets (`.env*`, `*credentials*`, `*secret*`, `*.pem`, `*.key`, `*.pfx`, `*.p12`, `id_rsa*`,
+`id_ed25519*`, `.npmrc`, `.pypirc`, anything inside `.git`), binary files, files over 2 MB and patterns that match
+more than 25 files. Every call is counted in `local-ai\ledger.jsonl` in the data folder.
+
+**Running the model on another computer.** Plain `http://` is accepted only for this computer and private networks
+(loopback, `10.x`, `172.16-31.x`, `192.168.x`, link-local and Tailscale's `100.64.0.0/10`, and their IPv6 equivalents);
+anything else must be `https://`. Bind the server to a private or Tailscale address, for example
+`OLLAMA_HOST=100.x.y.z:11434`, not to `0.0.0.0` on a network you do not trust: Ollama has no login of its own, so
+anyone who can reach the port can use it. Your files are sent to that computer to be read, so only point this at a
+computer you trust.
+
+**Choosing models.** Examples only, use what your hardware and licence needs allow: a small instruct model of around 4B
+parameters for quick jobs, an 8B instruct model for better summaries and extraction, and an embedding model for the
+memory search. With Ollama, `ollama pull <name>` downloads one.
+
+**Limits.** Small models make mistakes, so Claude is told to treat their answers as a rough first pass and check them.
+The savings depend on Claude choosing to delegate; nothing forces it to. If the server is off, unreachable or has no
+model for a job, the tool says "unavailable" and Claude does the work itself.
 
 ## Optional: claude-memory sync
 

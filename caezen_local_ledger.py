@@ -1,0 +1,80 @@
+"""The local AI ledger: one JSON line per tool call in the data folder, and weekly totals for the savings meter.
+
+Lines: {"t": ISO UTC time, "tool", "engine", "model", "in", "out", "bytes", "ms", "ok"}. The file is capped: past
+MAX_BYTES it moves to ledger.1.jsonl (replacing the older one), so at most about twice that is kept.
+"""
+import json
+import threading
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import caezen_data
+
+MAX_BYTES = 1024 * 1024
+_lock = threading.Lock()
+
+
+def ledger_file(data_dir=None) -> Path:
+    return Path(data_dir or caezen_data.DATA_DIR) / "local-ai" / "ledger.jsonl"
+
+
+def record(tool: str, engine: str, model: str, input_tokens: int, output_tokens: int, bytes_read: int,
+           duration_ms: int, ok: bool, data_dir=None, now=None) -> None:
+    """Appends one line. Never raises: a full disk must not break a tool call."""
+    line = {"t": (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ"), "tool": tool, "engine": engine,
+            "model": model, "in": int(input_tokens), "out": int(output_tokens), "bytes": int(bytes_read),
+            "ms": int(duration_ms), "ok": bool(ok)}
+    path = ledger_file(data_dir)
+    try:
+        with _lock:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if path.exists() and path.stat().st_size > MAX_BYTES:
+                path.replace(path.with_name("ledger.1.jsonl"))
+            with open(path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(line, separators=(",", ":")) + "\n")
+    except OSError:
+        pass
+
+
+def read_lines(data_dir=None) -> list:
+    out = []
+    path = ledger_file(data_dir)
+    for p in (path.with_name("ledger.1.jsonl"), path):
+        try:
+            text = p.read_text(encoding="utf-8")
+        except OSError:
+            continue
+        for raw in text.splitlines():
+            try:
+                row = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(row, dict):
+                out.append(row)
+    return out
+
+
+def totals(days: int = 7, data_dir=None, now=None) -> dict:
+    """Calls, tokens and bytes over the last `days` days, overall and per tool."""
+    since = (now or datetime.now(timezone.utc)) - timedelta(days=days)
+    result = {"days": days, "calls": 0, "ok": 0, "errors": 0, "input_tokens": 0, "output_tokens": 0, "bytes_read": 0,
+              "duration_ms": 0, "by_tool": {}}
+    for row in read_lines(data_dir):
+        try:
+            when = datetime.strptime(row["t"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+        except (KeyError, ValueError, TypeError):
+            continue
+        if when < since:
+            continue
+        for into in (result, result["by_tool"].setdefault(str(row.get("tool", "")), {"calls": 0, "input_tokens": 0, "output_tokens": 0, "bytes_read": 0})):
+            into["calls"] += 1
+            into["input_tokens"] += int(row.get("in") or 0)
+            into["output_tokens"] += int(row.get("out") or 0)
+            into["bytes_read"] += int(row.get("bytes") or 0)
+        result["ok" if row.get("ok") else "errors"] += 1
+        result["duration_ms"] += int(row.get("ms") or 0)
+    return result
+
+
+def weekly_totals(data_dir=None, now=None) -> dict:
+    return totals(7, data_dir, now)

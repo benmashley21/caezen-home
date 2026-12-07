@@ -38,6 +38,7 @@ distributed with this repository.
 
 | Package | Licence |
 |---|---|
+| mcp (the Model Context Protocol Python SDK; Local AI) | MIT |
 | pywebview | BSD-3-Clause |
 | pillow | MIT-CMU |
 | pywin32 | PSF-2.0 |

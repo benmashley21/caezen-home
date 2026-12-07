@@ -1,3 +1,4 @@
+mcp==2.3.0
 pywebview==6.2.1
 pywin32==312
 pywinpty==3.1.2

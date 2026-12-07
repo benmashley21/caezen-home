@@ -1,0 +1,181 @@
+"""Clients for the two kinds of local model server: Ollama, and anything OpenAI-compatible (LM Studio, llama.cpp
+server, vLLM). Plain urllib; every call has a timeout and failures become EngineError with a message fit to show.
+"""
+import json
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+
+CONTEXT_TOKENS = 8192  # asked of Ollama per chat; the tasks chunk their text to fit it
+QUICK = 5  # seconds: version, model list
+CHAT = 300  # seconds for one generation: a small model on a CPU can be slow
+PULL_IDLE = 120  # seconds without a progress line before a download is given up
+
+
+class EngineError(Exception):
+    pass
+
+
+@dataclass
+class Chat:
+    text: str
+    input_tokens: int = 0
+    output_tokens: int = 0
+
+
+@dataclass
+class Embedded:
+    vectors: list = field(default_factory=list)
+    input_tokens: int = 0
+
+
+class Client:
+    """Shared plumbing. `opener` is urllib's by default; plain http goes direct, never through a proxy."""
+
+    engine = ""
+
+    def __init__(self, base_url: str, token: str = "", opener=None):
+        self.base = base_url.rstrip("/")
+        self.token = token
+        if opener is None:
+            handlers = [urllib.request.ProxyHandler({})] if self.base.lower().startswith("http://") else []
+            opener = urllib.request.build_opener(*handlers)
+        self.opener = opener
+
+    def _request(self, path: str, body=None, timeout: float = QUICK):
+        headers = {"Accept": "application/json"}
+        data = None
+        if body is not None:
+            data = json.dumps(body).encode("utf-8")
+            headers["Content-Type"] = "application/json"
+        if self.token:
+            headers["Authorization"] = "Bearer " + self.token
+        req = urllib.request.Request(self.base + path, data=data, headers=headers, method="POST" if body is not None else "GET")
+        try:
+            return self.opener.open(req, timeout=timeout)
+        except urllib.error.HTTPError as err:
+            raise EngineError(self._http_message(err)) from None
+        except (urllib.error.URLError, OSError) as err:
+            reason = getattr(err, "reason", err)
+            raise EngineError(f"cannot reach the model server at {self.base} ({reason})") from None
+
+    @staticmethod
+    def _http_message(err) -> str:
+        try:
+            detail = json.loads(err.read().decode("utf-8", "replace"))
+            detail = detail.get("error", detail) if isinstance(detail, dict) else detail
+            detail = detail.get("message", detail) if isinstance(detail, dict) else detail
+        except Exception:
+            detail = ""
+        if err.code in (401, 403):
+            return "the model server refused the access token (set CAEZEN_LOCAL_AI_TOKEN or store one in Credential Manager)"
+        return f"the model server answered {err.code}" + (f": {str(detail)[:200]}" if detail else "")
+
+    def _json(self, path: str, body=None, timeout: float = QUICK) -> dict:
+        try:
+            with self._request(path, body, timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+        except (ValueError, UnicodeDecodeError):
+            raise EngineError("the model server sent something that is not JSON; check the address and engine") from None
+        except TimeoutError:
+            raise EngineError(f"the model server did not answer within {int(timeout)} seconds") from None
+        except OSError as err:
+            raise EngineError(f"the model server connection failed ({err})") from None
+        if not isinstance(data, dict):
+            raise EngineError("the model server sent an unexpected answer; check the address and engine")
+        return data
+
+    def pull(self, model: str, progress=None) -> None:
+        raise EngineError("this engine cannot download models; load the model in its own app, then choose it here")
+
+
+class OllamaClient(Client):
+    engine = "ollama"
+
+    def version(self) -> str:
+        return str(self._json("/api/version").get("version", ""))
+
+    def models(self) -> list:
+        return sorted(str(m.get("name", "")) for m in self._json("/api/tags").get("models", []) if isinstance(m, dict))
+
+    def chat(self, model: str, system: str, user: str, json_mode: bool = False) -> Chat:
+        body = {"model": model, "stream": False, "options": {"num_ctx": CONTEXT_TOKENS, "temperature": 0.2},
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        if json_mode:
+            body["format"] = "json"
+        data = self._json("/api/chat", body, CHAT)
+        if data.get("error"):
+            raise EngineError(str(data["error"])[:200])
+        text = (data.get("message") or {}).get("content", "")
+        return Chat(text, int(data.get("prompt_eval_count") or 0), int(data.get("eval_count") or 0))
+
+    def embed(self, model: str, texts: list) -> Embedded:
+        data = self._json("/api/embed", {"model": model, "input": texts}, CHAT)
+        if data.get("error"):
+            raise EngineError(str(data["error"])[:200])
+        vectors = data.get("embeddings") or []
+        if len(vectors) != len(texts):
+            raise EngineError("the model server returned the wrong number of embeddings")
+        return Embedded(vectors, int(data.get("prompt_eval_count") or 0))
+
+    def pull(self, model: str, progress=None) -> None:
+        """Downloads a model. progress(status, completed_bytes, total_bytes) is called for every update."""
+        done = False
+        with self._request("/api/pull", {"model": model, "stream": True}, PULL_IDLE) as resp:
+            try:
+                for raw in resp:
+                    line = raw.decode("utf-8", "replace").strip()
+                    if not line:
+                        continue
+                    try:
+                        update = json.loads(line)
+                    except ValueError:
+                        continue
+                    if update.get("error"):
+                        raise EngineError(f"download of {model} failed: {str(update['error'])[:200]}")
+                    status = str(update.get("status", ""))
+                    if progress:
+                        progress(status, int(update.get("completed") or 0), int(update.get("total") or 0))
+                    done = done or status == "success"
+            except TimeoutError:
+                raise EngineError(f"download of {model} stalled (no progress for {PULL_IDLE} seconds)") from None
+            except OSError as err:
+                raise EngineError(f"download of {model} was interrupted ({err})") from None
+        if not done:
+            raise EngineError(f"download of {model} ended before it finished")
+
+
+class OpenAIClient(Client):
+    engine = "openai"
+
+    def version(self) -> str:
+        self.models()
+        return ""  # the API has no version call; a model list that answers proves it is up
+
+    def models(self) -> list:
+        return sorted(str(m.get("id", "")) for m in self._json("/v1/models").get("data", []) if isinstance(m, dict))
+
+    def chat(self, model: str, system: str, user: str, json_mode: bool = False) -> Chat:
+        body = {"model": model, "stream": False, "temperature": 0.2,
+                "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        data = self._json("/v1/chat/completions", body, CHAT)
+        if data.get("error"):
+            err = data["error"]
+            raise EngineError(str(err.get("message", err) if isinstance(err, dict) else err)[:200])
+        try:
+            text = data["choices"][0]["message"]["content"] or ""
+        except (KeyError, IndexError, TypeError):
+            raise EngineError("the model server's answer had no text in it") from None
+        usage = data.get("usage") or {}
+        return Chat(text, int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
+
+    def embed(self, model: str, texts: list) -> Embedded:
+        data = self._json("/v1/embeddings", {"model": model, "input": texts}, CHAT)
+        rows = sorted((r for r in data.get("data", []) if isinstance(r, dict)), key=lambda r: r.get("index", 0))
+        if len(rows) != len(texts):
+            raise EngineError("the model server returned the wrong number of embeddings")
+        return Embedded([r.get("embedding", []) for r in rows], int((data.get("usage") or {}).get("prompt_tokens") or 0))
+
+
+def make_client(engine: str, base_url: str, token: str = "", opener=None) -> Client:
+    return (OllamaClient if engine == "ollama" else OpenAIClient)(base_url, token, opener)

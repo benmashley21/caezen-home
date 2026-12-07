@@ -28,6 +28,12 @@ def _rmtree(path) -> None:
     shutil.rmtree(path, onexc=unlock)
 
 
+@pytest.fixture(autouse=True)
+def _no_memory_apps_override(monkeypatch):
+    """CAEZEN_HOME_MEMORY_APPS_DIR may be set on the machine running the tests; tests that need it set it themselves."""
+    monkeypatch.delenv("CAEZEN_HOME_MEMORY_APPS_DIR", raising=False)
+
+
 @pytest.fixture
 def short_tmp(request):
     """A short temp folder. Claude's encoded folder names repeat the whole path, so pytest's long tmp_path

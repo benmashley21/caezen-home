@@ -12,7 +12,13 @@
   const TASKS = [["summarise", "Summarise"], ["extract", "Extract"], ["classify", "Classify"], ["draft", "Draft"], ["search", "Search (embeddings)"]];
   const L = { state: null, loading: false, status: "", statusErr: false, busy: "", wiz: null };
 
-  const call = (name, ...args) => (CZ.isApp() ? window.pywebview.api[name](...args) : Promise.resolve((CZ.localaiPreview || {})[name](...args)));
+  // Without the app the preview answers, but only when the page was given a snapshot: a call before the app's bridge
+  // is ready must fail, never report a made-up success.
+  const call = (name, ...args) => {
+    if (CZ.isApp()) return window.pywebview.api[name](...args);
+    if (!window.CAEZEN_SNAPSHOT) return Promise.resolve({ ok: false, message: "Needs the app window." });
+    return Promise.resolve((CZ.localaiPreview || {})[name](...args));
+  };
   const safe = async (name, ...args) => {
     try { return (await call(name, ...args)) || { ok: false, message: "No answer from the app." }; }
     catch (e) { return { ok: false, message: String((e && e.message) || e) }; }
@@ -30,6 +36,7 @@
       await sleep(CZ.isApp() ? 600 : 40);
       if (!onPage()) return null;
       const j = (await safe("local_ai_job")).job;
+      if (j && j.id > r.job) return { state: "refused", result: { ok: false, error: "That step was replaced by a newer one." } };
       if (j && j.id === r.job) {
         if (onProgress) onProgress(j);
         if (j.state !== "running") return j;
@@ -48,8 +55,8 @@
     const s = L.state;
     return `<div class="slai-token"><label for="lai-token-${where}">Access token (only if the server asks for one)</label>
       <div class="slai-line"><input id="lai-token-${where}" data-lai-token="${where}" type="password" autocomplete="off" spellcheck="false" aria-describedby="lai-token-${where}-h">
-      <button class="btn sm" type="button" data-lai-act="token-save" data-lai-where="${where}">Save token</button>
-      ${s.token_saved ? `<button class="btn sm" type="button" data-lai-act="token-clear">Clear token</button>` : ""}</div>
+      <button class="btn sm" type="button" data-lai-act="token-save" data-lai-where="${where}"${s.variant_reason ? " disabled" : ""}>Save token</button>
+      ${s.token_saved ? `<button class="btn sm" type="button" data-lai-act="token-clear"${s.variant_reason ? " disabled" : ""}>Clear token</button>` : ""}</div>
       <p class="shelp" id="lai-token-${where}-h">${s.token_saved ? "A token is saved." : "No token."} It is kept in Windows Credential Manager, never in the settings file, and is not shown again.</p></div>`;
   }
   const wantsToken = (mode, engine) => mode === "other" || engine === "openai";
@@ -64,18 +71,20 @@
     const s = L.state;
     const on = s.mode !== "off";
     const row = (k, v) => `<div class="slai-r"><dt>${k}</dt><dd>${v}</dd></div>`;
-    const off = L.busy ? " disabled" : "";
+    const off = L.busy || s.variant_reason ? " disabled" : "";
+    const wizOn = !!L.wiz, onSummary = wizOn && L.wiz.step === "summary";  // the wizard's own summary says it all
     return `<span class="slabel" id="lai-title">Local AI</span>
       <p class="shelp">Claude Code stays in charge, but hands long logs, documents and first-pass sorting to a free model running on your own computer, or on another one you control. The files are read there, so those words don't use your Claude usage.</p>
-      <dl class="slai-dl" aria-labelledby="lai-title">${row("Now", MODES[s.mode] || esc(s.mode))}
+      ${onSummary ? "" : `<dl class="slai-dl" aria-labelledby="lai-title">${row("Now", MODES[s.mode] || esc(s.mode))}
         ${on ? row("Model server", ENGINES[s.engine] || esc(s.engine)) + row("Address", `<span class="sval">${esc(s.address || "(none yet)")}</span>`) : ""}
         ${on ? row("Models", esc(modelsText(s))) : ""}
         ${row("Registered with Claude Code", registeredText(s))}
-        ${row("Access token", s.token_saved ? "A token is saved" : "No token")}</dl>
-      ${s.problem ? `<p class="shelp swhy" id="lai-problem">${esc(s.problem)}</p>` : ""}
+        ${row("Access token", s.token_saved ? "A token is saved" : "No token")}</dl>`}
+      ${s.variant_reason ? `<p class="shelp swhy" id="lai-variant">${esc(s.variant_reason)}</p>` : ""}
+      ${s.problem && !onSummary ? `<p class="shelp swhy" id="lai-problem">${esc(s.problem)}</p>` : ""}
       <div class="sbtns slai-btns"><button class="btn sm" type="button" data-lai-act="setup"${off}>${on ? "Run setup again" : "Set up…"}</button>
         ${on || s.registered ? `<button class="btn sm" type="button" data-lai-act="turn-off"${off}>Turn off</button>` : ""}</div>
-      ${wantsToken(s.mode, s.engine) ? tokenBlock("section") : ""}
+      ${wantsToken(s.mode, s.engine) && !wizOn ? tokenBlock("section") : ""}
       <p class="shelp slai-status${L.statusErr ? " serr" : ""}" role="status" aria-live="polite">${esc(L.status)}</p>`;
   }
 
@@ -123,6 +132,7 @@
       const r = await safe("local_ai_clear_token");
       if (r.ok) L.state.token_saved = !!r.token_saved;
       say(r.message, !r.ok);
+      if (CZ.localaiWizard && L.wiz) CZ.localaiWizard.note(r.message, !r.ok, "token");
       return paint();
     }
     const input = document.querySelector(`[data-lai-token="${where}"]`);
@@ -130,6 +140,7 @@
     const r = await safe("local_ai_set_token", value);
     if (r.ok) { L.state.token_saved = true; if (input) input.value = ""; }
     say(r.message, !r.ok);
+    if (CZ.localaiWizard && L.wiz) CZ.localaiWizard.note(r.message, !r.ok, "token");
     paint();
     const again = document.querySelector(`[data-lai-token="${where}"]`);
     if (again && !r.ok) again.focus({ preventScroll: true });
@@ -150,18 +161,24 @@
     if (r.ok) { L.state.registered = !!r.registered; say(r.registered ? "Registered." : "Not registered."); } else say(r.error, true);
   });
 
+  // Mode off, then out of Claude Code, waiting for that. Resolves {ok, text}: the whole story, failures included.
+  async function turnOffCore() {
+    const r = await safe("local_ai_turn_off");
+    if (!r.ok) return { ok: false, text: r.message || "Couldn't turn it off." };
+    if (!r.started) return { ok: true, text: r.message };
+    const j = await runJob(async () => ({ ok: true, job: (await safe("local_ai_job")).job.id }));  // the job turn_off started
+    const res = j && j.result;
+    if (res && !res.ok) return { ok: false, text: `Local AI is off, but removing it from Claude Code failed: ${res.error}` };
+    return { ok: true, text: "Local AI is off and removed from Claude Code." };
+  }
+
   async function turnOff() {
     L.busy = "off";
     say("Turning off…");
     paint();
-    const r = await safe("local_ai_turn_off");
-    if (!r.ok) { L.busy = ""; say(r.message, true); return paint(); }
-    if (r.started) {
-      const j = await runJob(async () => ({ ok: true, job: (await safe("local_ai_job")).job.id }));  // the job turn_off started
-      const res = j && j.result;
-      say(res && !res.ok ? `Local AI is off, but removing it from Claude Code failed: ${res.error}` : "Local AI is off and removed from Claude Code.", res && !res.ok);
-    } else say(r.message);
+    const out = await turnOffCore();
     L.busy = "";
+    say(out.text, !out.ok);
     await load();
   }
 
@@ -175,6 +192,6 @@
     else if (act === "setup") CZ.localaiWizard.open();
   });
 
-  CZ.localai = { rows, reset, paint, load, say, safe, runJob, token, state: () => L.state, setState: (s) => { L.state = s; }, wiz: (w) => { if (w !== undefined) L.wiz = w; return L.wiz; },
+  CZ.localai = { rows, reset, paint, load, say, turnOffCore, safe, runJob, token, state: () => L.state, setState: (s) => { L.state = s; }, wiz: (w) => { if (w !== undefined) L.wiz = w; return L.wiz; },
     busy: (b) => { if (b !== undefined) L.busy = b; return L.busy; }, MODES, ENGINES, TASKS, wantsToken, tokenBlock };
 })();

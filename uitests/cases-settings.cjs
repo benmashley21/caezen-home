@@ -261,8 +261,8 @@ cases.push(
     await page.waitForSelector(".slai-ok");
     ok((await page.textContent(".slai-ok")).includes("Found Ollama"), "found");
     await page.click('[data-lai-act="next"]');
-    await page.waitForSelector('[data-lai-in="model-summarise"]');
-    await page.fill('[data-lai-in="model-summarise"]', "qwen3:8b");
+    await page.waitForSelector('[data-lai-in="msel-summarise"]');
+    await page.selectOption('[data-lai-in="msel-summarise"]', "qwen3:8b");
     await page.click('[data-lai-act="next"]');
     await page.waitForSelector('[data-lai-act="trial"]');
     await page.click('[data-lai-act="trial"]');
@@ -297,8 +297,8 @@ cases.push(
     ok((await page.textContent("#lai-warn")).includes("http://"), "http rule");
     await page.fill("#lai-url", "http://8.8.8.8:11434");
     await page.click('[data-lai-act="next"]');
-    await page.waitForSelector(".slai-msg.serr");
-    ok((await page.textContent(".slai-msg")).includes("https://"), "reason shown");
+    await page.waitForSelector("#lai-err-url");
+    ok((await page.textContent("#lai-err-url")).includes("https://"), "reason shown next to the field");
     same((await page.textContent("#lai-step-h")).trim(), "Where should the model run?", "still on the first step");
   } },
   { name: "local ai: Install Ollama is offered only when nothing is found, and runs only when pressed", async run({ page }) {
@@ -323,7 +323,7 @@ cases.push(
     await page.fill("#lai-pull", "qwen3:1.7b");
     await page.click('[data-lai-act="pull"]');
     await page.waitForFunction(() => document.body.textContent.includes("Downloaded qwen3:1.7b"));
-    await page.waitForFunction(() => [...document.querySelectorAll("#lai-installed option")].some((o) => o.value === "qwen3:1.7b"));
+    await page.waitForFunction(() => [...document.querySelectorAll('[data-lai-in="msel-summarise"] option')].some((o) => o.value === "qwen3:1.7b"));
   } },
   { name: "local ai: the token is sent once, cleared from the box and never shown again", async run({ page }) {
     await page.click("#gear");
@@ -353,6 +353,60 @@ cases.push(
     await page.click('[data-lai-act="turn-off"]');
     await page.waitForFunction(() => document.querySelector(".slai-status").textContent.includes("Local AI is off"));
     ok((await page.textContent("#lai-root .slai-dl")).includes("Off"), "mode off");
+  } },
+
+  { name: "local ai: Another computer with no address is blocked next to the field, as an alert", async run({ page }) {
+    await page.click("#gear");
+    await page.click('[data-lai-act="setup"]');
+    await page.check('input[name="lai-mode"][value="other"]');
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector("#lai-err-url");
+    same(await page.getAttribute("#lai-err-url", "role"), "alert", "role");
+    same(await page.evaluate(() => document.activeElement.id), "lai-url", "focus on the field");
+    same((await page.textContent("#lai-step-h")).trim(), "Where should the model run?", "stayed");
+  } },
+  { name: "local ai: a typed but unsaved token stops Next, and the token block is not shown twice", async run({ page }) {
+    await page.evaluate(() => window.CZ.localaiPreview.local_ai_save({ local_ai_mode: "other", local_ai_url: "http://10.0.0.2:11434" }));
+    await page.click("#gear");
+    await page.waitForSelector('[data-lai-token="section"]');
+    await page.click('[data-lai-act="setup"]');
+    same(await page.$$eval("[data-lai-token]", (e) => e.length), 1, "one token box while the wizard is open");
+    await page.fill('[data-lai-token="wizard"]', "invented-test-token");
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector("#lai-err-token");
+    same((await page.textContent("#lai-step-h")).trim(), "Where should the model run?", "stayed");
+  } },
+  { name: "local ai: in a variant window the section is read-only and says why", async run({ page }) {
+    await page.evaluate(() => { window.CAEZEN_SNAPSHOT.local_ai = { variant: true }; });
+    await page.click("#gear");
+    await page.waitForSelector("#lai-variant");
+    ok(await page.$eval('[data-lai-act="setup"]', (b) => b.disabled), "Set up disabled");
+  } },
+  { name: "local ai: Off in the wizard shows a failed unregister instead of hiding it", async run({ page }) {
+    await page.evaluate(() => { window.CAEZEN_SNAPSHOT.local_ai = { claudeMissing: true }; });
+    await page.click("#gear");
+    await page.click('[data-lai-act="setup"]');
+    await page.check('input[name="lai-mode"][value="off"]');
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector(".slai-msg.serr");
+    ok((await page.textContent(".slai-msg")).includes("claude not found"), "reason shown");
+    same((await page.textContent("#lai-step-h")).trim(), "Where should the model run?", "stayed on the step");
+  } },
+  { name: "local ai: a failed registration is Failed in the summary even after Skip; Next is off with no model to test", async run({ page }) {
+    await page.evaluate(() => { window.CAEZEN_SNAPSHOT.local_ai = { claudeMissing: true }; });
+    await page.click("#gear");
+    await page.click('[data-lai-act="setup"]');
+    await page.click('[data-lai-act="next"]');
+    await page.click('[data-lai-act="next"]');
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector('[data-lai-act="skip"]');
+    ok(await page.$eval('[data-lai-act="next"]', (b) => b.disabled), "Next disabled on the test step with no model");
+    await page.click('[data-lai-act="skip"]');
+    await page.click('[data-lai-act="register"]');
+    await page.waitForSelector(".slai-bad");
+    await page.click('[data-lai-act="skip"]');
+    await page.waitForSelector(".slai-sum");
+    ok((await page.textContent(".slai-sum")).includes("Failed: Claude Code could not be run"), "failed shown");
   } },
 );
 

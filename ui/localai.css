@@ -37,3 +37,5 @@
 .slai-msg { min-height: 1.2em; margin: 8px 0 0; font-size: 12.5px }
 .slai-nav { margin-top: 10px; flex-wrap: wrap }
 @media (max-width: 900px) { .slai-r { grid-template-columns: minmax(0, 1fr); gap: 0 } }
+.slai-wiz .shelp, .slai-count { color: var(--ink-2) }  /* the wizard sits on --hover, where --ink-3 is just under 4.5:1 in dark */
+.slai-wiz .serr { color: var(--red) }

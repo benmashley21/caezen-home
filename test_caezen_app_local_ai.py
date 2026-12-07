@@ -129,18 +129,21 @@ def test_the_address_is_shown_without_a_password_and_in_a_variant_window_it_cann
 # ----- reading touches nothing -----
 
 def test_state_runs_nothing_and_touches_no_network(made, monkeypatch):
-    made.local_ai_save({"local_ai_mode": "other", "local_ai_url": "http://nas.lan:11434"})  # a name: a lookup if it were done
+    save_settings(made.path, {"local_ai_mode": "other", "local_ai_url": "http://nas.lan:11434"})  # a name: a lookup if one were done
+    assert made.local_ai_state()["address"] == "http://nas.lan:11434"
+
     def boom(*a, **k):
         raise AssertionError("must not run")
-    monkeypatch.setattr(cfg.socket, "getaddrinfo", boom)
+    # the real lookup is bound as a default argument when these are defined, so patching socket would not reach it
+    monkeypatch.setattr(cfg.check_address, "__defaults__", (boom,))
+    monkeypatch.setattr(cfg.problem, "__defaults__", (boom,))
     monkeypatch.setattr(lai.subprocess, "run", boom)
     made._claude_run = boom
     state = made.local_ai_state()
     assert state["ok"] and state["registered"] is None and state["problem"] == "" and made.claude.calls == []
-    made.local_ai_save({"local_ai_mode": "other", "local_ai_url": "https://example.com"})
-    made.local_ai_save({"local_ai_url": ""})
+    save_settings(made.path, {"local_ai_mode": "other", "local_ai_url": ""})
     assert made.local_ai_state()["problem"] == "No address for the other computer has been set."
-    made.local_ai_save({"local_ai_mode": "off"})
+    save_settings(made.path, {"local_ai_mode": "off"})
     assert made.local_ai_state()["problem"] == ""
 
 
@@ -239,11 +242,11 @@ def test_pull_can_be_cancelled(made):
         point_at(made, server)
         started = made._lai_start
 
-        def cancelled_first(kind, work):  # cancel as soon as the job exists, before its first update
+        def cancelled_first(kind, work, outside=False):  # cancel as soon as the job exists, before its first update
             def held(job):
                 job["cancel"].set()
                 return work(job)
-            return started(kind, held)
+            return started(kind, held, outside)
         made._lai_start = cancelled_first
         made.local_ai_pull("qwen3:4b")
         job = finish(made)
@@ -369,3 +372,62 @@ def test_turn_off_while_busy_still_turns_the_mode_off_and_says_so(made):
 
 def test_job_before_any_is_none(made):
     assert made.local_ai_job() == {"ok": True, "job": None}
+
+
+# ----- review fixes -----
+
+def test_a_too_long_address_is_refused_not_silently_dropped(made):
+    long = "https://example.com/" + "a" * 490
+    r = made.local_ai_save({"local_ai_mode": "other", "local_ai_url": long})
+    assert not r["ok"] and "too long" in r["message"]
+    assert made.local_ai_state()["mode"] == "off"
+    assert not made.set_setting("local_ai_url", long)["ok"]
+
+
+def test_the_generic_save_path_checks_addresses_and_names_too(made):
+    assert not made.set_alert_settings({"local_ai_url": "http://8.8.8.8:11434"})["ok"]
+    assert made.local_ai_state()["url"] == ""
+    assert not made.set_alert_settings({"local_ai_model_draft": "bad name"})["ok"]
+    assert made.set_alert_settings({"local_ai_url": "http://192.168.1.5:11434"})["ok"]
+    assert made.local_ai_state()["url"] == "http://192.168.1.5:11434"
+
+
+def test_another_computer_needs_an_address(made):
+    r = made.local_ai_save({"local_ai_mode": "other"})
+    assert not r["ok"] and r["key"] == "local_ai_url"
+    assert made.local_ai_save({"local_ai_mode": "other", "local_ai_url": "  "})["ok"] is False
+    assert made.local_ai_save({"local_ai_mode": "other", "local_ai_url": "http://10.0.0.2:11434"})["ok"]
+    assert not made.local_ai_save({"local_ai_url": ""})["ok"]  # clearing it while in other mode
+
+
+def test_a_variant_window_cannot_change_anything_outside_the_settings_it_may_not_own(made, monkeypatch):
+    monkeypatch.setattr(lai.sys, "platform", "win32")
+    made._variant = "test"
+    made._lai_winget = lambda *a, **k: pytest.fail("winget must not run")
+    for r in (made.local_ai_set_token(SECRET), made.local_ai_clear_token(), made.local_ai_install_ollama(), made.local_ai_register(),
+              made.local_ai_unregister(), made.local_ai_pull("qwen3:4b"), made.local_ai_turn_off()):
+        assert not r["ok"] and r["message"] == lai.VARIANT_REASON
+    assert made.stored["token"] == "" and made.claude.calls == []
+    assert made.local_ai_state()["ok"]  # reading is fine
+
+
+def test_a_thread_that_cannot_start_ends_the_job_failed(made, monkeypatch):
+    def broken(*a, **k):
+        raise RuntimeError("can't start new thread")
+    monkeypatch.setattr(lai.threading, "Thread", broken)
+    assert made.local_ai_detect()["ok"]
+    job = made.local_ai_job()["job"]
+    assert job["state"] == "done" and not job["result"]["ok"]
+
+
+def test_a_failed_install_says_ollama_may_still_have_been_installed(made, monkeypatch):
+    monkeypatch.setattr(lai.sys, "platform", "win32")
+    made._lai_winget = lambda cmd, **kw: subprocess.CompletedProcess(cmd, 5, "", "")
+    made.local_ai_install_ollama()
+    assert "Check again" in finish(made)["result"]["error"]
+
+
+def test_the_state_tells_a_variant_window_why_it_is_read_only(made):
+    assert made.local_ai_state()["variant_reason"] == ""
+    made._variant = "test"
+    assert made.local_ai_state()["variant_reason"] == lai.VARIANT_REASON

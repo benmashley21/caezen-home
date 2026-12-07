@@ -12,7 +12,7 @@
       { size: "Embeddings (under 1 GB)", model: "nomic-embed-text", for: "searching your notes" }] };
   let job = null, seq = 0, found = null, installed = null;
 
-  const state = () => ({ ...S, windows: opts().windows !== false, models: { ...S.models }, address: S.url || (S.mode === "this" ? S.default_url : "") });
+  const state = () => ({ ...S, windows: opts().windows !== false, variant_reason: opts().variant ? "Set by the main Caezen Home window." : "", models: { ...S.models }, address: S.url || (S.mode === "this" ? S.default_url : "") });
   const start = (kind, result) => { seq += 1; job = { id: seq, kind, state: "done", progress: {}, result }; return { ok: true, message: "", job: seq }; };
   const here = () => (found === null ? opts().found !== false : found);
 
@@ -26,6 +26,7 @@
         if (k === "local_ai_url" && /^http:\/\/(?!(127\.|10\.|192\.168\.|100\.6|localhost))/.test(v.trim())) return { ok: false, key: k, message: "That address is not on this computer or a private network, so it must use https://." };
         if (k.startsWith("local_ai_model_") && v && !MODEL.test(v.trim())) return { ok: false, key: k, message: "A model name can use letters, digits and . : _ / - only (up to 100 characters), and starts with a letter or digit." };
       }
+      if ((values.local_ai_mode || S.mode) === "other" && !(("local_ai_url" in values ? values.local_ai_url : S.url) || "").trim()) return { ok: false, key: "local_ai_url", message: "Type the address of the other computer." };
       for (const [k, v] of Object.entries(values)) {
         const key = k.slice("local_ai_".length);
         if (key.startsWith("model_")) S.models[key.slice(6)] = v.trim(); else S[key] = v.trim();
@@ -47,7 +48,7 @@
     local_ai_check_registration: () => start("check_registration", { ok: true, registered: !!S.registered, current: !!S.registered, error: "" }),
     local_ai_register: () => (opts().claudeMissing ? start("register", { ok: false, changed: false, error: "Claude Code could not be run (claude not found)." }) : (S.registered = true, start("register", { ok: true, changed: true, error: "" }))),
     local_ai_unregister: () => (S.registered = false, start("unregister", { ok: true, changed: true, error: "" })),
-    local_ai_turn_off: () => { S.mode = "off"; PV.local_ai_unregister(); return { ok: true, started: true, message: "Local AI is off" }; },
+    local_ai_turn_off: () => { S.mode = "off"; if (opts().claudeMissing) start("unregister", { ok: false, changed: false, error: "Claude Code could not be run (claude not found)." }); else PV.local_ai_unregister(); return { ok: true, started: true, message: "Local AI is off" }; },
   };
   window.CZ.localaiPreview = PV;
 })();

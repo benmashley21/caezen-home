@@ -14,9 +14,13 @@
   let W = null;
 
   const fresh = (s) => ({ step: "where", mode: s.mode === "off" ? "this" : s.mode, engine: s.engine, url: s.url || "", models: { ...s.models },
-    detect: null, busy: "", msg: "", err: false, pull: { name: "", progress: null, note: "" }, trial: null, reg: null, did: {}, installNote: "", triedAuto: false });
+    detect: null, busy: "", msg: "", err: false, at: "", other: {}, engineTouched: false, offNote: "", pull: { name: "", progress: null, note: "" }, trial: null, reg: null, did: {}, installNote: "", triedAuto: false });
 
-  const say = (msg, err) => { W.msg = msg || ""; W.err = !!err; };
+  // at: which field an error is about ("url", "token", "model-<job>"); "" for the line under the step. A new error clears
+  // success lines left over from before.
+  const say = (msg, err, at) => { W.msg = msg || ""; W.err = !!err; W.at = err ? at || "" : ""; if (err) { W.pull.note = ""; W.installNote = ""; } };
+  const fieldErr = (name) => (W.err && W.at === name ? `<p class="shelp serr" id="lai-err-${name}" role="alert">${esc(W.msg)}</p>` : "");
+  const atFor = (key) => (key === "local_ai_url" ? "url" : key && key.startsWith("local_ai_model_") ? "model-" + key.slice(15) : "");
   const note = (t) => `<p class="shelp">${t}</p>`;
 
   // ----- the steps -----
@@ -24,9 +28,10 @@
   function whereBody() {
     const radio = (v, label, help) => `<label class="sopt slai-opt"><input type="radio" name="lai-mode" value="${v}" data-lai-in="mode"${W.mode === v ? " checked" : ""}> <span><b>${label}</b><br><span class="shelp">${help}</span></span></label>`;
     const other = W.mode === "other" ? `<div class="slai-other"><label for="lai-url">Address of the other computer</label>
-      <input id="lai-url" data-lai-in="url" type="text" spellcheck="false" autocomplete="off" placeholder="http://100.64.0.5:11434" value="${esc(W.url)}" aria-describedby="lai-warn">
+      <input id="lai-url" data-lai-in="url" type="text" spellcheck="false" autocomplete="off" placeholder="http://100.64.0.5:11434" value="${esc(W.url)}" aria-describedby="lai-warn"${W.err && W.at === "url" ? ' aria-invalid="true"' : ""}>
+      ${fieldErr("url")}
       <p class="slai-warn" id="lai-warn" role="note"><b>Ollama has no login.</b> Anyone who can reach that address can use the model, and your files are sent there to be read. Only point this at a computer on your own network, or on a private network such as Tailscale. Plain <code>http://</code> is accepted only for private addresses; anything else must start with <code>https://</code>.</p>
-      ${Z().tokenBlock("wizard")}</div>` : "";
+      ${Z().tokenBlock("wizard")}${fieldErr("token")}</div>` : "";
     return `<div class="sradios slai-radios" role="radiogroup" aria-label="Where the model runs">${radio("this", "This computer", "Free, private, and nothing leaves your machine. Needs a reasonably modern computer.")}
       ${radio("other", "Another computer", "A stronger machine of your own, such as one with a graphics card.")}
       ${radio("off", "Off", "Don't use a local model.")}</div>${other}`;
@@ -35,6 +40,7 @@
   function engineBody() {
     const radio = (v, label) => `<label class="sopt"><input type="radio" name="lai-engine" value="${v}" data-lai-in="engine"${W.engine === v ? " checked" : ""}> <span>${label}</span></label>`;
     const d = W.detect;
+    if (CZ.localai.state().mode === "off") return note("Local AI is off, so there is no server to look for. Go back to choose where it runs, or skip this step.");
     let found = "";
     if (W.busy === "detect") found = `<p class="shelp" role="status">Looking for the model server…</p>`;
     else if (W.busy === "install") found = `<p class="shelp" role="status">Installing Ollama. This can take a few minutes, and Windows may ask for permission…</p>`;
@@ -49,17 +55,24 @@
     return `<div class="sradios slai-radios" role="radiogroup" aria-label="Model server">${radio("ollama", "Ollama")}${radio("openai", "OpenAI-compatible server (LM Studio, llama.cpp, vLLM)")}</div>
       ${found}${W.installNote ? `<p class="shelp serr" role="alert">${esc(W.installNote)}</p>` : ""}${install}
       <p><button class="btn sm" type="button" data-lai-act="detect"${W.busy ? " disabled" : ""}>Check again</button></p>
-      ${Z().wantsToken(W.mode, W.engine) ? Z().tokenBlock("wizard") : ""}`;
+      ${Z().wantsToken(W.mode, W.engine) ? Z().tokenBlock("wizard") + fieldErr("token") : ""}`;
   }
 
   function modelsBody() {
     const installed = (W.detect && W.detect.models_installed) || [];
-    const list = `<datalist id="lai-installed">${installed.map((m) => `<option value="${esc(m)}"></option>`).join("")}</datalist>`;
     const head = W.busy === "detect" ? `<p class="shelp" role="status">Looking at the installed models…</p>`
       : installed.length ? note(`Installed on the server: ${esc(installed.join(", "))}.`) : note("No models found on the server yet. Download one below, or type the name of one you have.");
-    const pickers = Z().TASKS.map(([t, label]) => `<div class="slai-pick"><label for="lai-m-${t}">${label}</label>
-      <input id="lai-m-${t}" data-lai-in="model-${t}" list="lai-installed" type="text" spellcheck="false" autocomplete="off" placeholder="(none)" value="${esc(W.models[t] || "")}"></div>`).join("");
-    return `${head}${list}<div class="slai-picks">${pickers}</div>${pullBlock()}`;
+    const pickers = Z().TASKS.map(([t, label]) => {
+      const cur = W.models[t] || "";
+      const other = W.other[t] || (cur && !installed.includes(cur));
+      const opts = [`<option value=""${!cur && !other ? " selected" : ""}>(none)</option>`,
+        ...installed.map((m) => `<option value="${esc(m)}"${cur === m && !other ? " selected" : ""}>${esc(m)}</option>`),
+        `<option value="__other"${other ? " selected" : ""}>Other name…</option>`].join("");
+      return `<div class="slai-pick"><label for="lai-m-${t}">${label}</label><select id="lai-m-${t}" data-lai-in="msel-${t}">${opts}</select>
+        ${other ? `<input id="lai-mt-${t}" data-lai-in="model-${t}" type="text" spellcheck="false" autocomplete="off" aria-label="${label}: model name" placeholder="model name" value="${esc(cur)}"${W.err && W.at === "model-" + t ? ' aria-invalid="true"' : ""}>` : ""}
+        ${fieldErr("model-" + t)}</div>`;
+    }).join("");
+    return `${head}<div class="slai-picks">${pickers}</div>${pullBlock()}`;
   }
 
   function pullBlock() {
@@ -71,7 +84,7 @@
     return `<div class="slai-pull"><h5>Download a model</h5>${note("Examples by rough size. Edit the name or type any model Ollama offers. Big downloads take a while.")}
       <ul class="slai-ex">${examples}</ul>
       <div class="slai-line"><label for="lai-pull">Model to download</label><input id="lai-pull" data-lai-in="pull" type="text" spellcheck="false" autocomplete="off" value="${esc(p.name)}"${running ? " disabled" : ""}>
-      <button class="btn sm" type="button" data-lai-act="pull"${W.busy ? " disabled" : ""}>Download</button></div>${bar}${p.note ? `<p class="shelp ${p.noteErr ? "serr" : ""}" role="status">${esc(p.note)}</p>` : ""}</div>`;
+      <button class="btn sm" type="button" data-lai-act="pull"${W.busy ? " disabled" : ""}>Download</button></div>${bar}${p.note ? `<p class="shelp ${p.noteErr ? "serr" : ""}" role="${p.noteErr ? "alert" : "status"}">${esc(p.note)}</p>` : ""}</div>`;
   }
   const pct = (g) => (g && g.total ? Math.min(100, Math.round((g.completed / g.total) * 100)) : 0);
   const progressText = (g) => (g ? `${g.status || "working"}${g.total ? `, ${pct(g)}%` : ""}` : "starting…");
@@ -99,10 +112,12 @@
   function summaryBody() {
     const s = CZ.localai.state();
     const did = (k, text, skipText) => `<li><b>${k}:</b> ${W.did[k] === "skipped" || !W.did[k] ? esc(skipText || "Skipped") : esc(text)}</li>`;
+    const testLine = () => (W.trial ? `<li><b>Test:</b> ${W.trial.ok ? `Worked, ${W.trial.tokens_per_second} tokens per second` : "Failed: " + esc(W.trial.error || "no reason given")}</li>` : did("Test", ""));
+    const regLine = () => (W.reg ? `<li><b>Registered:</b> ${W.reg.ok ? "Registered with Claude Code" : "Failed: " + esc(W.reg.error || "no reason given")}</li>` : did("Registered", ""));
     const names = Z().TASKS.filter(([t]) => W.models[t]).map(([t, l]) => `${l} ${W.models[t]}`).join("; ");
     return `<ul class="slai-sum">
-      ${did("Where", `${Z().MODES[W.mode]}${W.mode === "other" ? " at " + (s.address || W.url) : ""}`)}
-      ${W.mode === "off" ? "" : did("Server", W.detect && W.detect.reachable ? `${Z().ENGINES[W.engine]} found` : `${Z().ENGINES[W.engine]} chosen, but nothing answered yet`) + did("Models", names || "None chosen") + did("Test", W.trial && W.trial.ok ? `Worked, ${W.trial.tokens_per_second} tokens per second` : "Did not pass") + did("Registered", W.reg && W.reg.ok ? "Registered with Claude Code" : "Not registered")}</ul>
+      ${did("Where", W.mode === "off" ? W.offNote || "Off" : `${Z().MODES[W.mode]}${W.mode === "other" ? " at " + (s.address || W.url) : ""}`)}
+      ${W.mode === "off" ? "" : did("Server", W.detect && W.detect.reachable ? `${Z().ENGINES[W.engine]} found` : `${Z().ENGINES[W.engine]} chosen, but nothing answered yet`) + did("Models", names || "None chosen") + testLine() + regLine()}</ul>
       ${W.mode === "off" ? "" : note("Anything skipped can be done later with Run setup again.")}`;
   }
 
@@ -113,12 +128,13 @@
     const i = STEPS.indexOf(W.step);
     const last = W.step === "summary";
     const b = !!W.busy && W.busy !== "pull";
+    const stuck = W.step === "test" && !chatTasks().length;  // nothing to test: Skip, or go back and choose a model
     const nav = `<div class="sbtns slai-nav">${i > 0 && !last ? `<button class="btn sm" type="button" data-lai-act="back"${b ? " disabled" : ""}>Back</button>` : ""}
-      ${!last ? `<button class="btn sm" type="button" data-lai-act="skip"${b ? " disabled" : ""}>Skip</button><button class="btn sm primary" type="button" data-lai-act="next"${b ? " disabled" : ""}>${W.step === "register" ? "Finish" : "Next"}</button>` : `<button class="btn sm primary" type="button" data-lai-act="done">Done</button>`}
+      ${!last ? `<button class="btn sm" type="button" data-lai-act="skip"${b ? " disabled" : ""}>Skip</button><button class="btn sm primary" type="button" data-lai-act="next"${b || stuck ? " disabled" : ""}>${W.step === "register" ? "Finish" : "Next"}</button>` : `<button class="btn sm primary" type="button" data-lai-act="done">Done</button>`}
       ${!last ? `<button class="btn sm" type="button" data-lai-act="close">Close setup</button>` : ""}</div>`;
     return `<section class="slai-wiz" aria-labelledby="lai-step-h"><p class="slai-count">${last ? "Summary" : `Step ${i + 1} of ${STEPS.length - 1}`}</p>
       <h4 id="lai-step-h" tabindex="-1">${TITLES[W.step]}</h4>${BODY[W.step]()}
-      <p class="slai-msg${W.err ? " serr" : ""}" role="status" aria-live="polite">${esc(W.msg)}</p>${nav}</section>`;
+      <p class="slai-msg${W.err ? " serr" : ""}" role="${W.err ? "alert" : "status"}">${W.at ? "" : esc(W.msg)}</p>${nav}</section>`;
   }
 
   // ----- moving between steps -----
@@ -129,28 +145,38 @@
     Z().paint();
     const h = $("lai-step-h");
     if (h) h.focus({ preventScroll: true });
-    if (step === "engine" && !W.triedAuto) { W.triedAuto = true; autodetect(); }
-    if (step === "models" && !W.detect) detect();
+    const off = Z().state().mode === "off";  // nothing to look for, and no setting for the look to change
+    if (step === "engine" && !W.triedAuto && !off) { W.triedAuto = true; autodetect(); }
+    if (step === "models" && !W.detect && !off) detect();
     if (step === "test" && !W.trialTask) W.trialTask = (chatTasks()[0] || [""])[0];
   }
   const after = (step) => STEPS[Math.min(STEPS.indexOf(step) + 1, STEPS.length - 1)];
 
   async function save(values) {
     const r = await Z().safe("local_ai_save", values);
-    if (r.ok) Z().setState(r); else say(r.message, true);
+    if (r.ok) Z().setState(r); else say(r.message, true, atFor(r.key));
     return r.ok;
   }
 
   async function next() {
     const step = W.step;
+    const typed = document.querySelector(".slai-wiz [data-lai-token]");
+    if (typed && typed.value.trim()) { say("You've typed a token but not saved it. Press Save token, or empty the box.", true, "token"); Z().paint(); return; }
+    if (step === "where" && W.mode === "other" && !W.url.trim()) {
+      say("Type the address of the other computer.", true, "url"); Z().paint();
+      const i = $("lai-url"); if (i) i.focus({ preventScroll: true });
+      return;
+    }
     W.busy = "save"; Z().paint();
     let ok = true;
     if (step === "where") {
       if (W.mode === "off") {
-        const r = await Z().safe("local_ai_turn_off");
-        ok = r.ok;
-        if (r.ok) W.did.Where = "set"; else say(r.message, true);
-        if (ok) { W.busy = ""; return go("summary"); }
+        const out = await Z().turnOffCore();
+        W.busy = "";
+        if (!out.ok) { say(out.text, true); return Z().paint(); }
+        W.did.Where = "set"; W.offNote = out.text;
+        await Z().load();
+        return go("summary");
       } else {
         ok = await save({ local_ai_mode: W.mode, local_ai_url: W.mode === "other" ? W.url : "", local_ai_engine: W.engine });
         if (ok) { W.did.Where = "set"; W.detect = null; W.triedAuto = false; }
@@ -187,11 +213,13 @@
   async function autodetect() {
     const first = W.engine;
     let d = await detect();
-    if (d && !d.reachable && (W.mode === "this" || W.mode === "other")) {
+    if (W.engineTouched || !d) return;  // the user chose an engine meanwhile: theirs stands
+    if (!d.reachable) {
       const other = first === "ollama" ? "openai" : "ollama";
       if (await save({ local_ai_engine: other })) {
         W.engine = other;
         d = await detect();
+        if (W.engineTouched) return;
         if (!(d && d.reachable)) { W.engine = first; await save({ local_ai_engine: first }); await detect(); }
       }
     }
@@ -203,7 +231,12 @@
     const j = await Z().runJob(() => Z().safe("local_ai_install_ollama"));
     W.busy = "";
     if (!j) return;
-    if (j.result && j.result.ok) { Z().paint(); return detect(); }
+    if (j.result && j.result.ok) {
+      Z().paint();
+      const d = await detect();
+      if (d && !d.reachable) { W.installNote = "The installer finished, but Ollama may still be starting. Wait a moment, then press Check again."; Z().paint(); }
+      return;
+    }
     W.installNote = (j.result && (j.result.error || j.result.message)) || "The install did not finish.";
     Z().paint();
   }
@@ -227,7 +260,7 @@
 
   async function trial() {
     W.busy = "trial"; W.trial = null; Z().paint();
-    await save(Object.fromEntries(Z().TASKS.map(([t]) => ["local_ai_model_" + t, W.models[t] || ""])));
+    if (!(await save(Object.fromEntries(Z().TASKS.map(([t]) => ["local_ai_model_" + t, W.models[t] || ""]))))) { W.busy = ""; return Z().paint(); }
     const j = await Z().runJob(() => Z().safe("local_ai_trial", W.trialTask));
     W.busy = "";
     if (j) W.trial = j.result || { ok: false, error: "No answer." };
@@ -247,7 +280,7 @@
 
   function open() {
     const s = Z().state();
-    if (!s) return;
+    if (!s || s.variant_reason) return;
     W = fresh(s);
     Z().wiz(W);
     go("where");
@@ -281,10 +314,15 @@
   $("main").addEventListener("change", (e) => {
     const k = e.target.dataset && e.target.dataset.laiIn;
     if (!W || !k) return;
-    if (k === "mode") { W.mode = e.target.value; W.detect = null; W.triedAuto = false; Z().paint(); }
-    else if (k === "engine") { W.engine = e.target.value; save({ local_ai_engine: W.engine }).then(() => detect()); }
+    if (k === "mode") { W.mode = e.target.value; W.detect = null; W.triedAuto = false; say(""); Z().paint(); }
+    else if (k === "engine") { W.engine = e.target.value; W.engineTouched = true; save({ local_ai_engine: W.engine }).then(() => detect()); }
+    else if (k.startsWith("msel-")) {
+      const t = k.slice(5);
+      if (e.target.value === "__other") { W.other[t] = true; Z().paint(); const i = $("lai-mt-" + t); if (i) i.focus({ preventScroll: true }); }
+      else { W.other[t] = false; W.models[t] = e.target.value; Z().paint(); }
+    }
     else if (k === "trial-task") W.trialTask = e.target.value;
   });
 
-  CZ.localaiWizard = { open, html, painted: () => { if (W && W.step === "test" && W.trial && W.trial.ok && $("lai-sample")) $("lai-sample").textContent = W.trial.reply; } };
+  CZ.localaiWizard = { open, html, note: (msg, err, at) => { if (W) say(msg, err, at); }, painted: () => { if (W && W.step === "test" && W.trial && W.trial.ok && $("lai-sample")) $("lai-sample").textContent = W.trial.reply; } };
 })();

@@ -18,7 +18,7 @@ import caezen_local_config as cfg
 import caezen_local_manage as manage
 import caezen_local_register as register
 from caezen_local_engine import EngineError
-from caezen_settings import check, clean_model, clean_url, entry
+from caezen_settings import LOCAL_AI_TEXT, VARIANT_REASON, check, clean_model
 
 log = logging.getLogger("caezen_app")
 
@@ -70,24 +70,35 @@ class LocalAiActions:
                 "address": cfg.display_url(config.base_url), "default_url": cfg.DEFAULT_URLS[config.engine],
                 "models": {t: config.model(t) for t in cfg.TASKS}, "problem": why,
                 "registered": self._lai_registered, "token_saved": bool(cfg.get_token()),
-                "windows": sys.platform == "win32", "install_link": OLLAMA_LINK, "suggestions": SUGGESTIONS}
+                "variant_reason": VARIANT_REASON if self._variant else "", "windows": sys.platform == "win32", "install_link": OLLAMA_LINK, "suggestions": SUGGESTIONS}
 
     def local_ai_save(self, values) -> dict:
-        """Saves some of the Local AI settings together: all are checked first, and none is saved if one is refused."""
+        """Saves some of the Local AI settings together: all are checked first, and none is saved if one is refused.
+        What comes back is compared with what was asked, so a value that was silently not stored is a failure."""
         if not isinstance(values, dict) or not values:
             return _fail("Nothing to save.")
         changes = {}
         for key, value in values.items():
             if key not in KEYS:
                 return _fail("That setting doesn't exist.")
-            reason = check(key, value)
-            if reason:
-                return _fail(reason, key=key)
-            kind = entry(key)["type"]
-            changes[key] = clean_url(value)[0] if kind == "url" else clean_model(value)[0] if kind == "model" else value
+            if key in LOCAL_AI_TEXT:  # the save checks these (once): an address against check_address, a name against its pattern
+                if not isinstance(value, str):
+                    return _fail("Type some text.", key=key)
+                value = value.strip()
+            else:
+                reason = check(key, value)
+                if reason:
+                    return _fail(reason, key=key)
+            changes[key] = value
+        now = self._lai_config()
+        mode, url = changes.get("local_ai_mode", now.mode), changes.get("local_ai_url", now.url)
+        if mode == "other" and not url.strip():
+            return _fail("Type the address of the other computer.", key="local_ai_url")
         saved = self._guarded(self._save_alert_settings, changes)
         if not saved["ok"]:
-            return _fail(saved["message"])
+            return _fail(saved["message"], key=saved.get("key", ""))
+        if any(saved["settings"].get(k) != v for k, v in changes.items()):
+            return _fail("Some of that could not be saved.")
         state = self._run(self._lai_state)
         state["message"] = "Saved"
         return state
@@ -95,6 +106,8 @@ class LocalAiActions:
     # ----- the access token -----
 
     def local_ai_set_token(self, token) -> dict:
+        if self._variant:
+            return _fail(VARIANT_REASON)
         if not isinstance(token, str) or not token.strip():
             return _fail("Type the token first.")
         if len(token) > TOKEN_MAX:
@@ -107,6 +120,8 @@ class LocalAiActions:
         return {"ok": True, "message": "A token is saved", "token_saved": True}
 
     def local_ai_clear_token(self) -> dict:
+        if self._variant:
+            return _fail(VARIANT_REASON)
         try:
             cfg.set_token("")
         except Exception:
@@ -133,7 +148,11 @@ class LocalAiActions:
             job["cancel"].set()
         return {"ok": True, "message": "Cancelling"}
 
-    def _lai_start(self, kind: str, work) -> dict:
+    def _lai_start(self, kind: str, work, outside=False) -> dict:
+        """outside: the step changes something beyond Caezen Home's own settings (installs, downloads, Claude Code's
+        configuration), so a --variant window refuses it, as it does the settings the main window owns."""
+        if outside and self._variant:
+            return _fail(VARIANT_REASON)
         with self._lai_lock:
             if self._lai_job is not None and self._lai_job["state"] == "running":
                 return _fail("Another Local AI step is still running. Wait for it to finish.")
@@ -141,8 +160,13 @@ class LocalAiActions:
             job = {"id": self._lai_seq, "kind": kind, "state": "running", "progress": {}, "result": None,
                    "cancel": threading.Event()}
             self._lai_job = job
-        self._lai_thread = threading.Thread(target=self._lai_finish, args=(job, work), daemon=True)
-        self._lai_thread.start()
+        try:
+            self._lai_thread = threading.Thread(target=self._lai_finish, args=(job, work), daemon=True)
+            self._lai_thread.start()
+        except RuntimeError:  # no thread could be started: the job ends at once, failed
+            log.exception("could not start local AI step %s", kind)
+            with self._lai_lock:
+                job["result"], job["state"] = {"ok": False, "error": "Couldn't start that step."}, "done"
         return {"ok": True, "message": "", "job": job["id"]}
 
     def _lai_finish(self, job: dict, work) -> None:
@@ -163,7 +187,7 @@ class LocalAiActions:
         """Installs Ollama with winget. Only ever called by the button; the argument list is fixed."""
         if sys.platform != "win32":
             return _fail(f"Installing from here works on Windows only. Download Ollama from {OLLAMA_LINK}.")
-        return self._lai_start("install", self._lai_install)
+        return self._lai_start("install", self._lai_install, True)
 
     def _lai_install(self, job: dict) -> dict:
         try:
@@ -177,7 +201,7 @@ class LocalAiActions:
             return {"ok": False, "error": f"The install could not start ({err})."}
         if done.returncode != 0:
             tail = (done.stderr or done.stdout or "").strip()[-200:]
-            return {"ok": False, "error": "The install did not finish" + (f": {tail}" if tail else ".")}
+            return {"ok": False, "error": "The installer reported a problem" + (f" ({tail})" if tail else "") + ". Ollama may still have been installed: press Check again."}
         return {"ok": True, "error": ""}
 
     def local_ai_pull(self, model) -> dict:
@@ -193,7 +217,7 @@ class LocalAiActions:
                 if job["cancel"].is_set():
                     raise _Cancelled("The download was cancelled.")
             return {**manage.pull_model(self._lai_config(), name, progress), "model": name}
-        return self._lai_start("pull", work)
+        return self._lai_start("pull", work, True)
 
     def local_ai_trial(self, task) -> dict:
         if task not in cfg.TASKS or task == "search":
@@ -209,10 +233,10 @@ class LocalAiActions:
         return self._lai_start("check_registration", lambda job: self._lai_remember(register.status(run=self._claude_run)))
 
     def local_ai_register(self) -> dict:
-        return self._lai_start("register", lambda job: self._lai_remember(register.register(run=self._claude_run), True))
+        return self._lai_start("register", lambda job: self._lai_remember(register.register(run=self._claude_run), True), True)
 
     def local_ai_unregister(self) -> dict:
-        return self._lai_start("unregister", lambda job: self._lai_remember(register.unregister(run=self._claude_run), False))
+        return self._lai_start("unregister", lambda job: self._lai_remember(register.unregister(run=self._claude_run), False), True)
 
     def _lai_remember(self, result: dict, now=None) -> dict:
         """Keeps what is known about the registration (now: True or False after a change that worked; None after a

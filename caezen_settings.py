@@ -153,6 +153,8 @@ SETTINGS += [  # Local AI: caezen_local_config reads these same keys; the sectio
 
 _BY_KEY = {e["key"]: e for e in SETTINGS}
 STORED = [e for e in SETTINGS if e["type"] in ("bool", "choice", "folder", "url", "model")]  # what settings.json holds
+URL_MAX = 500
+LOCAL_AI_TEXT = frozenset(e["key"] for e in SETTINGS if e["type"] in ("url", "model"))  # saved only after clean_url / clean_model
 MODEL_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}")  # a model name as Ollama and LM Studio write them
 DEFAULT_SETTINGS = {e["key"]: e["default"] for e in STORED}
 REOPEN_MODES = tuple(v for v, _ in _BY_KEY["reopen_mode"]["choices"])  # reopen chats on start: do it, ask first, or leave them
@@ -203,6 +205,8 @@ def clean_url(value, resolve=None):
     text = value.strip()
     if not text:
         return "", ""
+    if len(text) > URL_MAX:
+        return "", f"That address is too long (the limit is {URL_MAX} characters)."
     ok, reason = check_address(text) if resolve is None else check_address(text, resolve)
     return (text, "") if ok else ("", reason)
 
@@ -217,7 +221,7 @@ def valid(e, value) -> bool:
     if e["type"] == "model":
         return isinstance(value, str) and (value == "" or MODEL_NAME.fullmatch(value) is not None)
     if e["type"] == "url":
-        return isinstance(value, str) and len(value) <= 500  # clean_url, on the way in, is the real check; use checks again
+        return isinstance(value, str) and len(value) <= URL_MAX  # clean_url, on the way in, is the real check; use checks again
     if e["type"] == "choice":
         return isinstance(value, str) and value in choice_values(e)
     return False

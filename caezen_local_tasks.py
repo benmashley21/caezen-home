@@ -183,6 +183,7 @@ SUMMARY_SYSTEM = ("You summarise text for another AI assistant that will not rea
 
 def summarise(rt: Runtime, paths, focus: str = "") -> str:
     files, notes = rt.guard.expand(paths)
+    cut = False
     pieces = []
     for f in files:
         parts = chunk_text(rt.read(f))
@@ -212,11 +213,12 @@ def summarise(rt: Runtime, paths, focus: str = "") -> str:
         out = ask("These are summaries of parts of one text. Combine them into one summary of at most 250 words.\n\n"
                   + joined[:CHUNK_CHARS])
         if len(joined) > CHUNK_CHARS:
-            notes.append("the summary of summaries was cut")
+            cut = True
     out = out.strip()
     if not out:
         raise TaskError("the model returned nothing.")
-    return out + (f"\n({'; '.join(notes)})" if notes else "")
+    return (out + ("\n(the summary of summaries was cut)" if cut else "")
+            + (f"\n(skipped: {'; '.join(notes)})" if notes else ""))
 
 
 # ---- extract

@@ -43,12 +43,15 @@ def status(run=subprocess.run, python=None, script=None, claude=None) -> dict:
 
 
 def _command_of(output: str) -> list:
-    """The command line shown by `claude mcp get` (its "Command:" and "Args:" lines), or [] when not found."""
+    """[python, script] from `claude mcp get` (its "Command:" and "Args:" lines), or [] when not found. This server is
+    always registered as one program with one argument, so the whole Args line is that argument: splitting it on
+    spaces would break a path with spaces in it."""
     command = re.search(r"^\s*Command:\s*(.+)$", output, re.M)
     args = re.search(r"^\s*Args:\s*(.*)$", output, re.M)
     if not command:
         return []
-    return [command.group(1).strip(), *((args.group(1).split()) if args else [])]
+    arg = args.group(1).strip().strip('"') if args else ""
+    return [command.group(1).strip().strip('"'), *([arg] if arg else [])]
 
 
 def register(run=subprocess.run, python=None, script=None, claude=None) -> dict:
@@ -70,10 +73,13 @@ def register(run=subprocess.run, python=None, script=None, claude=None) -> dict:
         error = (done.stderr or done.stdout or "claude mcp add failed").strip()[:200]
         if now["registered"]:  # the old registration was removed first: put it back
             try:
-                back = old and _claude(["add", "--scope", "user", SERVER_NAME, "--", *old], run, claude).returncode == 0
+                back = bool(old) and _claude(["add", "--scope", "user", SERVER_NAME, "--", *old], run, claude).returncode == 0
+                if back:  # say so only when claude confirms the registration is there again
+                    check = _claude(["get", SERVER_NAME], run, claude)
+                    back = check.returncode == 0 and all(part in (check.stdout or "") for part in old)
             except (OSError, subprocess.SubprocessError):
                 back = False
-            error += " The earlier registration was restored." if back else " The earlier registration could not be restored; run --register again."
+            error += " The earlier registration was restored." if back else " Could not restore the previous registration; run --register again."
         return {"ok": False, "changed": False, "error": error}
     return {"ok": True, "changed": True, "error": ""}
 

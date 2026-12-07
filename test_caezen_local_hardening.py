@@ -218,6 +218,15 @@ def test_summarise_says_when_the_summary_of_summaries_was_cut(env, monkeypatch):
     assert "summary of summaries was cut" in out
 
 
+def test_summarise_labels_guard_notes_as_skipped(env):
+    root, data = env
+    (root / "a.log").write_text("fine")
+    (root / "b.pem").write_text("nope")
+    with FakeEngine(replies=["sum"]) as fake:
+        out = tasks.summarise(runtime(fake, [root], data), str(root / "*.*"))
+    assert out.startswith("sum") and "\n(skipped: " in out and "secrets" in out
+
+
 def test_old_saved_classify_results_are_pruned(env):
     root, data = env
     folder = data / "local-ai" / "results"
@@ -258,7 +267,7 @@ def test_failed_reregister_restores_the_earlier_one():
     before = list(claude.servers["local-llm"])
     claude.fail_add = 1
     result = register.register(script="C:/new/caezen_local_server.py", **kw)
-    assert not result["ok"] and "restored" in result["error"] and "not be restored" not in result["error"]
+    assert not result["ok"] and "was restored" in result["error"] and "Could not restore" not in result["error"]
     assert claude.servers["local-llm"] == before
 
 
@@ -268,4 +277,30 @@ def test_failed_reregister_says_so_when_it_cannot_restore():
     register.register(script="C:/old/caezen_local_server.py", **kw)
     claude.fail_add = 2
     result = register.register(script="C:/new/caezen_local_server.py", **kw)
-    assert not result["ok"] and "could not be restored" in result["error"]
+    assert not result["ok"] and "Could not restore the previous registration" in result["error"]
+
+
+def test_restore_keeps_paths_with_spaces_whole():
+    claude = FakeClaude()
+    old_python, old_script = "C:/Program Files/My Py/python.exe", "C:/Users/Some One/My App/caezen_local_server.py"
+    register.register(run=claude, python=old_python, script=old_script, claude="claude")
+    before = list(claude.servers["local-llm"])
+    assert before == [str(Path(old_python)), old_script]
+    claude.fail_add = 1
+    result = register.register(run=claude, python="C:/New Dir/python.exe", script="C:/New Dir/caezen_local_server.py", claude="claude")
+    assert "was restored" in result["error"] and claude.servers["local-llm"] == before
+
+
+def test_restored_is_only_claimed_when_get_confirms_it():
+    class Forgetful(FakeClaude):
+        def __call__(self, cmd, **kw):
+            if self.fail_add == 0 and getattr(self, "armed", False) and cmd[2] == "add" and "Old Dir" in " ".join(cmd):  # the restoring add "succeeds" but does not stick
+                self.calls.append(list(cmd))
+                return subprocess.CompletedProcess(cmd, 0, "", "")
+            return super().__call__(cmd, **kw)
+
+    claude = Forgetful()
+    register.register(run=claude, python="C:/py/python.exe", script="C:/Old Dir/caezen_local_server.py", claude="claude")
+    claude.armed, claude.fail_add = True, 1
+    result = register.register(run=claude, python="C:/py/python.exe", script="C:/new/caezen_local_server.py", claude="claude")
+    assert "Could not restore the previous registration" in result["error"]

@@ -55,3 +55,10 @@ def weighted_value(model: str, inp: int, out: int, cache_write: int, cache_read:
     """Tokens weighted by API price: sum of tokens x USD per 1M tokens, divided by a million. USD-equivalent."""
     prices, _ = price_for(model)
     return (inp * prices["in"] + out * prices["out"] + cache_write * prices["cw"] + cache_read * prices["cr"]) / 1_000_000
+
+
+def cheapest_row() -> tuple:
+    """(row name, prices) of the row with the lowest list price per token (input plus output). The local AI savings
+    estimate uses it, so it never over-claims: the work is priced at the least a Claude model could have charged."""
+    name = min(PRICES, key=lambda n: PRICES[n]["in"] + PRICES[n]["out"])
+    return name, PRICES[name]

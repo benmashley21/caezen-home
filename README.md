@@ -142,6 +142,14 @@ registration. If the server wants an access token, type it into the token box (i
 straight to Windows Credential Manager and the page is only ever told whether one is saved. Opening Settings never
 contacts a server or runs `claude`; only the wizard's buttons do.
 
+**Where you see it.** The **Agents** page has a **Local (free)** row under the model ladder: whether Local AI is on,
+the engine and address, the model for each job and whether it is registered with Claude Code (it shows "not checked"
+until you check it in Settings; opening the page never runs `claude`). It is not a Claude subagent: Claude decides
+when to hand work to it. The usage popover has a small **Local AI (free)** meter for the window you are looking at:
+how many local calls ran, the tokens handled locally, and an estimated saving. The estimate prices those tokens at the
+cheapest Claude model's list price, so it is deliberately low and is a guide, not a bill. The meter is hidden when
+Local AI is off and nothing was ever logged. Both only read what is already on disk.
+
 **Engines.** Ollama, or anything that speaks the OpenAI API (LM Studio, llama.cpp server, vLLM). The address is what
 matters: Ollama listens on port 11434 and LM Studio on 1234 by default.
 

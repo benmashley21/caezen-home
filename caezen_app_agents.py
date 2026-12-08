@@ -6,6 +6,7 @@ plain message, so the page never sees a raised error. Uses Api's _run, _current 
 import os
 from pathlib import Path
 
+import caezen_local_config as cfg
 from caezen_agents import (
     agent_file_path, agent_folders, collect, count_project_agents, global_dir, project_agent_cards, scan_agents,
 )
@@ -29,7 +30,14 @@ class AgentActions:
 
     def _get_agents(self) -> dict:
         projects, _ = self._current()
-        return {"ok": True, "message": "", **collect(self._agent_home(), projects)}
+        return {"ok": True, "message": "", **collect(self._agent_home(), projects), "local": self._local_tier()}
+
+    def _local_tier(self) -> dict:
+        """The Local (free) row: the last known Local AI state. registered is None until the user checked it in
+        Settings, and nothing here runs `claude` or touches the network."""
+        config = self._lai_config()
+        return {"mode": config.mode, "engine": config.engine, "address": cfg.display_url(config.base_url),
+                "models": {t: config.model(t) for t in cfg.TASKS}, "registered": self._lai_registered}
 
     def _project_agents(self, key: str) -> dict:
         project = self._project(key)

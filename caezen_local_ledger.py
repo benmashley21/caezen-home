@@ -78,3 +78,24 @@ def totals(days: int = 7, data_dir=None, now=None) -> dict:
 
 def weekly_totals(data_dir=None, now=None) -> dict:
     return totals(7, data_dir, now)
+
+
+def window_totals(start_ms: int, end_ms: int, data_dir=None, rows=None) -> dict:
+    """Successful calls and tokens with start_ms <= time <= end_ms (epoch ms), plus `any` (the ledger has a line at
+    all). `rows` lets a caller that caches read_lines() pass them in. Old lines without token fields count as zero."""
+    rows = read_lines(data_dir) if rows is None else rows
+    result = {"any": bool(rows), "calls": 0, "input_tokens": 0, "output_tokens": 0}
+    for row in rows:
+        try:
+            when = datetime.strptime(row["t"], "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp() * 1000
+        except (KeyError, ValueError, TypeError):
+            continue
+        if not start_ms <= when <= end_ms or not row.get("ok"):
+            continue
+        result["calls"] += 1
+        for key, field in (("input_tokens", "in"), ("output_tokens", "out")):
+            try:
+                result[key] += max(0, int(row.get(field) or 0))
+            except (TypeError, ValueError):
+                pass
+    return result

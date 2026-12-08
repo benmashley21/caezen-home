@@ -198,25 +198,28 @@ def test_detect_reports_nothing_found_without_raising(made):
     assert not status["reachable"] and status["reason"]
 
 
+def first_row(api):
+    """Runs the test of every chosen job and returns the first job's row."""
+    assert api.local_ai_test_all()["ok"]
+    return finish(api)["result"]["rows"][0]
+
+
 def test_trial_run_reports_speed_and_a_sample(made):
     with FakeEngine(replies=lambda s, u, j: "<b>I am working</b>") as server:
         point_at(made, server, {"local_ai_model_summarise": "small:latest"})
-        assert made.local_ai_trial("summarise")["ok"]
-        job = finish(made)
-    r = job["result"]
-    assert r["ok"] and r["reply"] == "<b>I am working</b>" and r["output_tokens"] == 7 and r["tokens_per_second"] >= 0
+        r = first_row(made)
+    assert r["ok"] and r["reply"] == "<b>I am working</b>" and r["output_tokens"] == 7 and "advice" in r and r["task"] == "summarise"
 
 
 def test_trial_run_failures(made):
-    assert not made.local_ai_trial("search")["ok"] and not made.local_ai_trial("nonsense")["ok"]
     made.local_ai_save({"local_ai_mode": "this"})
-    made.local_ai_trial("summarise")
-    assert finish(made)["result"]["error"] == "No model is chosen for this job."
+    made.local_ai_test_all()
+    assert finish(made)["result"]["error"] == "No model is chosen yet."
     with FakeEngine() as server:
         server.fail_with = (500, {"error": "boom"})
         point_at(made, server, {"local_ai_model_summarise": "small:latest"})
-        made.local_ai_trial("summarise")
-        assert not finish(made)["result"]["ok"]
+        r = first_row(made)
+        assert not r["ok"] and r["error"] and r["verdict"] is None and r["advice"] == []
 
 
 def test_pull_reports_progress_and_finishes(made):

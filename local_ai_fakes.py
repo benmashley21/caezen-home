@@ -28,6 +28,7 @@ class FakeEngine(ThreadingHTTPServer):
                            {"status": "success"}]
         self.sizes = {}  # model name -> file size in bytes, reported by /api/tags
         self.ps_models = []  # what /api/ps lists: dicts of name, size, size_vram
+        self.timings = {}  # extra fields in an Ollama chat answer, e.g. {"eval_duration": 5_000_000_000}
         self.fail_with = None  # (status code, body dict) for every call
         self.thread = threading.Thread(target=self.serve_forever, daemon=True)
 
@@ -87,13 +88,21 @@ class _Handler(BaseHTTPRequestHandler):
             msgs = body["messages"]
             text = srv.next_reply(msgs[0]["content"], msgs[1]["content"], bool(body.get("format")))
             if ollama:
-                return self._send(200, {"message": {"content": text}, "prompt_eval_count": 11, "eval_count": 7})
+                return self._send(200, {"message": {"content": text}, "prompt_eval_count": 11, "eval_count": 7, **srv.timings})
             return self._send(200, {"choices": [{"message": {"content": text}}], "usage": {"prompt_tokens": 11, "completion_tokens": 7}})
         if path in ("/api/embed", "/v1/embeddings"):
             vecs = [embed_vector(t) for t in body["input"]]
             if ollama:
-                return self._send(200, {"embeddings": vecs, "prompt_eval_count": 5})
+                return self._send(200, {"embeddings": vecs, "prompt_eval_count": 5, **srv.timings})
             return self._send(200, {"data": [{"index": i, "embedding": v} for i, v in enumerate(vecs)], "usage": {"prompt_tokens": 5}})
+        if ollama and path == "/api/delete" and method == "DELETE":
+            if body.get("model") not in srv.models:
+                return self._send(404, {"error": "model not found"})
+            srv.models.remove(body["model"])
+            self.send_response(200)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
         if ollama and path == "/api/pull":
             self.send_response(200)
             self.send_header("Content-Type", "application/x-ndjson")
@@ -106,6 +115,9 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         self._handle("GET")
+
+    def do_DELETE(self):
+        self._handle("DELETE")
 
     def do_POST(self):
         self._handle("POST")

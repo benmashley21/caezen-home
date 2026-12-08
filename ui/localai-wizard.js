@@ -15,7 +15,7 @@
   let W = null;
 
   const fresh = (s) => ({ step: "where", mode: s.mode === "off" ? "this" : s.mode, engine: s.engine, url: s.url || "", models: { ...s.models },
-    detect: null, busy: "", msg: "", err: false, at: "", other: {}, engineTouched: false, shown: false, offNote: "", pull: { name: "", progress: null, note: "" }, trial: null, reg: null, did: {}, installNote: "", triedAuto: false });
+    detect: null, busy: "", msg: "", err: false, at: "", other: {}, engineTouched: false, shown: false, offNote: "", pull: { name: "", progress: null, note: "" }, tests: null, testProg: null, kept: {}, removed: {}, switched: {}, delNote: {}, deleted: {}, confirmDel: "", reg: null, did: {}, installNote: "", triedAuto: false });
 
   // at: which field an error is about ("url", "token", "model-<job>"); "" for the line under the step. A new error clears
   // success lines left over from before.
@@ -90,16 +90,19 @@
   const pct = (g) => (g && g.total ? Math.min(100, Math.round((g.completed / g.total) * 100)) : 0);
   const progressText = (g) => (g ? `${g.status || "working"}${g.total ? `, ${pct(g)}%` : ""}` : "starting…");
 
-  const chatTasks = () => Z().TASKS.filter(([t]) => t !== "search" && W.models[t]);
+  const label = (task) => (Z().TASKS.find(([k]) => k === task) || ["", task])[1];
+  const tested = () => !!(W.tests && W.tests.rows.length);
+  const modelJobs = () => Z().TASKS.filter(([t]) => W.models[t]);
+  const norm = (m) => (m || "").replace(/:latest$/, "");
+  const installedHas = (m) => ((W.detect && W.detect.models_installed) || []).some((x) => norm(x) === norm(m));
+  // A model may be offered for deleting only when it is installed here, no job uses it, and this window may change things.
+  const canDelete = (m) => W.engine === "ollama" && W.mode !== "other" && !Z().state().variant_reason && installedHas(m) && !Z().TASKS.some(([t]) => norm(W.models[t]) === norm(m));
+  const ctx = () => ({ label, canDelete, variant: !!Z().state().variant_reason, otherComputer: W.mode === "other", pct: pct(W.pull.progress), pullText: progressText(W.pull.progress),
+    progress: () => (W.testProg ? `Testing ${W.testProg.index} of ${W.testProg.total}: ${W.testProg.model}…` : "Starting the tests…"), tasks: Z().TASKS });
   function testBody() {
-    const tasks = chatTasks();
-    if (!tasks.length) return note("No model is chosen for a chat job yet. Go back to choose one, or skip this step.");
-    const t = W.trial;
-    const result = !t ? "" : t.ok ? `<p class="slai-ok" role="status">It works: ${t.tokens_per_second} tokens per second (${t.output_tokens} in ${t.seconds} s). ${esc(t.placement || "Not reported by this engine")}. A sample of what it said:</p><pre class="slai-sample" id="lai-sample" tabindex="0" aria-label="Sample reply"></pre>`
-      : `<p class="slai-bad" role="alert">The test failed: ${esc(t.error || "no reason given")}</p>`;
-    return `${note("Sends one tiny question to the model, to see that it answers and how fast. On Ollama it also says whether the model ran on the graphics card or the processor.")}
-      <div class="slai-line"><label for="lai-trial-task">Job to test</label><select id="lai-trial-task" data-lai-in="trial-task">${tasks.map(([k, l]) => `<option value="${k}"${W.trialTask === k ? " selected" : ""}>${l}: ${esc(W.models[k])}</option>`).join("")}</select>
-      <button class="btn sm" type="button" data-lai-act="trial"${W.busy ? " disabled" : ""}>${W.busy === "trial" ? "Testing…" : "Run test"}</button></div>${result}`;
+    if (!modelJobs().length && !tested()) return note("No model is chosen yet. Go back to choose one, or skip this step.");
+    return `${note("Tests every job that has a model: a few short sentences for the chat models and a short paragraph for the search model. Each model is tested once, one after another. Keep a job as it is, or Remove its model.")}
+      <div class="slai-line"><button class="btn sm" type="button" data-lai-act="test-all"${W.busy ? " disabled" : ""}>Test again</button></div>${CZ.localaiTrial.rows(W, ctx())}`;
   }
 
   function registerBody() {
@@ -113,12 +116,12 @@
   function summaryBody() {
     const s = CZ.localai.state();
     const did = (k, text, skipText) => `<li><b>${k}:</b> ${W.did[k] === "skipped" || !W.did[k] ? esc(skipText || "Skipped") : esc(text)}</li>`;
-    const testLine = () => (W.trial ? `<li><b>Test:</b> ${W.trial.ok ? `Worked, ${W.trial.tokens_per_second} tokens per second. ${esc(W.trial.placement || "Not reported by this engine")}` : "Failed: " + esc(W.trial.error || "no reason given")}</li>` : did("Test", ""));
+    const testLines = () => (W.tests && W.tests.rows.length ? CZ.localaiTrial.summary(W, ctx()).join("") : did("Test", ""));
     const regLine = () => (W.reg ? `<li><b>Registered:</b> ${W.reg.ok ? "Registered with Claude Code" : "Failed: " + esc(W.reg.error || "no reason given")}</li>` : did("Registered", ""));
     const names = Z().TASKS.filter(([t]) => W.models[t]).map(([t, l]) => `${l} ${W.models[t]}`).join("; ");
     return `<ul class="slai-sum">
       ${did("Where", W.mode === "off" ? W.offNote || "Off" : `${Z().MODES[W.mode]}${W.mode === "other" ? " at " + (s.address || W.url) : ""}`)}
-      ${W.mode === "off" ? "" : did("Server", W.detect && W.detect.reachable ? `${Z().ENGINES[W.engine]} found` : `${Z().ENGINES[W.engine]} chosen, but nothing answered yet`) + did("Models", names || "None chosen") + testLine() + regLine()}</ul>
+      ${W.mode === "off" ? "" : did("Server", W.detect && W.detect.reachable ? `${Z().ENGINES[W.engine]} found` : `${Z().ENGINES[W.engine]} chosen, but nothing answered yet`) + did("Models", names || "None chosen") + testLines() + regLine()}</ul>
       ${W.mode === "off" ? "" : note("Anything skipped can be done later with Run setup again.")}`;
   }
 
@@ -129,7 +132,7 @@
     const i = STEPS.indexOf(W.step);
     const last = W.step === "summary";
     const b = !!W.busy && W.busy !== "pull";
-    const stuck = W.step === "test" && !chatTasks().length;  // nothing to test: Skip, or go back and choose a model
+    const stuck = W.step === "test" && !modelJobs().length && !tested();  // nothing to test: Skip, or go back and choose a model
     W.shown = false;
     const body = BODY[W.step]();  // draws any field error on this step and sets W.shown
     const own = !(W.err && W.at && !W.shown);  // an error for a field this step doesn't show goes in the line below instead
@@ -154,7 +157,7 @@
     if (step === "engine" && !W.triedAuto && !off) { W.triedAuto = true; autodetect(); }
     if (step === "models" && !W.detect && !off) detect();
     if (step === "models" && !off) Fit().load().then(() => { if (W && W.step === "models") Z().paint(); });  // the card shows even when no server answered
-    if (step === "test" && !W.trialTask) W.trialTask = (chatTasks()[0] || [""])[0];
+    if (step === "test" && modelJobs().length && W.busy !== "test") testAll();  // runs by itself on entering the step
   }
   const after = (step) => STEPS[Math.min(STEPS.indexOf(step) + 1, STEPS.length - 1)];
 
@@ -196,7 +199,7 @@
       ok = await save(values);
       if (ok) W.did.Models = "set";
     } else if (step === "test") {
-      W.did.Test = W.trial ? "set" : "skipped";
+      W.did.Test = W.tests && W.tests.rows.length ? "set" : "skipped";
     } else if (step === "register") {
       W.did.Registered = W.reg ? "set" : "skipped";
     }
@@ -261,19 +264,60 @@
     W.busy = "";
     if (!j) return;
     const r = j.result || {};
-    W.pull.note = r.ok ? `Downloaded ${name}. Choose it for a job above.` : j.state === "cancelled" ? "Download cancelled." : (r.error || "The download failed.");
+    W.pull.note = r.ok ? (W.step === "test" ? `Downloaded ${name}. Use the button above to switch to it.` : `Downloaded ${name}. Choose it for a job above.`) : j.state === "cancelled" ? "Download cancelled." : (r.error || "The download failed.");
     W.pull.noteErr = !r.ok && j.state !== "cancelled";
     if (r.ok) { W.pull.name = ""; await detect(); } else Z().paint();
   }
 
-  async function trial() {
-    W.busy = "trial"; W.trial = null; Z().paint();
-    if (!(await save(Object.fromEntries(Z().TASKS.map(([t]) => ["local_ai_model_" + t, W.models[t] || ""]))))) { W.busy = ""; return Z().paint(); }
-    const j = await Z().runJob(() => Z().safe("local_ai_trial", W.trialTask));
+  async function testAll() {
+    W.busy = "test"; W.tests = null; W.testProg = null; W.kept = {}; W.switched = {}; W.confirmDel = ""; W.delNote = {}; W.pull.note = ""; Z().paint();
+    const j = await Z().runJob(() => Z().safe("local_ai_test_all", Fit().choice()), (job) => {
+      W.testProg = job.progress && job.progress.total ? job.progress : null;
+      const t = $("lai-test-prog");
+      if (t) t.textContent = ctx().progress();
+    });
     W.busy = "";
-    if (j) W.trial = j.result || { ok: false, error: "No answer." };
+    if (j) W.tests = { rows: [], ...(j.result || { ok: false, error: "No answer." }), cancelled: j.state === "cancelled" };
+    if (j && W.tests.cancelled) W.tests.error = "Testing was cancelled. The jobs below were tested before that.";
     Z().paint();
-    if (W.trial && W.trial.ok && $("lai-sample")) $("lai-sample").textContent = W.trial.reply;  // model output: text, never HTML
+  }
+
+  // A decision on a job's row. Remove clears that job's model through the same save as everything else; the page
+  // forgets the model only once the save went through.
+  // After a repaint, focus goes to `selector` in the row if it is there, else to the row's heading, so a keyboard user keeps their place.
+  const refocus = (task, selector) => { const el = (selector && document.querySelector(selector)) || $("lai-job-h-" + task); if (el) el.focus({ preventScroll: true }); };
+  const keep = (task) => { W.kept[task] = "kept"; Z().paint(); refocus(task); };
+  async function remove(task) {
+    W.busy = "save"; Z().paint();
+    const model = W.models[task];
+    const ok = await save({ ["local_ai_model_" + task]: "" });
+    W.busy = "";
+    if (ok) { W.models[task] = ""; W.removed[task] = model; W.kept[task] = "removed"; }
+    Z().paint();
+    refocus(task, ok ? '[data-lai-act="del-ask"][data-lai-task="' + CSS.escape(task) + '"]' : '[data-lai-act="job-remove"][data-lai-task="' + CSS.escape(task) + '"]');
+  }
+  async function deleteModel(model, task) {
+    W.busy = "delete"; W.confirmDel = ""; Z().paint();
+    const r = await Z().safe("local_ai_delete_model", model);
+    W.delNote[model] = { text: r.message || "Couldn't delete it.", err: !r.ok };
+    W.busy = "";
+    if (r.ok) { W.deleted[model] = true; await detect(); } else Z().paint();
+    refocus(task);
+  }
+
+  // Advice buttons: both go through the same save and download paths as the Models step. The model is remembered
+  // only after the save went through.
+  async function adviceUse(model, task) {
+    W.busy = "save"; Z().paint();
+    const ok = await save({ ["local_ai_model_" + task]: model });
+    W.busy = "";
+    if (ok) { W.models[task] = model; W.switched[task] = model; }
+    Z().paint();
+    refocus(task);
+  }
+  async function adviceDownload(model) {
+    W.pull.name = model;
+    await pull();
   }
 
   async function register() {
@@ -307,8 +351,15 @@
     else if (act === "detect") detect();
     else if (act === "install") install();
     else if (act === "pull") pull();
+    else if (act === "advice-use") adviceUse(b.dataset.laiModel, b.dataset.laiTask);
+    else if (act === "job-keep") keep(b.dataset.laiTask);
+    else if (act === "job-remove") remove(b.dataset.laiTask);
+    else if (act === "del-ask") { W.confirmDel = b.dataset.laiModel; Z().paint(); const c = document.querySelector('[data-lai-act="del-no"]'); if (c) c.focus({ preventScroll: true }); }
+    else if (act === "del-no") { const m = W.confirmDel; W.confirmDel = ""; Z().paint(); refocus(b.dataset.laiTask, `[data-lai-act="del-ask"][data-lai-model="${CSS.escape(m)}"]`); }
+    else if (act === "del-yes") deleteModel(b.dataset.laiModel, b.dataset.laiTask);
+    else if (act === "advice-download") adviceDownload(b.dataset.laiModel);
     else if (act === "cancel-pull") Z().safe("local_ai_cancel");
-    else if (act === "trial") trial();
+    else if (act === "test-all") testAll();
     else if (act === "register") register();
     else if (act === "suggest") { W.pull.name = b.dataset.laiModel; Z().paint(); const i = $("lai-pull"); if (i) i.focus({ preventScroll: true }); }
   });
@@ -330,8 +381,7 @@
       if (e.target.value === "__other") { W.other[t] = true; Z().paint(); const i = $("lai-mt-" + t); if (i) i.focus({ preventScroll: true }); }
       else { W.other[t] = false; W.models[t] = e.target.value; Z().paint(); }
     }
-    else if (k === "trial-task") W.trialTask = e.target.value;
   });
 
-  CZ.localaiWizard = { open, html, note: (msg, err, at) => { if (W) say(msg, err, at); }, painted: () => { if (W && W.step === "test" && W.trial && W.trial.ok && $("lai-sample")) $("lai-sample").textContent = W.trial.reply; } };
+  CZ.localaiWizard = { open, html, note: (msg, err, at) => { if (W) say(msg, err, at); }, painted: () => { if (W && W.step === "test") CZ.localaiTrial.samples(W); } };
 })();

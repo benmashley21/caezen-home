@@ -6,6 +6,7 @@ import json
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
+from typing import Optional
 
 CONTEXT_TOKENS = 8192  # asked of Ollama per chat; the tasks chunk their text to fit it
 QUICK = 5  # seconds: version, model list
@@ -32,12 +33,24 @@ class Chat:
     text: str
     input_tokens: int = 0
     output_tokens: int = 0
+    # Ollama's own timings in nanoseconds; None when the engine did not report them (or reported nonsense).
+    total_ns: Optional[int] = None
+    load_ns: Optional[int] = None
+    prompt_eval_ns: Optional[int] = None
+    eval_ns: Optional[int] = None
+
+
+def _count(value) -> Optional[int]:
+    """A non-negative whole number from an engine's answer, or None (booleans and garbage are not numbers here)."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else None
 
 
 @dataclass
 class Embedded:
     vectors: list = field(default_factory=list)
     input_tokens: int = 0
+    total_ns: Optional[int] = None  # Ollama's own timings, as on Chat
+    load_ns: Optional[int] = None
 
 
 class Client:
@@ -53,7 +66,7 @@ class Client:
             opener = urllib.request.build_opener(*handlers)
         self.opener = opener
 
-    def _request(self, path: str, body=None, timeout: float = QUICK):
+    def _request(self, path: str, body=None, timeout: float = QUICK, method: str = ""):
         headers = {"Accept": "application/json"}
         data = None
         if body is not None:
@@ -61,7 +74,7 @@ class Client:
             headers["Content-Type"] = "application/json"
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
-        req = urllib.request.Request(self.base + path, data=data, headers=headers, method="POST" if body is not None else "GET")
+        req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method or ("POST" if body is not None else "GET"))
         try:
             return self.opener.open(req, timeout=timeout)
         except urllib.error.HTTPError as err:
@@ -132,16 +145,20 @@ class OllamaClient(Client):
                              "size_vram": vram if good(vram) else None})  # None: not reported, which is not "none in GPU memory"
         return rows
 
-    def chat(self, model: str, system: str, user: str, json_mode: bool = False) -> Chat:
+    def chat(self, model: str, system: str, user: str, json_mode: bool = False, max_tokens: int = 0) -> Chat:
         body = {"model": model, "stream": False, "options": {"num_ctx": CONTEXT_TOKENS, "temperature": 0.2},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        if max_tokens > 0:
+            body["options"]["num_predict"] = max_tokens
         if json_mode:
             body["format"] = "json"
         data = self._json("/api/chat", body, CHAT)
         if data.get("error"):
             raise EngineError(str(data["error"])[:200])
         text = (data.get("message") or {}).get("content", "")
-        return Chat(text, int(data.get("prompt_eval_count") or 0), int(data.get("eval_count") or 0))
+        return Chat(text, _count(data.get("prompt_eval_count")) or 0, _count(data.get("eval_count")) or 0,
+                    _count(data.get("total_duration")), _count(data.get("load_duration")),
+                    _count(data.get("prompt_eval_duration")), _count(data.get("eval_duration")))
 
     def embed(self, model: str, texts: list) -> Embedded:
         data = self._json("/api/embed", {"model": model, "input": texts}, CHAT)
@@ -150,7 +167,15 @@ class OllamaClient(Client):
         vectors = data.get("embeddings") or []
         if len(vectors) != len(texts):
             raise EngineError("the model server returned the wrong number of embeddings")
-        return Embedded(vectors, int(data.get("prompt_eval_count") or 0))
+        return Embedded(vectors, _count(data.get("prompt_eval_count")) or 0, _count(data.get("total_duration")), _count(data.get("load_duration")))
+
+    def delete(self, model: str) -> None:
+        """Deletes a model from the server's disk (Ollama's DELETE /api/delete, which answers with an empty body)."""
+        try:
+            with self._request("/api/delete", {"model": model}, QUICK, "DELETE") as resp:
+                resp.read(1024)
+        except (OSError, http.client.HTTPException) as err:
+            raise EngineError(f"the model server connection failed ({err})") from None
 
     def pull(self, model: str, progress=None) -> None:
         """Downloads a model. progress(status, completed_bytes, total_bytes) is called for every update."""
@@ -189,9 +214,11 @@ class OpenAIClient(Client):
     def models(self) -> list:
         return sorted(str(m.get("id", "")) for m in self._json("/v1/models").get("data", []) if isinstance(m, dict))
 
-    def chat(self, model: str, system: str, user: str, json_mode: bool = False) -> Chat:
+    def chat(self, model: str, system: str, user: str, json_mode: bool = False, max_tokens: int = 0) -> Chat:
         body = {"model": model, "stream": False, "temperature": 0.2,
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
+        if max_tokens > 0:
+            body["max_tokens"] = max_tokens
         data = self._json("/v1/chat/completions", body, CHAT)
         if data.get("error"):
             err = data["error"]

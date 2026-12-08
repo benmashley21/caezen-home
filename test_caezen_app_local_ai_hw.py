@@ -2,7 +2,7 @@
 a fake model server, invented numbers."""
 import caezen_local_config as cfg
 from local_ai_fakes import FakeEngine
-from test_caezen_app_local_ai import finish, made, point_at  # noqa: F401  (made is a fixture)
+from test_caezen_app_local_ai import finish, first_row, made, point_at  # noqa: F401  (made is a fixture)
 
 # ----- what this machine can run -----
 
@@ -78,8 +78,7 @@ def test_trial_run_says_where_the_model_ran(made):
                          ([], "Couldn't tell where it ran"),
                          ([{"name": "small:latest", "size": 1000}], "Couldn't tell where it ran")]:
             server.ps_models = ps
-            made.local_ai_trial("summarise")
-            assert finish(made)["result"]["placement"] == text
+            assert first_row(made)["placement"] == text
 
 
 def test_trial_run_on_an_openai_server_is_not_reported():
@@ -87,3 +86,56 @@ def test_trial_run_on_an_openai_server_is_not_reported():
     with FakeEngine("openai") as server:
         config = cfg.LocalConfig(mode="this", engine="openai", url=server.url, models=(("summarise", "small:latest"),))
         assert trial_run(config, "summarise", server.client())["placement"] == "Not reported by this engine"
+
+
+# ----- the test run's speeds -----
+
+def _trial(server, **timings):
+    from caezen_local_manage import trial_run
+    server.timings = timings
+    config = cfg.LocalConfig(mode="this", engine=server.kind, url=server.url, models=(("summarise", "small:latest"),))
+    return trial_run(config, "summarise", server.client())
+
+
+def test_trial_run_keeps_the_model_load_out_of_the_speeds():
+    with FakeEngine() as server:  # 11 tokens read, 7 written
+        r = _trial(server, load_duration=60_000_000_000, prompt_eval_duration=500_000_000, eval_duration=2_000_000_000)
+    assert r["load_seconds"] == 60.0 and r["reading_tokens_per_second"] == 22.0 and r["writing_tokens_per_second"] == 3.5 and not r["approximate"]
+
+
+def test_trial_run_zero_or_missing_durations_leave_the_figure_out():
+    with FakeEngine() as server:
+        r = _trial(server, load_duration=0, prompt_eval_duration=0)
+        assert r["reading_tokens_per_second"] is None and r["writing_tokens_per_second"] is None and r["load_seconds"] == 0.0
+        r = _trial(server)
+        assert r["load_seconds"] is None and r["writing_tokens_per_second"] is None and r["ok"]
+
+
+def test_trial_run_asks_for_a_longer_reply_with_a_cap():
+    with FakeEngine() as server:
+        _trial(server)
+    body = [q for q in server.requests if q["path"] == "/api/chat"][-1]["body"]
+    assert body["options"]["num_predict"] == 120 and "three short sentences" in body["messages"][1]["content"]
+
+
+def test_trial_run_on_an_openai_server_warms_up_then_times_a_second_call():
+    with FakeEngine("openai") as server:
+        r = _trial(server)
+    chats = [q for q in server.requests if q["path"] == "/v1/chat/completions"]
+    assert len(chats) == 2 and chats[0]["body"]["max_tokens"] == 4 and chats[1]["body"]["max_tokens"] == 120
+    assert r["approximate"] and r["reading_tokens_per_second"] is None and r["load_seconds"] is None
+    assert r["writing_tokens_per_second"] is None or r["writing_tokens_per_second"] > 0
+
+
+def test_trial_result_carries_advice_for_a_slow_model(made):
+    with FakeEngine(models=("big:latest", "tiny:latest")) as server:
+        server.sizes = {"big:latest": 9 * GB, "tiny:latest": 1 * GB}
+        server.ps_models = [{"name": "big:latest", "size": 1000, "size_vram": 400}]
+        server.timings = {"eval_duration": 7_000_000_000, "prompt_eval_duration": 100_000_000}  # 1 token/s writing
+        with_probe(made, ram=16, vram=8)
+        point_at(made, server, {"local_ai_model_summarise": "big:latest"})
+        made.local_ai_detect()
+        finish(made)
+        r = first_row(made)
+    assert r["writing_tokens_per_second"] == 1.0 and r["verdict"]["level"] == "too_slow"
+    assert r["advice"][0]["action"] == {"kind": "use", "model": "tiny:latest", "task": "summarise"}

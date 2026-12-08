@@ -143,20 +143,20 @@ const cases = [
     await page.waitForFunction(() => document.querySelectorAll("#tabs .tab[data-sid]").length === 1);
     const first = await view();
     ok(first.startsWith("term:"), "the chat opened in a tab");
-    await page.click("#tabs .tab.home");
+    await page.click("#tabs-pinned .tab.home");
     same(await view(), "home", "back on Home");
     await page.click('#main [data-openrow="c06"]');
     same(await tabs(), 1, "tabs after clicking the same chat again");
     same(await view(), first, "the same tab is in front");
-    await page.click("#tabs .tab.home");
+    await page.click("#tabs-pinned .tab.home");
     await page.click('#main [data-openrow="c06"] .tt');  // the title, not the row's padding
     same(await tabs(), 1, "tabs after a click on the title");
-    await page.click("#tabs .tab.home");
+    await page.click("#tabs-pinned .tab.home");
     await page.focus('#main [data-openrow="c06"]');
     await page.keyboard.press("Enter");  // the keyboard opens a chat the same way
     same(await tabs(), 1, "tabs after Enter on the row");
     same(await view(), first, "the same tab, from the keyboard");
-    await page.click("#tabs .tab.home");
+    await page.click("#tabs-pinned .tab.home");
     await page.click('#main [data-openrow]:not([data-openrow="c06"])');
     same(await tabs(), 2, "another chat still gets its own tab");
   } },
@@ -166,9 +166,9 @@ const cases = [
     ok(await page.locator('#main [data-subopen="alpha-api"]').count() === 1, "sub-project row in the page's tree");
     await page.click('#main [data-openrow]');
     await page.waitForFunction(() => CZ.getView().startsWith("term:"));
-    await page.click("#tabs .tab.home");
+    await page.click("#tabs-pinned .tab.home");
     same(await view(), "alpha-group", "Home tab returns to the project page");
-    await page.click("#tabs .tab.home");
+    await page.click("#tabs-pinned .tab.home");
     same(await view(), "home", "Home tab from a page opens Home");
   } },
   { name: "poll: a request made while a scan runs (Needs-row Dismiss) runs once more after it; a timer's does not", async run({ page }) {

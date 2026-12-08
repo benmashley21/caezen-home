@@ -227,7 +227,8 @@ const own = [
     ok(await page.locator("[data-rail-show][disabled]").count() === 1, "toggle not kept (disabled) on Home");
     await page.locator("[data-tab-go]").first().click();
     const toggle = page.locator("[data-rail-show]");
-    same(await page.$$eval("#tabs > *", (e) => e.slice(0, 3).map((x) => x.classList.contains("home") ? "home" : x.classList.contains("rail-toggle") ? "toggle" : "tab")), ["home", "toggle", "tab"], "strip order");
+    same(await page.$$eval("#tabs-pinned > *", (e) => e.map((x) => x.classList.contains("home") ? "home" : x.classList.contains("rail-toggle") ? "toggle" : "other")), ["home", "toggle"], "pinned order");
+    ok(await page.evaluate(() => { const p = document.getElementById("tabs-pinned"), l = document.getElementById("tabs-left"), t = document.getElementById("tabs"); return !!(p.compareDocumentPosition(l) & Node.DOCUMENT_POSITION_FOLLOWING) && !!(l.compareDocumentPosition(t) & Node.DOCUMENT_POSITION_FOLLOWING); }), "order: Home, toggle, left arrow, tabs");
     ok(await toggle.getAttribute("aria-pressed") === "false" && await toggle.getAttribute("aria-label") === "Projects panel", "initial state");
     await toggle.click();
     ok(await page.$eval("#shell", (e) => e.classList.contains("rail-show")), "panel not shown");
@@ -237,10 +238,9 @@ const own = [
     const scrolled = await page.evaluate(() => { const t = document.getElementById("tabs"); t.scrollLeft = t.scrollWidth; return t.scrollLeft; });
     ok(scrolled > 0, "strip did not overflow with 8 tabs (scrollLeft " + scrolled + ")");
     const vis = await page.evaluate(() => {
-      const bar = document.getElementById("tabs").getBoundingClientRect();
       const inView = (el) => {
         const r = el.getBoundingClientRect(), hit = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
-        return r.left >= bar.left - 1 && r.right <= bar.right + 1 && !!hit && el.contains(hit);
+        return r.width > 0 && !!hit && el.contains(hit);
       };
       return { home: inView(document.querySelector(".tab.home")), toggle: inView(document.querySelector("[data-rail-show]")) };
     });
@@ -296,7 +296,7 @@ const own = [
       const bar = document.getElementById("tabs").getBoundingClientRect();
       const t = document.querySelector('.tab[aria-selected="true"][data-sid]');
       const r = t.getBoundingClientRect();
-      const pinned = [...document.querySelectorAll("#tabs .tab.home, #tabs .rail-toggle")].reduce((m, e) => Math.max(m, e.getBoundingClientRect().right), 0);
+      const pinned = [...document.querySelectorAll("#tabs-pinned .tab.home, #tabs-pinned .rail-toggle")].reduce((m, e) => Math.max(m, e.getBoundingClientRect().right), 0);
       const hit = document.elementFromPoint(r.left + 6, r.top + r.height / 2);
       return { inBar: r.right <= bar.right + 1, clearOfPinned: r.left >= pinned - 1, topmost: !!hit && t.contains(hit), r: [r.left, r.right], pinned, bar: [bar.left, bar.right] };
     });

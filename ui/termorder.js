@@ -61,7 +61,6 @@
     // Mouse: pointer events rather than HTML5 drag and drop. The tab holds buttons, which drag poorly, and pointer
     // events give a click threshold, edge auto-scroll and a cancel on Escape or leaving the bar, all in plain code.
     const DRAG_PX = 5;
-    const STICKY_PX = 100;  // Home and the panel toggle stay pinned over the strip's left end: auto-scroll starts beyond them
     let drag = null;
 
     function dragCentres() {
@@ -115,7 +114,7 @@
       const bar = $("tabs").getBoundingClientRect();
       const outside = e.clientY < bar.top - 30 || e.clientY > bar.bottom + 30;
       drag.index = outside ? null : dropIndex(dragCentres().map((c) => c.mid), e.clientX);
-      drag.edge = e.clientX < bar.left + STICKY_PX + 36 ? -12 : e.clientX > bar.right - 36 ? 12 : 0;
+      drag.edge = e.clientX < bar.left + 36 ? -12 : e.clientX > bar.right - 36 ? 12 : 0;
       markDrop();
     }
 

@@ -67,15 +67,19 @@ function setup({ app = false, fake = 3 } = {}) {
   });
   tabsEl.querySelectorAll = (sel) => (sel === ".tab[data-sid]" ? tabsEl.tabEls : tabsEl.tabEls.filter((t) => [...t.classList.s].some((c) => sel.includes(c))));
   tabsEl.railBtn = { dataset: { railShow: "" }, hasAttribute: (a) => a === "data-rail-show", focus() { doc.activeElement = tabsEl.railBtn; }, closest: (s) => (s === "[data-rail-show]" ? tabsEl.railBtn : null) };
-  tabsEl.contains = (n) => n === tabsEl.railBtn || tabsEl.tabEls.some((t) => t.main === n);
+  // Home and the panel toggle live in their own group, outside the strip.
+  const pinnedEl = generic();
+  Object.defineProperty(pinnedEl, "innerHTML", { set(html) { pinnedEl.html = html; doc.activeElement = { body: true }; }, get() { return ""; } });
+  pinnedEl.contains = (n) => n === tabsEl.railBtn;
+  pinnedEl.querySelector = (sel) => (sel === "[data-rail-show=\"\"]" && /data-rail-show/.test(pinnedEl.html || "") ? tabsEl.railBtn : null);
+  tabsEl.contains = (n) => tabsEl.tabEls.some((t) => t.main === n);
   tabsEl.querySelector = (sel) => {
-    if (sel === "[data-rail-show=\"\"]") return /data-rail-show/.test(tabsEl.html || "") ? tabsEl.railBtn : null;
     const m = /\[data-(?:tab-go|sid)="([^"]+)"\]/.exec(sel);
     const t = m && tabsEl.tabEls.find((x) => x.dataset.sid === m[1]);
     return t ? (sel.includes("tab-go") ? t.main : t) : null;
   };
   const shellCls = cls(); shellCls.toggle = (c, on) => (on ? shellCls.s.add(c) : shellCls.s.delete(c));
-  const els = { tabs: tabsEl, shell: Object.assign(generic(), { classList: shellCls }) };
+  const els = { tabs: tabsEl, "tabs-pinned": pinnedEl, shell: Object.assign(generic(), { classList: shellCls }) };
   const views = [];
   const CZ = {
     $: (id) => els[id] || (els[id] = generic()), esc: (s) => s, isApp: () => app, getView: () => "home",
@@ -96,7 +100,7 @@ function setup({ app = false, fake = 3 } = {}) {
   const tab = (i) => tabsEl.tabEls[i];
   const ptr = (extra) => Object.assign({ button: 0, buttons: 1, pointerId: 1, clientY: 10 }, extra);
   return {
-    setApp: (v) => { app = v; }, T, CZ, views, win, doc, tabsEl, sids, tab, live: () => doc.created.find((e) => e.attrs && e.attrs.role === "status"),
+    setApp: (v) => { app = v; }, T, CZ, views, win, doc, tabsEl, pinnedEl, sids, tab, live: () => doc.created.find((e) => e.attrs && e.attrs.role === "status"),
     intervals: () => live.size,
     flush: () => { while (timers.length) timers.shift()(); },
     down: (i, x) => fire([win, doc, tabsEl], "pointerdown", ptr({ target: tab(i).main, clientX: x })),
@@ -105,7 +109,7 @@ function setup({ app = false, fake = 3 } = {}) {
     cancel: (id) => fire([win, doc], "pointercancel", ptr({ buttons: 0, pointerId: id || 1 })),
     key: (k) => fire([win, doc], "keydown", { key: k }),
     blur: () => fire([win], "blur", {}),
-    shellCls, clickRail: () => fire([win, doc, tabsEl], "click", { target: tabsEl.railBtn }),
+    shellCls, clickRail: () => fire([win, doc, pinnedEl], "click", { target: tabsEl.railBtn }),
     click: (i) => fire([win, doc, tabsEl], "click", { target: tab(i).main }),
     tabKey: (i, key) => fire([tabsEl], "keydown", { key, ctrlKey: true, shiftKey: true, altKey: false, target: { closest: (s) => (s === "[data-tab-go]" ? tab(i).main : null) } }),
   };
@@ -281,15 +285,16 @@ const S = {
   },
   async toggle_kept_but_disabled_on_home() {
     const h = setup(); h.T.renderTabs();
-    assert.ok(/data-rail-show[^>]* disabled/.test(h.tabsEl.html), "toggle missing or enabled on Home view");
+    assert.ok(/data-rail-show[^>]* disabled/.test(h.pinnedEl.html), "toggle missing or enabled on Home view");
   },
   async toggle_sits_right_after_home_and_is_not_a_tab() {
     const h = setup(); h.T.renderTabs(); h.T.show("preview-fake-1"); h.T.renderTabs();
-    const html = h.tabsEl.html;
-    const home = html.indexOf('data-view="home"'), rail = html.indexOf("data-rail-show"), first = html.indexOf('data-sid="preview-fake-1"');
-    assert.ok(home >= 0 && home < rail && rail < first, "order Home, toggle, chat tabs");
-    assert.ok(/<symbol|#i-panel/.test(html) && html.includes("#i-panel"), "panel icon");
-    assert.ok(!/class="[^"]*tab[^"]*"[^>]*data-rail-show/.test(html), "toggle must not be a .tab");
+    const html = h.pinnedEl.html;
+    const home = html.indexOf('data-view="home"'), rail = html.indexOf("data-rail-show");
+    assert.ok(home >= 0 && home < rail, "pinned group order: Home, toggle");
+    assert.ok(!h.tabsEl.html.includes('data-view="home"') && !h.tabsEl.html.includes("data-rail-show"), "strip holds chat tabs only");
+    assert.ok(html.includes("#i-panel"), "panel icon");
+    assert.ok(!/class="tab[ "][^>]*data-rail-show/.test(html), "toggle must not be a .tab");
     same(h.sids(), ["preview-fake-1", "preview-fake-2", "preview-fake-3"]);   // only chat tabs are draggable/ordered
     h.down(0, 50); h.move(250); h.up();                                         // a drag still reorders around it
     assert.notStrictEqual(h.sids()[0], "preview-fake-1");
@@ -300,19 +305,19 @@ const S = {
     h.down(2, 250); h.move(5); h.up();   // far left of every chat tab, over where Home and the toggle sit
     same(h.sids(), ["preview-fake-3", "preview-fake-1", "preview-fake-2"]);
     assert.strictEqual(h.T.dropIndex([50, 150], 0), 0);
-    assert.ok(h.tabsEl.html.indexOf("data-rail-show") < h.tabsEl.html.indexOf('data-sid="preview-fake-3"'), "toggle must stay before the chat tabs");
+    assert.ok(!h.tabsEl.html.includes("data-rail-show") && h.pinnedEl.html.includes("data-rail-show"), "toggle must stay outside the strip");
   },
   async toggle_flips_panel_and_aria() {
     const h = setup(); h.T.renderTabs(); h.T.show("preview-fake-1"); h.T.renderTabs();
-    assert.ok(/aria-pressed="false"/.test(h.tabsEl.html) && /title="Show projects panel/.test(h.tabsEl.html));
-    assert.ok(/aria-label="Projects panel"/.test(h.tabsEl.html), "aria-label must stay constant");
+    assert.ok(/aria-pressed="false"/.test(h.pinnedEl.html) && /title="Show projects panel/.test(h.pinnedEl.html));
+    assert.ok(/aria-label="Projects panel"/.test(h.pinnedEl.html), "aria-label must stay constant");
     h.clickRail();
     assert.ok(h.shellCls.s.has("rail-show"), "panel not shown");
-    assert.ok(/aria-pressed="true"/.test(h.tabsEl.html) && /aria-label="Projects panel"/.test(h.tabsEl.html));
-    assert.ok(/title="Hide projects panel \(chat list beside the terminal\)"/.test(h.tabsEl.html));
+    assert.ok(/aria-pressed="true"/.test(h.pinnedEl.html) && /aria-label="Projects panel"/.test(h.pinnedEl.html));
+    assert.ok(/title="Hide projects panel \(chat list beside the terminal\)"/.test(h.pinnedEl.html));
     h.clickRail();
     assert.ok(!h.shellCls.s.has("rail-show"), "panel not hidden");
-    assert.ok(/aria-pressed="false"/.test(h.tabsEl.html));
+    assert.ok(/aria-pressed="false"/.test(h.pinnedEl.html));
   },
   async toggle_keeps_focus_across_render() {
     const h = setup(); h.T.renderTabs(); h.T.show("preview-fake-1"); h.T.renderTabs();

@@ -347,23 +347,21 @@
   // The button inside #tabs that has focus, as [attribute, value], so focus can follow it across a rebuild.
   function focusedInBar() {
     const a = document.activeElement;
-    if (!a || !a.dataset || !$("tabs").contains(a)) return null;
+    if (!a || !a.dataset || !($("tabs").contains(a) || $("tabs-pinned").contains(a))) return null;
     if (a.hasAttribute && a.hasAttribute("data-rail-show")) return ["data-rail-show", ""];
     for (const k of ["tabGo", "pop", "closeTab"]) if (a.dataset[k]) return [k === "tabGo" ? "data-tab-go" : k === "pop" ? "data-pop" : "data-close-tab", a.dataset[k]];
     return null;
   }
 
-  // Scrolls the strip so the active tab is fully visible, and not under the pinned Home and panel toggle at its left end.
+  // Scrolls the strip so the active tab is fully visible, and (Home and the panel toggle sit outside the strip).
   let revealed = null;
   function revealActive() {
     const bar = $("tabs");
     const el = active && bar.querySelector ? bar.querySelector(`.tab[data-sid="${cssEsc(active)}"]`) : null;
     if (!el || !el.getBoundingClientRect) return;
     const b = bar.getBoundingClientRect(), r = el.getBoundingClientRect();
-    let pinned = b.left;
-    for (const p of bar.querySelectorAll(".tab.home, .rail-toggle")) pinned = Math.max(pinned, p.getBoundingClientRect().right);
-    if (r.left < pinned) bar.scrollLeft -= pinned - r.left + 4;
-    else if (r.right > b.right) bar.scrollLeft += Math.min(r.right - b.right + 4, r.left - pinned - 4);
+    if (r.left < b.left) bar.scrollLeft -= b.left - r.left + 4;
+    else if (r.right > b.right) bar.scrollLeft += Math.min(r.right - b.right + 4, r.left - b.left - 4);
   }
 
   function renderTabs() {
@@ -376,14 +374,16 @@
         ${t.preview ? "" : `<button class="tab-btn pop" type="button" data-pop="${t.sid}" title="Open this chat in Windows Terminal" aria-label="Pop out"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-external"/></svg></button>`}
         <button class="tab-btn" type="button" data-close-tab="${t.sid}" aria-label="Close ${esc(t.title)}" title="${esc(tooltip(t))}"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-x"/></svg></button>
       </div>`).join("");
-    // Sidebar toggle straight after Home, always there so the tab bar never shifts. Home always shows the projects panel,
+    // Sidebar toggle straight after Home (outside the strip), always there so the tab bar never shifts. Home always shows the projects panel,
     // so on Home it is shown pressed and disabled. Not a .tab, so it never takes part in drag or reorder.
     const shown = active ? !!railOpen[active] : true;
     const label = !active ? "The projects panel always shows on Home" : `${shown ? "Hide" : "Show"} projects panel (chat list beside the terminal)`;
     const rail = `<button class="rail-toggle" type="button" data-rail-show aria-label="Projects panel" aria-pressed="${shown}" title="${label}"${active ? "" : " disabled"}><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-panel"/></svg></button>`;
-    $("tabs").innerHTML =
-      `<button class="tab home" type="button" data-view="home" role="tab" aria-selected="${!onTerminal}">Home</button>` + rail + items;
-    if (focused) { const f = $("tabs").querySelector(`[${focused[0]}="${cssEsc(focused[1])}"]`); if (f) f.focus({ preventScroll: true }); }
+    // Home and the toggle sit in their own group before the scroll-left arrow, outside the scrolling strip.
+    $("tabs-pinned").innerHTML =
+      `<button class="tab home" type="button" data-view="home"${onTerminal ? "" : ' aria-current="page"'}>Home</button>` + rail;
+    $("tabs").innerHTML = items;
+    if (focused) { const q = `[${focused[0]}="${cssEsc(focused[1])}"]`; const f = $("tabs").querySelector(q) || $("tabs-pinned").querySelector(q); if (f) f.focus({ preventScroll: true }); }
     if (active !== revealed) { revealed = active; revealActive(); }  // a newly active tab comes into view; a manual scroll is left alone
     afterRender();  // a drag in progress carries over to the rebuilt bar
   }
@@ -394,6 +394,16 @@
   const tabOf = (e) => e.button === 1 ? e.target.closest(".tab[data-sid]") : null;
   $("tabs").addEventListener("mousedown", (e) => { if (tabOf(e)) e.preventDefault(); });
   $("tabs").addEventListener("auxclick", (e) => { const t = tabOf(e); if (t) { e.preventDefault(); close(t.dataset.sid); } });
+
+  $("tabs-pinned").addEventListener("click", (e) => {
+    if (e.target.closest("[data-rail-show]") && active) {
+      railOpen[active] = !$("shell").classList.contains("rail-show");
+      saveRail();
+      $("shell").classList.toggle("rail-show", railOpen[active]);
+      renderTabs();
+      scheduleResize();
+    }
+  });
 
   $("tabs").addEventListener("click", (e) => {
     const go = e.target.closest("[data-tab-go]");
@@ -407,13 +417,6 @@
     if (pop) { popOut(pop.dataset.pop); return; }
     const x = e.target.closest("[data-close-tab]");
     if (x) { close(x.dataset.closeTab); return; }
-    if (e.target.closest("[data-rail-show]") && active) {
-      railOpen[active] = !$("shell").classList.contains("rail-show");
-      saveRail();
-      $("shell").classList.toggle("rail-show", railOpen[active]);
-      renderTabs();
-      scheduleResize();
-    }
   });
 
   // Keyboard (Ctrl+Shift+arrows) and mouse reordering live in termorder.js; it gets the tab state through this.

@@ -26,6 +26,8 @@ class FakeEngine(ThreadingHTTPServer):
         self.requests = []
         self.pull_lines = [{"status": "pulling", "total": 100, "completed": 50}, {"status": "pulling", "total": 100, "completed": 100},
                            {"status": "success"}]
+        self.sizes = {}  # model name -> file size in bytes, reported by /api/tags
+        self.ps_models = []  # what /api/ps lists: dicts of name, size, size_vram
         self.fail_with = None  # (status code, body dict) for every call
         self.thread = threading.Thread(target=self.serve_forever, daemon=True)
 
@@ -76,7 +78,9 @@ class _Handler(BaseHTTPRequestHandler):
         if ollama and path == "/api/version":
             return self._send(200, {"version": "0.0.test"})
         if ollama and path == "/api/tags":
-            return self._send(200, {"models": [{"name": m} for m in srv.models]})
+            return self._send(200, {"models": [{"name": m, **({"size": srv.sizes[m]} if m in srv.sizes else {})} for m in srv.models]})
+        if ollama and path == "/api/ps":
+            return self._send(200, {"models": srv.ps_models})
         if not ollama and path == "/v1/models":
             return self._send(200, {"data": [{"id": m} for m in srv.models]})
         if path in ("/api/chat", "/v1/chat/completions"):

@@ -12,8 +12,11 @@ import logging
 import subprocess
 import sys
 import threading
+import time
 
 import caezen_data
+import caezen_local_fit as fit
+import caezen_local_hardware as hardware
 import caezen_local_config as cfg
 import caezen_local_manage as manage
 import caezen_local_register as register
@@ -29,10 +32,13 @@ OLLAMA_LINK = "ollama.com/download"
 SUGGESTIONS = [
     {"size": "Small (about 3 GB)", "model": "qwen3:4b", "for": "quick jobs"},
     {"size": "Medium (about 5 GB)", "model": "qwen3:8b", "for": "better summaries and extraction"},
+    {"size": "Large (about 9 GB)", "model": "qwen3:14b", "for": "harder reading, on a strong computer"},
     {"size": "Embeddings (under 1 GB)", "model": "nomic-embed-text", "for": "searching your notes"},
 ]
 KEYS = ["local_ai_mode", "local_ai_engine", "local_ai_url"] + ["local_ai_model_" + t for t in cfg.TASKS]
 TOKEN_MAX = 2000
+HARDWARE_KEEP = 60  # seconds a reading of this computer is reused, so stepping back and forth in the wizard doesn't re-read it
+REMOTE_NOTE = "Can't check another computer's hardware from here. Say what it has and the ratings will follow."
 
 
 def _fail(message: str, **more) -> dict:
@@ -50,6 +56,9 @@ class LocalAiActions:
     _lai_thread = None
     _lai_registered = None  # None until asked: finding out runs `claude`, which opening the page never does
     _lai_winget = staticmethod(subprocess.run)  # tests replace this: no real winget
+    _lai_probe = staticmethod(hardware.probe)  # tests replace this: no real hardware reading
+    _lai_hw = None  # (when, reading) of this computer, from the last wizard look
+    _lai_sizes = {}  # installed model name -> bytes, from the last look for the server
 
     # ----- reading: no network, no claude -----
 
@@ -181,7 +190,39 @@ class LocalAiActions:
 
     def local_ai_detect(self) -> dict:
         """Looks for the model server at the saved address: its version and installed models."""
-        return self._lai_start("detect", lambda job: {"ok": True, "status": manage.status_info(self._lai_config())})
+        def work(job):
+            status = manage.status_info(self._lai_config())
+            self._lai_sizes = status.get("model_sizes") or {}
+            return {"ok": True, "status": status}
+        return self._lai_start("detect", work)
+
+    def local_ai_hardware(self, choice=None) -> dict:
+        """What this computer can run, for the wizard only (Settings never calls it). Read-only, so a --variant window
+        may use it. Another computer is not probed: `choice` ({"gpu", "ram"}, values from fit.GPU_CHOICES/RAM_CHOICES)
+        says what it has. {"ok", "remote", "hardware", "note", "fits": {"installed", "suggestions"}, "choices"}."""
+        return self._run(lambda: self._lai_hardware(choice))
+
+    def _lai_hardware(self, choice) -> dict:
+        remote = self._lai_config().mode == "other"
+        out = {"ok": True, "message": "", "remote": remote, "hardware": None, "note": "",
+               "choices": {"gpu": list(fit.GPU_CHOICES), "ram": list(fit.RAM_CHOICES)}}
+        if remote:
+            choice = choice if isinstance(choice, dict) else {}
+            hw = fit.remote_hardware(str(choice.get("gpu", "unknown")), str(choice.get("ram", "unknown")))
+            if hw is None:
+                return _fail("That isn't one of the choices.")
+            out["note"] = REMOTE_NOTE
+        else:
+            now = time.monotonic()
+            if self._lai_hw is None or now - self._lai_hw[0] > HARDWARE_KEEP:
+                self._lai_hw = (now, self._lai_probe())
+            hw = self._lai_hw[1]
+            out["hardware"] = {k: hw.get(k) for k in ("os", "ram_total", "ram_available", "gpus", "disk_free", "notes")}
+        approx = fit.APPROX_BYTES
+        out["fits"] = {"installed": {n: {**fit.fit(size, hw), "bytes": size} for n, size in self._lai_sizes.items()},
+                       "suggestions": {x["model"]: {**fit.fit(approx.get(x["model"]), hw), "bytes": approx.get(x["model"], 0),
+                                                    "disk": fit.disk_warning(approx.get(x["model"]), hw.get("disk_free"))} for x in SUGGESTIONS}}
+        return out
 
     def local_ai_install_ollama(self) -> dict:
         """Installs Ollama with winget. Only ever called by the button; the argument list is fixed."""

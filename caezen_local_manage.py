@@ -5,6 +5,7 @@ Plain functions that return dicts and never raise for an unreachable server, so 
 import time
 
 import caezen_local_config as cfg
+import caezen_local_fit as fit
 import caezen_local_ledger as ledger
 from caezen_local_engine import EngineError, make_client
 
@@ -37,7 +38,7 @@ def status_info(config: cfg.LocalConfig = None, client=None, data_dir=None) -> d
     info = {"mode": config.mode, "engine": config.engine, "url": cfg.display_url(config.base_url), "usable": False, "reachable": False,
             "version": "", "reason": cfg.problem(config), "models_installed": [],
             "chosen": {t: {"model": config.model(t), "installed": False} for t in cfg.TASKS},
-            "week": ledger.weekly_totals(data_dir)}
+            "model_sizes": {}, "week": ledger.weekly_totals(data_dir)}
     if info["reason"]:
         return info
     try:
@@ -49,6 +50,11 @@ def status_info(config: cfg.LocalConfig = None, client=None, data_dir=None) -> d
         return info
     info["reachable"] = True
     info["models_installed"] = names
+    if hasattr(client, "sizes"):  # Ollama says how big each model is, which the ratings use
+        try:
+            info["model_sizes"] = client.sizes()
+        except EngineError:
+            pass
     for task, entry in info["chosen"].items():
         entry["installed"] = installed(entry["model"], names)
     info["usable"] = any(e["installed"] for e in info["chosen"].values())
@@ -68,17 +74,32 @@ def pull_model(config: cfg.LocalConfig, model: str, progress=None, client=None) 
 
 def trial_run(config: cfg.LocalConfig, task: str = "summarise", client=None) -> dict:
     """One tiny chat with the model chosen for `task`: {"ok", "reply", "seconds", "input_tokens", "output_tokens", "error"}."""
-    out = {"ok": False, "reply": "", "seconds": 0.0, "input_tokens": 0, "output_tokens": 0, "error": ""}
+    out = {"ok": False, "reply": "", "seconds": 0.0, "input_tokens": 0, "output_tokens": 0, "error": "", "placement": ""}
     model = config.model(task) if task != "search" else ""
     if not model:
         out["error"] = "No model is chosen for this job." if task != "search" else "Test the embedding model with a search instead."
         return out
     started = time.monotonic()
     try:
-        chat = (client or client_for(config)).chat(model, "You are a test. Answer in one short sentence.", "Say that you are working.")
+        client = client or client_for(config)
+        chat = client.chat(model, "You are a test. Answer in one short sentence.", "Say that you are working.")
     except EngineError as err:
         out["error"] = str(err)
         return out
     out.update(ok=True, reply=chat.text.strip()[:300], seconds=round(time.monotonic() - started, 2),
-               input_tokens=chat.input_tokens, output_tokens=chat.output_tokens)
+               input_tokens=chat.input_tokens, output_tokens=chat.output_tokens, placement=_placement(client, model))
     return out
+
+
+def _placement(client, model: str) -> str:
+    """Where the model that just answered ran (graphics card or processor), from Ollama's /api/ps."""
+    if not hasattr(client, "ps"):
+        return "Not reported by this engine"
+    try:
+        loaded = client.ps()
+    except EngineError:
+        return "Not reported by this engine"
+    for row in loaded:
+        if row["name"] == model or row["name"] == model + ":latest" or row["name"] + ":latest" == model:
+            return fit.placement(row["size"], row["size_vram"])
+    return "Not reported by this engine"

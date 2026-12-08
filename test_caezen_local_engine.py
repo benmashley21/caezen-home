@@ -88,3 +88,21 @@ def test_pull_http_failure_and_openai_cannot_pull():
             fake.client().pull("x")
     with FakeEngine("openai") as fake, pytest.raises(EngineError, match="cannot download"):
         fake.client().pull("x")
+
+
+def test_ollama_sizes_and_ps():
+    with FakeEngine("ollama") as fake:
+        fake.sizes = {"small:latest": 2_000_000_000}
+        fake.ps_models = [{"name": "small:latest", "size": 3000, "size_vram": 1500}, {"name": "x", "size": "junk"}, "nope"]
+        c = fake.client()
+        assert c.sizes() == {"embed:latest": 0, "small:latest": 2_000_000_000}  # no usable size is 0, not a guess
+        assert c.models() == ["embed:latest", "small:latest"]
+        assert c.ps() == [{"name": "small:latest", "size": 3000, "size_vram": 1500}, {"name": "x", "size": 0, "size_vram": 0}]
+        assert fake.requests[-1]["method"] == "GET" and fake.requests[-1]["path"] == "/api/ps"
+
+
+def test_ollama_ps_failure_is_an_engine_error():
+    with FakeEngine("ollama") as fake:
+        fake.fail_with = (500, {"error": "boom"})
+        with pytest.raises(EngineError):
+            fake.client().ps()

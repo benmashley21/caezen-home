@@ -110,7 +110,26 @@ class OllamaClient(Client):
         return str(self._json("/api/version").get("version", ""))
 
     def models(self) -> list:
-        return sorted(str(m.get("name", "")) for m in self._json("/api/tags").get("models", []) if isinstance(m, dict))
+        return sorted(self.sizes())
+
+    def sizes(self) -> dict:
+        """{installed model name: file size in bytes} from /api/tags (0 when the server gave no usable size)."""
+        out = {}
+        for m in self._json("/api/tags").get("models", []):
+            if isinstance(m, dict):
+                size = m.get("size")
+                out[str(m.get("name", ""))] = size if isinstance(size, int) and not isinstance(size, bool) and size > 0 else 0
+        return out
+
+    def ps(self) -> list:
+        """The models loaded right now, from /api/ps: [{"name", "size", "size_vram"}] (bytes; size_vram is the part in GPU memory)."""
+        rows = []
+        for m in self._json("/api/ps").get("models", []):
+            if isinstance(m, dict):
+                size, vram = m.get("size"), m.get("size_vram")
+                rows.append({"name": str(m.get("name") or m.get("model") or ""), "size": size if isinstance(size, int) else 0,
+                             "size_vram": vram if isinstance(vram, int) else 0})
+        return rows
 
     def chat(self, model: str, system: str, user: str, json_mode: bool = False) -> Chat:
         body = {"model": model, "stream": False, "options": {"num_ctx": CONTEXT_TOKENS, "temperature": 0.2},

@@ -9,6 +9,7 @@
   const CZ = window.CZ;
   const { $, esc } = CZ;
   const Z = () => CZ.localai;
+  const Fit = () => CZ.localaiFit;
   const STEPS = ["where", "engine", "models", "test", "register", "summary"];
   const TITLES = { where: "Where should the model run?", engine: "Find the model server", models: "Choose the models", test: "Try it out", register: "Register with Claude Code", summary: "All done" };
   let W = null;
@@ -61,23 +62,23 @@
   function modelsBody() {
     const installed = (W.detect && W.detect.models_installed) || [];
     const head = W.busy === "detect" ? `<p class="shelp" role="status">Looking at the installed models…</p>`
-      : installed.length ? note(`Installed on the server: ${esc(installed.join(", "))}.`) : note("No models found on the server yet. Download one below, or type the name of one you have.");
+      : installed.length ? `<p class="shelp">Installed on the server:</p><ul class="slai-ex slai-inst">${installed.map((m) => `<li><b>${esc(m)}</b> ${Fit().installed(m)}</li>`).join("")}</ul>` : note("No models found on the server yet. Download one below, or type the name of one you have.");
     const pickers = Z().TASKS.map(([t, label]) => {
       const cur = W.models[t] || "";
       const other = W.other[t] || (cur && !installed.includes(cur));
       const opts = [`<option value=""${!cur && !other ? " selected" : ""}>(none)</option>`,
-        ...installed.map((m) => `<option value="${esc(m)}"${cur === m && !other ? " selected" : ""}>${esc(m)}</option>`),
+        ...installed.map((m) => `<option value="${esc(m)}"${cur === m && !other ? " selected" : ""}>${esc(m)}${esc(Fit().optionText(m))}</option>`),
         `<option value="__other"${other ? " selected" : ""}>Other name…</option>`].join("");
       return `<div class="slai-pick"><label for="lai-m-${t}">${label}</label><select id="lai-m-${t}" data-lai-in="msel-${t}">${opts}</select>
         ${other ? `<input id="lai-mt-${t}" data-lai-in="model-${t}" type="text" spellcheck="false" autocomplete="off" aria-label="Model name for ${label}" placeholder="model name" value="${esc(cur)}"${W.err && W.at === "model-" + t ? ` aria-invalid="true" aria-describedby="lai-err-model-${t}"` : ""}>` : ""}
-        ${fieldErr("model-" + t)}</div>`;
+        ${!other && cur ? `<span class="slai-pickfit">${Fit().installed(cur)}</span>` : ""}${fieldErr("model-" + t)}</div>`;
     }).join("");
-    return `${head}<div class="slai-picks">${pickers}</div>${pullBlock()}`;
+    return `${Fit().card(W.busy === "detect")}${head}<div class="slai-picks">${pickers}</div>${pullBlock()}`;
   }
 
   function pullBlock() {
     if (W.engine !== "ollama") return note("This kind of server downloads models in its own app. Load one there, then press Check again on the previous step.");
-    const examples = (Z().state().suggestions || []).map((x) => `<li><button class="btn sm" type="button" data-lai-act="suggest" data-lai-model="${esc(x.model)}">${esc(x.model)}</button> ${esc(x.size)}: ${esc(x.for)}</li>`).join("");
+    const examples = (Z().state().suggestions || []).map((x) => `<li><button class="btn sm" type="button" data-lai-act="suggest" data-lai-model="${esc(x.model)}">${esc(x.model)}</button> ${esc(x.size)}: ${esc(x.for)}${Fit().suggestion(x.model)}</li>`).join("");
     const p = W.pull;
     const running = W.busy === "pull";
     const bar = running ? `<div class="slai-bar"><progress id="lai-prog" max="100" value="${pct(p.progress)}" aria-label="Download progress"></progress> <span id="lai-prog-t">${esc(progressText(p.progress))}</span> <button class="btn sm" type="button" data-lai-act="cancel-pull">Cancel</button></div>` : "";
@@ -94,9 +95,9 @@
     const tasks = chatTasks();
     if (!tasks.length) return note("No model is chosen for a chat job yet. Go back to choose one, or skip this step.");
     const t = W.trial;
-    const result = !t ? "" : t.ok ? `<p class="slai-ok" role="status">It works: ${t.tokens_per_second} tokens per second (${t.output_tokens} in ${t.seconds} s). A sample of what it said:</p><pre class="slai-sample" id="lai-sample" tabindex="0" aria-label="Sample reply"></pre>`
+    const result = !t ? "" : t.ok ? `<p class="slai-ok" role="status">It works: ${t.tokens_per_second} tokens per second (${t.output_tokens} in ${t.seconds} s). ${esc(t.placement || "Not reported by this engine")}. A sample of what it said:</p><pre class="slai-sample" id="lai-sample" tabindex="0" aria-label="Sample reply"></pre>`
       : `<p class="slai-bad" role="alert">The test failed: ${esc(t.error || "no reason given")}</p>`;
-    return `${note("Sends one tiny question to the model, to see that it answers and how fast.")}
+    return `${note("Sends one tiny question to the model, to see that it answers and how fast. On Ollama it also says whether the model ran on the graphics card or the processor.")}
       <div class="slai-line"><label for="lai-trial-task">Job to test</label><select id="lai-trial-task" data-lai-in="trial-task">${tasks.map(([k, l]) => `<option value="${k}"${W.trialTask === k ? " selected" : ""}>${l}: ${esc(W.models[k])}</option>`).join("")}</select>
       <button class="btn sm" type="button" data-lai-act="trial"${W.busy ? " disabled" : ""}>${W.busy === "trial" ? "Testing…" : "Run test"}</button></div>${result}`;
   }
@@ -112,7 +113,7 @@
   function summaryBody() {
     const s = CZ.localai.state();
     const did = (k, text, skipText) => `<li><b>${k}:</b> ${W.did[k] === "skipped" || !W.did[k] ? esc(skipText || "Skipped") : esc(text)}</li>`;
-    const testLine = () => (W.trial ? `<li><b>Test:</b> ${W.trial.ok ? `Worked, ${W.trial.tokens_per_second} tokens per second` : "Failed: " + esc(W.trial.error || "no reason given")}</li>` : did("Test", ""));
+    const testLine = () => (W.trial ? `<li><b>Test:</b> ${W.trial.ok ? `Worked, ${W.trial.tokens_per_second} tokens per second. ${esc(W.trial.placement || "Not reported by this engine")}` : "Failed: " + esc(W.trial.error || "no reason given")}</li>` : did("Test", ""));
     const regLine = () => (W.reg ? `<li><b>Registered:</b> ${W.reg.ok ? "Registered with Claude Code" : "Failed: " + esc(W.reg.error || "no reason given")}</li>` : did("Registered", ""));
     const names = Z().TASKS.filter(([t]) => W.models[t]).map(([t, l]) => `${l} ${W.models[t]}`).join("; ");
     return `<ul class="slai-sum">
@@ -152,6 +153,7 @@
     const off = Z().state().mode === "off";  // nothing to look for, and no setting for the look to change
     if (step === "engine" && !W.triedAuto && !off) { W.triedAuto = true; autodetect(); }
     if (step === "models" && !W.detect && !off) detect();
+    if (step === "models" && !off) Fit().load().then(() => { if (W && W.step === "models") Z().paint(); });  // the card shows even when no server answered
     if (step === "test" && !W.trialTask) W.trialTask = (chatTasks()[0] || [""])[0];
   }
   const after = (step) => STEPS[Math.min(STEPS.indexOf(step) + 1, STEPS.length - 1)];
@@ -211,6 +213,7 @@
     if (!j) return;
     W.detect = j.result && j.result.status ? j.result.status : { reachable: false, reason: (j.result && j.result.error) || "No answer.", models_installed: [], url: "" };
     Z().paint();
+    if (W.detect.reachable) { await Fit().load(); Z().paint(); }  // reads this computer (never another) for the ratings; only the wizard does
     return W.detect;
   }
 
@@ -287,10 +290,11 @@
     const s = Z().state();
     if (!s || s.variant_reason) return;
     W = fresh(s);
+    Fit().reset();
     Z().wiz(W);
     go("where");
   }
-  function close() { W = null; Z().wiz(null); Z().load(); }
+  function close() { W = null; Fit().reset(); Z().wiz(null); Z().load(); }
 
   $("main").addEventListener("click", (e) => {
     const b = e.target.closest("[data-lai-act]");

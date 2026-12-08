@@ -42,3 +42,19 @@
 @media (max-width: 900px) { .slai-r { grid-template-columns: minmax(0, 1fr); gap: 0 } }
 .slai-wiz .shelp, .slai-count { color: var(--ink-2) }  /* the wizard sits on --hover, where --ink-3 is just under 4.5:1 in dark */
 .slai-wiz .serr { color: var(--red) }
+/* "What can this computer run": the card and the rating badges. Each badge says its rating in words; the colour only backs it up. */
+.slai-hw { margin: 8px 0; padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface) }
+.slai-hwl { margin: 4px 0 }
+.slai-hwl .slai-r { grid-template-columns: 150px minmax(0, 1fr) }
+.slai-badge { display: inline-block; padding: 0 7px; border: 1px solid var(--ink-3); border-radius: 10px; background: var(--surface); color: var(--ink); font-size: 12px; font-weight: 600; line-height: 18px; white-space: nowrap }
+.slai-fit-fast { border-color: var(--green) }
+.slai-fit-slow { border-color: var(--amber) }
+.slai-fit-too_big { border-color: var(--red) }
+.slai-pickfit { font-size: 12px }
+.slai-inst li { color: var(--ink-2) }
+/* Contrast on the wizard panel (--hover): the low-disk warning is 5.23:1 in light (the shared red is 4.39:1 there); the
+   muted example text is --ink-2, 5.84:1 in dark (--ink-3 is 4.45:1). */
+.slai-wiz .slai-disk { color: #b32d22 }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .slai-wiz .slai-disk { color: var(--red) } :root:not([data-theme="light"]) .slai-wiz .slai-ex { color: var(--ink-2) } }
+:root[data-theme="dark"] .slai-wiz .slai-disk { color: var(--red) }
+:root[data-theme="dark"] .slai-wiz .slai-ex { color: var(--ink-2) }

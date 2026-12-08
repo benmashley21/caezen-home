@@ -134,7 +134,16 @@ later). Each step can be skipped, and you can go back; what you chose is saved a
    it (Windows only; elsewhere it points you to ollama.com/download).
 3. *Models*: pick or type a model for each job, or, with Ollama, download one (examples by size are offered, and you
    can type any name), with progress and Cancel.
-4. *Test*: one tiny question to the model, with its speed and a sample reply.
+   On this computer the step also shows a small "This computer" card (memory, graphics card, free disk for models) and
+   rates each installed model and each suggested download: **Fast** (fits the graphics card's own memory), **Works,
+   slower** (fits in memory and runs on the processor), **Too big** or **Unknown**. Built-in graphics that share the
+   computer's memory count as the processor. It warns when there may not be room on disk for a download. For another
+   computer nothing is read; you say how much graphics memory and RAM it has and the same ratings follow. The ratings
+   are estimates (roughly the model's file size plus 20% and 0.75 GB for the conversation, with 4 GB of memory left
+   for the system), and the suggested sizes are approximate. The reading is local, stays on the computer and is only
+   taken when the wizard is open.
+4. *Test*: one tiny question to the model, with its speed, a sample reply and, with Ollama, whether it really ran on
+   the graphics card, partly on it, or on the processor.
 5. *Register*: adds the `local-llm` server to Claude Code for you (it says plainly if `claude` can't be run).
 
 It ends on a summary of what was set and what was skipped. **Turn off** switches Local AI off and removes the

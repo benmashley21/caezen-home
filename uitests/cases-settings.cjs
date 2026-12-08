@@ -408,6 +408,83 @@ cases.push(
     await page.waitForSelector(".slai-sum");
     ok((await page.textContent(".slai-sum")).includes("Failed: Claude Code could not be run"), "failed shown");
   } },
+  { name: "local ai: the Models step rates installed models and downloads, with words, and escapes the card", async run({ page }) {
+    await page.evaluate(() => { window.CAEZEN_SNAPSHOT.local_ai = { hw: "small_gpu", installed: ["qwen3:4b", "llama3.3:70b", "mystery:1b"] }; });
+    await page.click("#gear");
+    await page.click('[data-lai-act="setup"]');
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector(".slai-ok");
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector(".slai-hw .slai-hwl");
+    const card = (await page.textContent(".slai-hw")).replace(/\s+/g, " ");
+    ok(card.includes("This computer") && card.includes("16 GB") && card.includes("4 GB of its own memory") && card.includes("estimates"), "card: " + card);
+    ok(card.includes("<b>4 GB</b>") && (await page.$$eval(".slai-hw b", (e) => e.length)) === 0, "the card name is text, not markup");
+    const inst = await page.$$eval(".slai-inst li", (e) => e.map((x) => x.textContent.replace(/\s+/g, " ").trim().split(" ").slice(0, 3).join(" ")));
+    same(inst, ["qwen3:4b Fast Fits", "llama3.3:70b Too big", "mystery:1b Unknown Not"], "installed badges");
+    same(await page.$$eval('[data-lai-in="msel-summarise"] option', (o) => o.map((x) => x.textContent)), ["(none)", "qwen3:4b (Fast)", "llama3.3:70b (Too big)", "mystery:1b (Unknown)", "Other name…"], "picker text");
+    await page.selectOption('[data-lai-in="msel-summarise"]', "llama3.3:70b");
+    ok((await page.textContent(".slai-pickfit")).includes("Too big"), "badge beside the picker");
+    const sug = await page.$$eval(".slai-ex:not(.slai-inst) li", (e) => e.map((x) => x.textContent.replace(/\s+/g, " ")));
+    ok(sug[0].includes("qwen3:4b") && sug[0].includes("Fast") && sug[0].includes("approximate"), "small: " + sug[0]);
+    ok(sug[1].includes("Works, slower") && sug[1].includes("Only 6.0 GB is free"), "medium is slower and warns about disk: " + sug[1]);
+    ok(!sug[0].includes("Only"), "no disk warning where it fits");
+  } },
+  { name: "local ai: built-in graphics rate as the processor, and a big card rates everything Fast", async run({ page }) {
+    await page.evaluate(() => { window.CAEZEN_SNAPSHOT.local_ai = { hw: "cpu_only" }; });
+    await page.click("#gear");
+    await page.click('[data-lai-act="setup"]');
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector(".slai-ok");
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector(".slai-hw .slai-hwl");
+    ok((await page.textContent(".slai-hw")).includes("built-in graphics (shares memory)"), "integrated said plainly");
+    ok((await page.textContent(".slai-hw")).includes("Couldn't read"), "notes shown");
+    const badges = await page.$$eval(".slai-ex:not(.slai-inst) .slai-badge", (e) => e.map((x) => x.textContent));
+    same(badges, ["Works, slower", "Too big", "Too big", "Works, slower"], "no Fast on shared memory");
+    await page.click('[data-lai-act="back"]');
+    await page.evaluate(() => { window.CAEZEN_SNAPSHOT.local_ai = { hw: "big_gpu" }; window.CZ.localaiFit.reset(); });
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector(".slai-hw .slai-hwl");
+    same(await page.$$eval(".slai-ex:not(.slai-inst) .slai-badge", (e) => [...new Set(e.map((x) => x.textContent))]), ["Fast"], "all fast on a big card");
+  } },
+  { name: "local ai: another computer is not checked; two choices drive the ratings and each badge has words", async run({ page }) {
+    await page.click("#gear");
+    await page.click('[data-lai-act="setup"]');
+    await page.check('input[name="lai-mode"][value="other"]');
+    await page.fill("#lai-url", "http://10.0.0.2:11434");
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector(".slai-ok");
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector("#lai-hw-gpu");
+    ok((await page.textContent(".slai-hw")).includes("Can't check another computer's hardware from here"), "says so");
+    same(await page.$$eval("#lai-hw-gpu option", (o) => o.map((x) => x.textContent)), ["Don't know", "None (processor only)", "4 GB", "6 GB", "8 GB", "12 GB", "16 GB", "24 GB or more"], "gpu choices");
+    same(await page.$$eval("#lai-hw-ram option", (o) => o.map((x) => x.textContent)), ["Don't know", "8 GB", "16 GB", "32 GB", "64 GB or more"], "ram choices");
+    const first = () => page.$$eval(".slai-ex:not(.slai-inst) li", (e) => e.map((x) => x.querySelector(".slai-badge").textContent));
+    same(await first(), ["Unknown", "Unknown", "Unknown", "Unknown"], "nothing assumed");
+    await page.selectOption("#lai-hw-ram", "16");
+    await page.selectOption("#lai-hw-gpu", "none");
+    same(await first(), ["Works, slower", "Works, slower", "Works, slower", "Works, slower"], "processor only, 16 GB");
+    await page.selectOption("#lai-hw-gpu", "24");
+    same(await first(), ["Fast", "Fast", "Fast", "Fast"], "a 24 GB card");
+    same(await page.evaluate(() => document.activeElement.id), "lai-hw-gpu", "focus stays on the choice");
+  } },
+  { name: "local ai: the test step and the summary say where the model ran", async run({ page }) {
+    await page.evaluate(() => { window.CAEZEN_SNAPSHOT.local_ai = { hw: "big_gpu" }; });
+    await page.click("#gear");
+    await page.click('[data-lai-act="setup"]');
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector(".slai-ok");
+    await page.click('[data-lai-act="next"]');
+    await page.waitForSelector('[data-lai-in="msel-summarise"]');
+    await page.selectOption('[data-lai-in="msel-summarise"]', "qwen3:8b");
+    await page.click('[data-lai-act="next"]');
+    await page.click('[data-lai-act="trial"]');
+    await page.waitForSelector("#lai-sample");
+    ok((await page.textContent(".slai-ok")).includes("Ran fully on the graphics card"), "on the test step");
+    for (let i = 0; i < 2; i++) await page.click('[data-lai-act="next"]');
+    await page.waitForSelector(".slai-sum");
+    ok((await page.textContent(".slai-sum")).includes("Ran fully on the graphics card"), "in the summary");
+  } },
 );
 
 module.exports = cases;

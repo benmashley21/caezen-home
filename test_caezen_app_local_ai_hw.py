@@ -1,0 +1,89 @@
+"""Tests for the wizard's "what can this machine run" bridge methods and the test run's placement line. Fake hardware,
+a fake model server, invented numbers."""
+import caezen_local_config as cfg
+from local_ai_fakes import FakeEngine
+from test_caezen_app_local_ai import finish, made, point_at  # noqa: F401  (made is a fixture)
+
+# ----- what this machine can run -----
+
+GB = 1024 ** 3
+
+
+def invented_hardware(ram=16, vram=8, disk=100):
+    gpus = [{"name": "Invented RTX 9000 <b>", "vram": vram * GB, "integrated": False, "unified": False}] if vram else []
+    return {"os": "Windows", "ram_total": ram * GB, "ram_available": 6 * GB, "gpus": gpus, "disk_free": disk * GB, "notes": [], "remote": False}
+
+
+def with_probe(api, **kw):
+    calls = []
+    api._lai_probe = lambda: calls.append(1) or invented_hardware(**kw)
+    return calls
+
+
+def test_opening_settings_never_reads_the_hardware(made):
+    calls = with_probe(made)
+    made.local_ai_state()
+    made.local_ai_save({"local_ai_mode": "this"})
+    assert calls == []
+
+
+def test_hardware_gives_the_reading_and_ratings_for_suggestions_and_installed_models(made):
+    calls = with_probe(made, ram=16, vram=8)
+    with FakeEngine(models=("big:latest", "small:latest", "odd:latest")) as server:
+        server.sizes = {"big:latest": 20 * GB, "small:latest": 2 * GB}
+        point_at(made, server)
+        made.local_ai_detect()
+        finish(made)
+        r = made.local_ai_hardware()
+    assert r["ok"] and not r["remote"] and r["hardware"]["ram_total"] == 16 * GB and r["hardware"]["gpus"][0]["vram"] == 8 * GB
+    assert {n: f["rating"] for n, f in r["fits"]["installed"].items()} == {"big:latest": "too_big", "small:latest": "fast", "odd:latest": "unknown"}
+    sug = r["fits"]["suggestions"]
+    assert sug["qwen3:4b"]["rating"] == "fast" and sug["qwen3:8b"]["rating"] == "fast" and sug["qwen3:14b"]["rating"] == "slow"
+    assert sug["nomic-embed-text"]["bytes"] > 0 and sug["qwen3:4b"]["label"] == "Fast"
+    made.local_ai_hardware()
+    assert calls == [1]  # the reading is reused for a minute
+
+
+def test_a_low_disk_warns_on_the_downloads_that_do_not_fit(made):
+    with_probe(made, disk=4)
+    made.local_ai_save({"local_ai_mode": "this"})
+    sug = made.local_ai_hardware()["fits"]["suggestions"]
+    assert sug["qwen3:8b"]["disk"].startswith("Only 4.0 GB is free") and sug["qwen3:4b"]["disk"] == "" and sug["qwen3:14b"]["disk"]
+
+
+def test_another_computer_is_not_probed_and_the_choice_drives_the_ratings(made):
+    calls = with_probe(made)
+    made.local_ai_save({"local_ai_mode": "other", "local_ai_url": "http://10.0.0.2:11434"})
+    r = made.local_ai_hardware({"gpu": "12", "ram": "32"})
+    assert r["remote"] and r["hardware"] is None and "another computer's hardware" in r["note"] and calls == []
+    assert r["fits"]["suggestions"]["qwen3:14b"]["rating"] == "fast"
+    assert made.local_ai_hardware({"gpu": "none", "ram": "8"})["fits"]["suggestions"]["qwen3:8b"]["rating"] == "too_big"
+    assert made.local_ai_hardware()["fits"]["suggestions"]["qwen3:4b"]["rating"] == "unknown"
+    assert not made.local_ai_hardware({"gpu": "huge", "ram": "8"})["ok"]
+    assert made.local_ai_hardware("junk")["fits"]["suggestions"]["qwen3:4b"]["rating"] == "unknown"  # no usable choice: nothing is assumed
+
+
+def test_a_variant_window_may_read_the_hardware(made):
+    with_probe(made)
+    made._variant = "test"
+    assert made.local_ai_hardware()["ok"]
+
+
+def test_trial_run_says_where_the_model_ran(made):
+    with FakeEngine() as server:
+        point_at(made, server, {"local_ai_model_summarise": "small:latest"})
+        for ps, text in [([{"name": "small:latest", "size": 1000, "size_vram": 1000}], "Ran fully on the graphics card"),
+                         ([{"name": "small:latest", "size": 1000, "size_vram": 400}], "Ran partly on the graphics card (40%)"),
+                         ([{"name": "small:latest", "size": 1000, "size_vram": 0}], "Ran on the processor"),
+                         ([], "Couldn't tell where it ran"),
+                         ([{"name": "small:latest", "size": 1000}], "Couldn't tell where it ran")]:
+            server.ps_models = ps
+            made.local_ai_trial("summarise")
+            assert finish(made)["result"]["placement"] == text
+
+
+def test_trial_run_on_an_openai_server_is_not_reported():
+    from caezen_local_manage import trial_run
+    with FakeEngine("openai") as server:
+        config = cfg.LocalConfig(mode="this", engine="openai", url=server.url, models=(("summarise", "small:latest"),))
+        assert trial_run(config, "summarise", server.client())["placement"] == "Not reported by this engine"

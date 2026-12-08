@@ -11,6 +11,8 @@ import ipaddress
 import json
 import socket
 import threading
+import time
+import http.client
 import urllib.error
 import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -20,9 +22,14 @@ import caezen_local_config as cfg
 from caezen_local_engine import _NoRedirect
 
 SHARE_PORT = 11435
-MAX_BODY = 20 * 1024 * 1024
+MAX_BODY = 8 * 1024 * 1024
+MAX_CONNECTIONS = 8  # at once; more are closed at once, before any work is started
+READ_DEADLINE = 30  # seconds, in all, for a caller to send its request line, headers and body
+CONTENT_LENGTH_DIGITS = 10
+BIND_ATTEMPTS = 6  # another copy of Caezen Home may be closing: try again for about 10 seconds
+BIND_DELAY = 2.0
 UPSTREAM_TIMEOUT = 600  # seconds: one generation on a slow computer
-CLIENT_TIMEOUT = 60  # seconds a caller may take to send its request
+CLIENT_TIMEOUT = 15  # seconds of silence from a caller before one read gives up (the deadline above is the real limit)
 CHUNK = 8192
 ALLOWED = {
     "GET": frozenset(("/api/version", "/api/tags", "/api/ps", "/v1/models")),
@@ -55,11 +62,49 @@ def _source_is_private(ip: str) -> bool:
         return False
 
 
+def _host_ok(value, name: str) -> bool:
+    """The Host header names this computer: an IP address, localhost, or this computer's name (or a name under it, as
+    Tailscale's MagicDNS gives). Anything else is a web page reaching us through a name it controls (DNS rebinding)."""
+    value = (value or "").strip()
+    if not value:
+        return False
+    host = value[1:].split("]")[0] if value.startswith("[") else (value.rsplit(":", 1)[0] if value.count(":") == 1 else value)
+    host = host.lower().rstrip(".")
+    try:
+        ipaddress.ip_address(host.split("%")[0])
+        return True
+    except ValueError:
+        pass
+    name = (name or "").lower()
+    return host == "localhost" or bool(name) and (host == name or host.startswith(name + "."))
+
+
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     server_version = "CaezenShare"
     sys_version = ""
     timeout = CLIENT_TIMEOUT
+
+    def version_string(self):
+        return self.server_version  # no trailing space
+
+    def handle_one_request(self):
+        """The whole request must arrive within READ_DEADLINE: a caller trickling bytes is cut off, not waited for."""
+        timer = self._deadline = threading.Timer(READ_DEADLINE, self._cut)
+        timer.daemon = True
+        timer.start()
+        try:
+            super().handle_one_request()
+        except OSError:  # cut off by the deadline or by stopping, or the caller left: nothing to report
+            self.close_connection = True
+        finally:
+            timer.cancel()
+
+    def _cut(self):
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
 
     def log_message(self, *args):  # nothing is logged: not the paths, and never a body
         pass
@@ -73,7 +118,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Connection", "close")
         self.end_headers()
-        self.wfile.write(body)
+        if self.command != "HEAD":
+            self.wfile.write(body)
         self.close_connection = True
 
     def _stream(self, resp, code: int) -> None:
@@ -101,10 +147,16 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _handle(self, method: str) -> None:
         srv = self.server
+        if srv.closed:
+            return self._error(503, "Sharing has been switched off.")
         if not srv.source_ok(self.client_address[0]):
             return self._error(403, "Only computers on a private network can use this.")
-        if self.headers.get("Origin") is not None:
+        if self.headers.get("Origin") is not None or any(k.lower().startswith("sec-fetch-") for k in self.headers.keys()):
             return self._error(403, "Web pages can't use this.")
+        if not _host_ok(self.headers.get("Host"), srv.hostname()):
+            return self._error(403, "Use this computer's address or name.")
+        if self.headers.get("Transfer-Encoding") is not None or len(self.headers.get_all("Content-Length") or ()) > 1:
+            return self._error(400, "That request can't be understood.")
         path = self.path.split("?", 1)[0]
         if path not in ALLOWED.get(method, ()):
             return self._error(403, "That isn't available through sharing: only using a model is.")
@@ -113,15 +165,16 @@ class _Handler(BaseHTTPRequestHandler):
             raw = self.headers.get("Content-Length")
             if raw is None:
                 return self._error(411, "Send a Content-Length with the request.")
-            if not raw.isdigit():
+            if not (raw.isascii() and raw.isdigit() and len(raw) <= CONTENT_LENGTH_DIGITS):
                 return self._error(400, "That Content-Length isn't a number.")
             if int(raw) > MAX_BODY:
                 return self._error(413, "That request is too big.")
             data = self.rfile.read(int(raw))
             if len(data) != int(raw):
                 return self._error(400, "The request ended early.")
-        elif self.headers.get("Content-Length", "0") != "0" or self.headers.get("Transfer-Encoding"):
+        elif self.headers.get("Content-Length", "0") != "0":
             return self._error(400, "A GET has no body.")
+        self._deadline.cancel()  # the request is in; what follows is the model's own time
         headers = {h: self.headers[h] for h in FORWARD_HEADERS if self.headers.get(h)}
         req = urllib.request.Request(srv.upstream + path, data=data, headers=headers, method=method)
         try:
@@ -132,7 +185,7 @@ class _Handler(BaseHTTPRequestHandler):
             return self._error(502, "The model server on this computer did not answer.")
         try:
             self._stream(resp, resp.status if hasattr(resp, "status") else resp.code)
-        except (OSError, ValueError):  # the caller went away, or the model server broke off mid-answer
+        except (OSError, ValueError, http.client.HTTPException):  # the caller went away, or the model server broke off mid-answer
             self.close_connection = True
         finally:
             resp.close()
@@ -152,13 +205,58 @@ class _Handler(BaseHTTPRequestHandler):
 class _Server(ThreadingHTTPServer):
     daemon_threads = True
     allow_reuse_address = False  # on Windows reuse would let a second copy bind the same port without an error
+    closed = False
+    hostname = staticmethod(socket.gethostname)
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self.slots = threading.BoundedSemaphore(MAX_CONNECTIONS)
+        self.clients, self.clients_lock = set(), threading.Lock()
+
+    def process_request(self, request, client_address):
+        if self.closed or not self.slots.acquire(blocking=False):
+            try:
+                request.send(b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+            except OSError:
+                pass
+            return self.shutdown_request(request)
+        with self.clients_lock:
+            self.clients.add(request)
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self._done(request)
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self._done(request)
+
+    def _done(self, request):
+        with self.clients_lock:
+            self.clients.discard(request)
+        self.slots.release()
+
+    def cut_clients(self):
+        """Ends every open connection, idle keep-alives and streams under way alike."""
+        with self.clients_lock:
+            clients = list(self.clients)
+        for c in clients:
+            try:
+                c.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
 
 
 class Sharer:
     """Starts and stops the gatekeeper. host/port/source_ok/opener can be replaced for tests."""
 
-    def __init__(self, host="0.0.0.0", port=SHARE_PORT, source_ok=_source_is_private, opener=None, upstream_timeout=UPSTREAM_TIMEOUT):
+    def __init__(self, host="0.0.0.0", port=SHARE_PORT, source_ok=_source_is_private, opener=None, upstream_timeout=UPSTREAM_TIMEOUT,
+                 hostname=socket.gethostname, attempts=BIND_ATTEMPTS, delay=BIND_DELAY):
         self._host, self._want_port, self._source_ok = host, port, source_ok
+        self._hostname, self._attempts, self._delay, self._gen = hostname, attempts, delay, 0
         self._opener = opener or urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler({}))
         self._timeout = upstream_timeout
         self._lock = threading.Lock()
@@ -175,31 +273,48 @@ class Sharer:
             return {"running": self._server is not None, "error": self._error, "port": self.port}
 
     def start(self, config) -> dict:
+        """Starts the gatekeeper. A port that is in use is tried again for about 10 seconds (another copy of Caezen Home
+        may be closing), so call this from a background thread; stop() ends the waiting."""
         upstream = config.base_url
         with self._lock:
             if self._server is not None and self._upstream == upstream:
                 return {"running": True, "error": "", "port": self.port}
             self._stop()
+            self._gen += 1
+            gen = self._gen
             self._error = ""
             if config.mode != "this":
                 self._error = "Sharing only works when Local AI is set to This computer."
             elif not is_loopback_url(upstream):
                 self._error = "Sharing only works when the model server is on this computer (a localhost address)."
-            else:
+        if self._error:
+            return self.status()
+        for attempt in range(self._attempts):
+            with self._lock:
+                if gen != self._gen:
+                    break
                 try:
                     server = _Server((self._host, self._want_port), _Handler)
                 except OSError:
-                    self._error = f"Port {self._want_port} is already in use — is another copy of Caezen Home running?"
+                    server = None
                 else:
-                    server.upstream, server.source_ok = upstream, self._source_ok
+                    server.upstream, server.source_ok, server.hostname = upstream, self._source_ok, self._hostname
                     server.opener, server.upstream_timeout = self._opener, self._timeout
                     self._thread = threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, name="caezen-local-share", daemon=True)
                     self._thread.start()
                     self._server, self._upstream = server, upstream
+                    break
+            if attempt < self._attempts - 1:
+                time.sleep(self._delay)
+        else:
+            with self._lock:
+                if gen == self._gen:
+                    self._error = f"Port {self._want_port} is already in use — is another copy of Caezen Home running?"
         return self.status()
 
     def stop(self) -> dict:
         with self._lock:
+            self._gen += 1  # ends a start that is still waiting for the port
             self._stop()
             self._error = ""
         return self.status()
@@ -207,8 +322,10 @@ class Sharer:
     def _stop(self) -> None:
         server, thread, self._server, self._thread, self._upstream = self._server, self._thread, None, None, ""
         if server is not None:
+            server.closed = True
             server.shutdown()
             server.server_close()
+            server.cut_clients()
             thread.join(5)
 
 

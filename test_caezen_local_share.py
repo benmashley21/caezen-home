@@ -180,7 +180,7 @@ def test_a_body_over_the_cap_is_refused_without_being_read(gate, up):
 
 def test_a_post_without_a_length_is_refused(gate, up):
     sock = socket.create_connection(("127.0.0.1", gate.port), timeout=5)
-    sock.sendall(b"POST /api/chat HTTP/1.1\r\nHost: x\r\nContent-Type: application/json\r\n\r\n")
+    sock.sendall(b"POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n\r\n")
     assert sock.recv(200).startswith(b"HTTP/1.1 411")
     sock.close()
     assert up.seen == []
@@ -231,7 +231,7 @@ def test_a_port_in_use_is_reported_plainly(up):
     blocker.bind(("127.0.0.1", 0))
     blocker.listen(1)
     try:
-        s = share.Sharer(host="127.0.0.1", port=blocker.getsockname()[1])
+        s = share.Sharer(host="127.0.0.1", port=blocker.getsockname()[1], attempts=2, delay=0.05)
         status = s.start(LocalConfig(mode="this", url=up.url))
         assert not status["running"]
         assert status["error"] == f"Port {blocker.getsockname()[1]} is already in use — is another copy of Caezen Home running?"
@@ -281,3 +281,169 @@ def test_addresses_survive_a_failed_lookup():
 def test_the_real_address_lookup_returns_only_private_addresses():
     for a in share.addresses():
         assert a["url"].startswith("http://") and a["label"] in ("Home network", "Tailscale")
+
+
+# ----- review fixes: closing, limits, rebinding, framing -----
+
+def raw(gate, data: bytes, read=400):
+    sock = socket.create_connection(("127.0.0.1", gate.port), timeout=5)
+    sock.sendall(data)
+    out = sock.recv(read)
+    sock.close()
+    return out
+
+
+def test_stopping_cuts_a_keep_alive_connection(up):
+    s = share.Sharer(host="127.0.0.1", port=0)
+    s.start(LocalConfig(mode="this", url=up.url))
+    conn = http.client.HTTPConnection("127.0.0.1", s.port, timeout=5)
+    conn.request("GET", "/api/version")
+    assert conn.getresponse().read()
+    s.stop()  # the connection is still open on the caller's side
+    with pytest.raises((OSError, http.client.HTTPException)):
+        conn.request("GET", "/api/version")
+        conn.getresponse().read()
+    conn.close()
+
+
+def test_stopping_ends_a_stream_under_way(gate):
+    conn = http.client.HTTPConnection("127.0.0.1", gate.port, timeout=10)
+    conn.request("POST", "/api/chat", body=b"{}", headers={"Content-Type": "application/json"})
+    r = conn.getresponse()
+    assert r.readline().strip() == b'{"n":0}'
+    t0 = time.monotonic()
+    gate.stop()
+    with pytest.raises(http.client.IncompleteRead):
+        r.read()
+    assert time.monotonic() - t0 < 2
+    conn.close()
+
+
+def test_a_flood_of_connections_beyond_the_cap_is_refused(gate, monkeypatch):
+    held = [socket.create_connection(("127.0.0.1", gate.port), timeout=5) for _ in range(share.MAX_CONNECTIONS)]
+    try:
+        time.sleep(0.3)  # let the server take them all
+        extra = socket.create_connection(("127.0.0.1", gate.port), timeout=5)
+        assert extra.recv(100).startswith(b"HTTP/1.1 503")
+        extra.close()
+    finally:
+        for h in held:
+            h.close()
+    time.sleep(0.3)
+    assert call(gate, "GET", "/api/version")[0] == 200  # the slots come back when callers leave
+
+
+def test_a_slow_client_is_cut_at_the_deadline(up, monkeypatch):
+    monkeypatch.setattr(share, "READ_DEADLINE", 0.6)
+    s = share.Sharer(host="127.0.0.1", port=0)
+    s.start(LocalConfig(mode="this", url=up.url))
+    try:
+        sock = socket.create_connection(("127.0.0.1", s.port), timeout=5)
+        t0 = time.monotonic()
+        try:
+            for ch in b"GET /api/version HTTP/1.1\r\nHost: 127.0.0.1\r\n":
+                sock.sendall(bytes([ch]))  # a byte every so often: each read is quick, the whole is not
+                time.sleep(0.1)
+        except OSError:
+            pass
+        sock.settimeout(3)
+        try:
+            assert sock.recv(100) == b""  # the server has closed: no answer comes
+        except ConnectionError:  # (Windows reports a close it forced as a reset)
+            pass
+        assert time.monotonic() - t0 < 2.5
+        assert up.seen == []
+        sock.close()
+    finally:
+        s.stop()
+
+
+@pytest.mark.parametrize("headers", [{"Sec-Fetch-Mode": "cors"}, {"Sec-Fetch-Site": "cross-site"}, {"sec-fetch-dest": "empty"}])
+def test_fetch_metadata_headers_are_refused(gate, up, headers):
+    assert call(gate, "GET", "/api/tags", headers=headers)[0] == 403 and up.seen == []
+
+
+@pytest.mark.parametrize("host,ok", [("127.0.0.1:1", True), ("192.168.1.5", True), ("[::1]:80", True), ("localhost:11435", True),
+                                     ("MyPC:11435", True), ("mypc.tailnet.ts.net:11435", True), ("MYPC.", True),
+                                     ("evil.example.com", False), ("evil.example.com:11435", False), ("mypcx.example.com", False), ("", False)])
+def test_the_host_header_must_name_this_computer(up, host, ok):
+    s = share.Sharer(host="127.0.0.1", port=0, hostname=lambda: "mypc")
+    s.start(LocalConfig(mode="this", url=up.url))
+    try:
+        out = raw(s, f"GET /api/version HTTP/1.1\r\nHost: {host}\r\n\r\n".encode())
+        assert out.startswith(b"HTTP/1.1 200" if ok else b"HTTP/1.1 403")
+    finally:
+        s.stop()
+
+
+def test_a_request_without_a_host_is_refused(gate):
+    assert raw(gate, b"GET /api/version HTTP/1.0\r\n\r\n").startswith(b"HTTP/1.1 403")
+
+
+@pytest.mark.parametrize("extra", [b"Transfer-Encoding: chunked\r\n", b"Content-Length: 2\r\nContent-Length: 2\r\n", b"Content-Length: 2\r\nContent-Length: 9\r\n",
+                                   b"Content-Length: 2, 2\r\n", b"Content-Length: \xd9\xa2\r\n", b"Content-Length: 12345678901\r\n", b"Content-Length: -1\r\n"])
+def test_odd_framing_is_a_400(gate, up, extra):
+    out = raw(gate, b"POST /api/chat HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Type: application/json\r\n" + extra + b"\r\n{}")
+    assert out.startswith(b"HTTP/1.1 400") and up.seen == []
+
+
+def test_the_model_server_dying_mid_stream_ends_the_reply_quietly(capsys):
+    dying = socket.socket()
+    dying.bind(("127.0.0.1", 0))
+    dying.listen(1)
+
+    def serve():
+        c, _ = dying.accept()
+        c.recv(4096)
+        c.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n")
+        time.sleep(0.2)
+        c.close()
+    threading.Thread(target=serve, daemon=True).start()
+    s = share.Sharer(host="127.0.0.1", port=0)
+    s.start(LocalConfig(mode="this", url=f"http://127.0.0.1:{dying.getsockname()[1]}"))
+    try:
+        conn = http.client.HTTPConnection("127.0.0.1", s.port, timeout=5)
+        conn.request("POST", "/api/chat", body=b"{}", headers={"Content-Type": "application/json"})
+        r = conn.getresponse()
+        with pytest.raises(http.client.IncompleteRead):
+            r.read()
+        conn.close()
+        time.sleep(0.2)
+    finally:
+        s.stop()
+        dying.close()
+    assert "Traceback" not in capsys.readouterr().err
+
+
+def test_head_is_refused_without_a_body_and_the_server_header_is_clean(gate):
+    out = raw(gate, b"HEAD /api/tags HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", 1000)
+    assert out.startswith(b"HTTP/1.1 403") and out.endswith(b"\r\n\r\n")
+    assert b"Server: CaezenShare\r\n" in out
+
+
+def test_a_busy_port_is_tried_again_and_used_once_it_is_free(up):
+    blocker = socket.socket()
+    blocker.bind(("127.0.0.1", 0))
+    blocker.listen(1)
+    port = blocker.getsockname()[1]
+    s = share.Sharer(host="127.0.0.1", port=port, attempts=20, delay=0.1)
+    threading.Timer(0.5, blocker.close).start()
+    try:
+        status = s.start(LocalConfig(mode="this", url=up.url))
+        assert status["running"] and status["error"] == ""
+    finally:
+        s.stop()
+
+
+def test_stop_ends_the_waiting_for_a_busy_port(up):
+    blocker = socket.socket()
+    blocker.bind(("127.0.0.1", 0))
+    blocker.listen(1)
+    s = share.Sharer(host="127.0.0.1", port=blocker.getsockname()[1], attempts=100, delay=0.1)
+    t = threading.Thread(target=s.start, args=(LocalConfig(mode="this", url=up.url),))
+    t.start()
+    time.sleep(0.3)
+    s.stop()
+    t.join(3)
+    assert not t.is_alive() and s.status()["error"] == ""
+    blocker.close()

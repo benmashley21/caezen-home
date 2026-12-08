@@ -94,6 +94,8 @@ class LocalAiActions:
         What comes back is compared with what was asked, so a value that was silently not stored is a failure."""
         if not isinstance(values, dict) or not values:
             return _fail("Nothing to save.")
+        if self._variant and "local_ai_share" in values:
+            return _fail(VARIANT_REASON, key="local_ai_share")
         changes = {}
         for key, value in values.items():
             if key not in KEYS:

@@ -51,14 +51,20 @@ const cases = [
     await page.waitForFunction(() => !document.getElementById("lai-share-status"));
     same(await page.locator(".slai-addrs").count(), 0, "details go when sharing is off");
   } },
-  { name: "local ai share: a failure to start is shown, a declined Windows prompt is a plain message, and nothing is taken as HTML", async run({ page }) {
-    await openThis(page, { firewall: "missing", decline: true, error: "Port 11435 is already in use — is another copy of Caezen Home running?",
-      addresses: [{ url: "http://10.0.0.9:11435", label: "<b>Home</b> network" }] });
+  { name: "local ai share: addresses and labels are text, not markup", async run({ page }) {
+    await openThis(page, { firewall: "allowed", addresses: [{ url: "http://10.0.0.9:11435", label: "<b>Home</b> network" }] });
+    await page.check("#lai-share");
+    await page.waitForSelector(".slai-addrs");
+    same(await page.$$eval("#lai-root .slai-addrs b", (e) => e.length), 0, "label is text, not markup");
+    ok((await text(page, ".slai-addrs")).includes("<b>Home</b> network"), "label shown as typed");
+  } },
+  { name: "local ai share: a failure to start is shown with the firewall step, and a declined Windows prompt is a plain message", async run({ page }) {
+    await openThis(page, { firewall: "missing", decline: true, error: "Port 11435 is already in use — is another copy of Caezen Home running?" });
     await page.check("#lai-share");
     await page.waitForSelector("#lai-share-status");
     ok((await text(page, "#lai-share-status")).includes("Not running. Port 11435 is already in use"), "error shown");
-    same(await page.$$eval("#lai-root .slai-addrs b", (e) => e.length), 0, "label is text, not markup");
-    ok((await text(page, ".slai-addrs")).includes("<b>Home</b> network"), "label shown as typed");
+    same(await page.locator(".slai-addrs").count(), 0, "no addresses while it isn't running");
+    ok(!(await text(page, "#lai-root")).includes("On the other computer"), "no instruction either");
     await page.click('[data-lai-act="share-allow"]');
     await page.waitForFunction(() => document.querySelector(".slai-status").textContent.includes("permission wasn't given"));
     same(await page.locator('[data-lai-act="share-allow"]').count(), 1, "still offered");

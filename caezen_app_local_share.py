@@ -86,7 +86,7 @@ def elevated_netsh(params: str) -> tuple:
 
 def add_rule_params() -> str:
     return (f'advfirewall firewall add rule name="{RULE_NAME}" dir=in action=allow protocol=TCP localport={share.SHARE_PORT} '
-            f'remoteip=localsubnet,100.64.0.0/10 profile=any program="{sys.executable}"')
+            f'remoteip=localsubnet,100.64.0.0/10 profile=any')
 
 
 def delete_rule_params() -> str:

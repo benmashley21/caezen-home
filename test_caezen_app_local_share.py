@@ -102,7 +102,7 @@ def test_a_port_in_use_is_in_the_state(api, engine):
     blocker = socket.socket()
     blocker.bind(("127.0.0.1", 0))
     blocker.listen(1)
-    api._lshare = share.Sharer(host="127.0.0.1", port=blocker.getsockname()[1])
+    api._lshare = share.Sharer(host="127.0.0.1", port=blocker.getsockname()[1], attempts=2, delay=0.05)
     try:
         turn_on(api, engine)
         s = api.local_ai_share_state()
@@ -158,7 +158,7 @@ def test_allowing_the_firewall_runs_netsh_elevated_with_fixed_arguments(api):
     assert api.local_ai_share_allow_firewall()["ok"]
     assert finish(api)["result"] == {"ok": True, "error": "", "firewall": "allowed"}
     assert seen == [f'advfirewall firewall add rule name="Caezen Home - Local AI sharing" dir=in action=allow protocol=TCP localport=11435 '
-                    f'remoteip=localsubnet,100.64.0.0/10 profile=any program="{ls.sys.executable}"']
+                    f'remoteip=localsubnet,100.64.0.0/10 profile=any']
 
 
 def test_removing_the_rule_deletes_it_by_name(api):
@@ -248,3 +248,15 @@ def test_ollama_is_left_alone_when_it_is_already_answering(api, engine, tmp_path
     api._lshare_popen = lambda argv, **kw: launched.append(argv)
     api.local_ai_save({"local_ai_mode": "this", "local_ai_engine": "ollama", "local_ai_url": engine.url})
     assert api._start_ollama_if_down() is False and launched == []
+
+
+def test_a_variant_window_cannot_save_the_sharing_switch(api):
+    api._variant = "test"
+    r = api.local_ai_save({"local_ai_share": True})
+    assert r["ok"] is False and r["message"] == VARIANT_REASON
+    api._variant = ""
+    assert api.local_ai_state()["share"] is False
+
+
+def test_the_firewall_rule_names_no_program():
+    assert "program=" not in ls.add_rule_params() and "localport=11435" in ls.add_rule_params()

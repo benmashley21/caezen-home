@@ -18,11 +18,11 @@
 
   function details(i, off) {
     if (!i) return `<p class="shelp">Looking…</p>`;
-    const addrs = (i.addresses || []).map((a) => `<li><span class="sval">${esc(a.url)}</span> <span class="shelp">${esc(a.label)}</span>
+    const addrs = !i.running ? "" : (i.addresses || []).map((a) => `<li><span class="sval">${esc(a.url)}</span> <span class="shelp">${esc(a.label)}</span>
       <button class="btn sm" type="button" data-lai-act="share-copy" data-lai-url="${esc(a.url)}" aria-label="Copy ${esc(a.url)}">Copy</button></li>`).join("");
     return `<p class="shelp ${i.running ? "" : "swhy"}" id="lai-share-status">${i.running ? `Sharing (port ${esc(i.port)}).` : `Not running. ${esc(i.error || "")}`}</p>
       ${addrs ? `<ul class="slai-addrs" aria-label="Addresses for the other computer">${addrs}</ul>
-        <p class="shelp">On the other computer, choose Another computer and type one of these addresses.</p>` : `<p class="shelp">No network address was found for this computer.</p>`}
+        <p class="shelp">On the other computer, choose Another computer and type one of these addresses.</p>` : i.running ? `<p class="shelp">No network address was found for this computer.</p>` : ""}
       ${firewallLine(i.firewall, off)}`;
   }
 
@@ -33,7 +33,7 @@
     if (s.share && !SH.info && !SH.loading && !s.variant_reason) load();
     return `<div class="slai-share"><div class="slai-line"><input class="sw" type="checkbox" role="switch" id="lai-share" data-lai-act="share-toggle" aria-describedby="lai-share-h"${s.share ? " checked" : ""}${off ? " disabled" : ""}>
       <label for="lai-share"><b>Let other computers use this one</b></label></div>
-      <p class="shelp" id="lai-share-h">No password yet: any device on your home network or Tailscale can use your models. They can't download or delete them.</p>
+      <p class="shelp" id="lai-share-h">No password yet: any device on your home network or Tailscale can use your models. They can't download or delete them. It works on any network, so switch it off if this computer joins public Wi-Fi.</p>
       ${s.share && !s.variant_reason ? details(SH.info, !!SH.busy) : ""}</div>`;
   }
 
@@ -49,11 +49,16 @@
     const want = box.checked;
     SH.busy = "toggle";
     const r = await lai().safe("local_ai_save", { local_ai_share: want });
-    SH.busy = "";
     SH.info = null;
-    if (r.ok) lai().setState(r);
-    lai().say(r.ok ? (want ? "Sharing is on." : "Sharing is off.") : r.message, !r.ok);
-    if (r.ok && want) await new Promise((res) => setTimeout(res, CZ.isApp() ? 400 : 0));  // the app starts the gatekeeper just after the save
+    if (r.ok) lai().setState(r); else lai().say(r.message, true);
+    // The app starts the gatekeeper just after the save, and may retry a busy port for ~10 s: look until it runs or says why not.
+    for (let n = 0; r.ok && want && n < 24 && CZ.getView() === "settings"; n++) {
+      const st = await lai().safe("local_ai_share_state");
+      if (st.ok) SH.info = st;
+      if (!st.ok || st.running || st.error) break;
+      await new Promise((res) => setTimeout(res, CZ.isApp() ? 500 : 0));
+    }
+    SH.busy = "";
     if (CZ.getView() === "settings") lai().paint();
   }
 

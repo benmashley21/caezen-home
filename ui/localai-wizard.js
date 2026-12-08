@@ -90,16 +90,17 @@
   const pct = (g) => (g && g.total ? Math.min(100, Math.round((g.completed / g.total) * 100)) : 0);
   const progressText = (g) => (g ? `${g.status || "working"}${g.total ? `, ${pct(g)}%` : ""}` : "starting…");
 
+  const jobLabel = () => (Z().TASKS.find(([k]) => k === W.trialTask) || ["", ""])[1];
   const chatTasks = () => Z().TASKS.filter(([t]) => t !== "search" && W.models[t]);
   function testBody() {
     const tasks = chatTasks();
     if (!tasks.length) return note("No model is chosen for a chat job yet. Go back to choose one, or skip this step.");
     const t = W.trial;
-    const result = !t ? "" : t.ok ? `<p class="slai-ok" role="status">It works: ${t.tokens_per_second} tokens per second (${t.output_tokens} in ${t.seconds} s). ${esc(t.placement || "Not reported by this engine")}. A sample of what it said:</p><pre class="slai-sample" id="lai-sample" tabindex="0" aria-label="Sample reply"></pre>`
-      : `<p class="slai-bad" role="alert">The test failed: ${esc(t.error || "no reason given")}</p>`;
-    return `${note("Sends one tiny question to the model, to see that it answers and how fast. On Ollama it also says whether the model ran on the graphics card or the processor.")}
+    const result = !t ? (W.trialNote ? `<p class="slai-ok" role="status">${esc(W.trialNote)}</p>` : "")
+      : CZ.localaiTrial.result(t, W, jobLabel(), { pct: pct(W.pull.progress), text: progressText(W.pull.progress) });
+    return `${note("Asks the model for a few short sentences, to see that it answers and how fast it reads and writes. On Ollama it also says whether the model ran on the graphics card or the processor.")}
       <div class="slai-line"><label for="lai-trial-task">Job to test</label><select id="lai-trial-task" data-lai-in="trial-task">${tasks.map(([k, l]) => `<option value="${k}"${W.trialTask === k ? " selected" : ""}>${l}: ${esc(W.models[k])}</option>`).join("")}</select>
-      <button class="btn sm" type="button" data-lai-act="trial"${W.busy ? " disabled" : ""}>${W.busy === "trial" ? "Testing…" : "Run test"}</button></div>${result}`;
+      <button class="btn sm" type="button" data-lai-act="trial"${W.busy ? " disabled" : ""}>${W.busy === "trial" ? "Testing…" : t || W.trialNote ? "Run the test again" : "Run test"}</button></div>${result}`;
   }
 
   function registerBody() {
@@ -113,7 +114,7 @@
   function summaryBody() {
     const s = CZ.localai.state();
     const did = (k, text, skipText) => `<li><b>${k}:</b> ${W.did[k] === "skipped" || !W.did[k] ? esc(skipText || "Skipped") : esc(text)}</li>`;
-    const testLine = () => (W.trial ? `<li><b>Test:</b> ${W.trial.ok ? `Worked, ${W.trial.tokens_per_second} tokens per second. ${esc(W.trial.placement || "Not reported by this engine")}` : "Failed: " + esc(W.trial.error || "no reason given")}</li>` : did("Test", ""));
+    const testLine = () => (W.trial ? `<li><b>Test:</b> ${CZ.localaiTrial.line(W.trial)}</li>` : did("Test", ""));
     const regLine = () => (W.reg ? `<li><b>Registered:</b> ${W.reg.ok ? "Registered with Claude Code" : "Failed: " + esc(W.reg.error || "no reason given")}</li>` : did("Registered", ""));
     const names = Z().TASKS.filter(([t]) => W.models[t]).map(([t, l]) => `${l} ${W.models[t]}`).join("; ");
     return `<ul class="slai-sum">
@@ -261,19 +262,33 @@
     W.busy = "";
     if (!j) return;
     const r = j.result || {};
-    W.pull.note = r.ok ? `Downloaded ${name}. Choose it for a job above.` : j.state === "cancelled" ? "Download cancelled." : (r.error || "The download failed.");
+    W.pull.note = r.ok ? (W.step === "test" ? `Downloaded ${name}. Use the button above to switch to it.` : `Downloaded ${name}. Choose it for a job above.`) : j.state === "cancelled" ? "Download cancelled." : (r.error || "The download failed.");
     W.pull.noteErr = !r.ok && j.state !== "cancelled";
     if (r.ok) { W.pull.name = ""; await detect(); } else Z().paint();
   }
 
   async function trial() {
-    W.busy = "trial"; W.trial = null; Z().paint();
+    W.busy = "trial"; W.trial = null; W.trialNote = ""; W.pull.note = ""; Z().paint();
     if (!(await save(Object.fromEntries(Z().TASKS.map(([t]) => ["local_ai_model_" + t, W.models[t] || ""]))))) { W.busy = ""; return Z().paint(); }
-    const j = await Z().runJob(() => Z().safe("local_ai_trial", W.trialTask));
+    const j = await Z().runJob(() => Z().safe("local_ai_trial", W.trialTask, Fit().choice()));
     W.busy = "";
     if (j) W.trial = j.result || { ok: false, error: "No answer." };
     Z().paint();
     if (W.trial && W.trial.ok && $("lai-sample")) $("lai-sample").textContent = W.trial.reply;  // model output: text, never HTML
+  }
+
+  // Advice buttons: both go through the same save and download paths as the Models step.
+  async function adviceUse(model) {
+    W.busy = "save"; Z().paint();
+    W.models[W.trialTask] = model;
+    const ok = await save(Object.fromEntries(Z().TASKS.map(([t]) => ["local_ai_model_" + t, W.models[t] || ""])));
+    W.busy = "";
+    if (ok) { W.trial = null; W.trialNote = `Now using ${model} for ${jobLabel()}. Press Run the test again to see the difference.`; }
+    Z().paint();
+  }
+  async function adviceDownload(model) {
+    W.pull.name = model;
+    await pull();
   }
 
   async function register() {
@@ -307,6 +322,8 @@
     else if (act === "detect") detect();
     else if (act === "install") install();
     else if (act === "pull") pull();
+    else if (act === "advice-use") adviceUse(b.dataset.laiModel);
+    else if (act === "advice-download") adviceDownload(b.dataset.laiModel);
     else if (act === "cancel-pull") Z().safe("local_ai_cancel");
     else if (act === "trial") trial();
     else if (act === "register") register();

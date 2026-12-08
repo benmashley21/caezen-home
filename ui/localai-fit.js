@@ -73,5 +73,5 @@
     if (again) again.focus({ preventScroll: true });
   });
 
-  CZ.localaiFit = { load, reset, card, badge, installed, suggestion, optionText, fitOf };
+  CZ.localaiFit = { choice: () => F.choice, load, reset, card, badge, installed, suggestion, optionText, fitOf };
 })();

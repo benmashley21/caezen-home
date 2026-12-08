@@ -106,3 +106,27 @@ def test_ollama_ps_failure_is_an_engine_error():
         fake.fail_with = (500, {"error": "boom"})
         with pytest.raises(EngineError):
             fake.client().ps()
+
+
+def test_ollama_chat_carries_its_own_timings():
+    with FakeEngine("ollama") as fake:
+        fake.timings = {"total_duration": 9_000_000_000, "load_duration": 4_000_000_000, "prompt_eval_duration": 500_000_000, "eval_duration": 3_000_000_000}
+        c = fake.client().chat("small", "s", "u", max_tokens=120)
+        assert (c.total_ns, c.load_ns, c.prompt_eval_ns, c.eval_ns) == (9_000_000_000, 4_000_000_000, 500_000_000, 3_000_000_000)
+        assert fake.requests[-1]["body"]["options"]["num_predict"] == 120
+
+
+def test_missing_or_garbage_timings_are_none():
+    with FakeEngine("ollama") as fake:
+        c = fake.client().chat("small", "s", "u")
+        assert (c.total_ns, c.load_ns, c.prompt_eval_ns, c.eval_ns) == (None, None, None, None)
+        assert "num_predict" not in fake.requests[-1]["body"]["options"]
+        fake.timings = {"total_duration": True, "load_duration": "5", "prompt_eval_duration": -3, "eval_duration": 1.5, "eval_count": "x"}
+        c = fake.client().chat("small", "s", "u")
+        assert (c.total_ns, c.load_ns, c.prompt_eval_ns, c.eval_ns, c.output_tokens) == (None, None, None, None, 0)
+
+
+def test_openai_chat_passes_the_reply_cap_and_has_no_timings():
+    with FakeEngine("openai") as fake:
+        c = fake.client().chat("small", "s", "u", max_tokens=4)
+        assert fake.requests[-1]["body"]["max_tokens"] == 4 and c.eval_ns is None and c.load_ns is None

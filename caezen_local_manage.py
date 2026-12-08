@@ -10,6 +10,11 @@ import caezen_local_ledger as ledger
 from caezen_local_engine import EngineError, make_client
 
 
+TRIAL_SYSTEM = "You are a test. Answer plainly."
+TRIAL_ASK = "Write three short sentences about why a tidy desk helps."  # long enough for a steady writing speed
+TRIAL_TOKENS = 120  # cap, so the test stays quick
+
+
 def client_for(config: cfg.LocalConfig, token=None, opener=None):
     """The engine client for this config. Raises EngineError when local AI is off or the address is not allowed."""
     why = cfg.problem(config)
@@ -70,22 +75,45 @@ def pull_model(config: cfg.LocalConfig, model: str, progress=None, client=None) 
 
 
 def trial_run(config: cfg.LocalConfig, task: str = "summarise", client=None) -> dict:
-    """One tiny chat with the model chosen for `task`: {"ok", "reply", "seconds", "input_tokens", "output_tokens", "error"}."""
-    out = {"ok": False, "reply": "", "seconds": 0.0, "input_tokens": 0, "output_tokens": 0, "error": "", "placement": ""}
+    """One short chat with the model chosen for `task`. Returns {"ok", "reply", "seconds" (wall clock), "input_tokens",
+    "output_tokens", "load_seconds", "writing_tokens_per_second", "reading_tokens_per_second", "approximate", "error",
+    "placement"}. The speeds are None when they could not be worked out. Ollama reports its own timings, so the cold
+    model load is kept apart from the speeds; an OpenAI-compatible engine reports none, so a warm-up call comes first and
+    the second call's whole time is used (approximate: it includes reading the question)."""
+    out = {"ok": False, "reply": "", "seconds": 0.0, "input_tokens": 0, "output_tokens": 0, "error": "", "placement": "",
+           "load_seconds": None, "writing_tokens_per_second": None, "reading_tokens_per_second": None, "approximate": False}
     model = config.model(task) if task != "search" else ""
     if not model:
         out["error"] = "No model is chosen for this job." if task != "search" else "Test the embedding model with a search instead."
         return out
-    started = time.monotonic()
     try:
         client = client or client_for(config)
-        chat = client.chat(model, "You are a test. Answer in one short sentence.", "Say that you are working.")
+        if client.engine == "openai":
+            client.chat(model, TRIAL_SYSTEM, "Say hello.", max_tokens=4)  # warm-up: loads the model, not timed
+        started = time.monotonic()
+        chat = client.chat(model, TRIAL_SYSTEM, TRIAL_ASK, max_tokens=TRIAL_TOKENS)
+        seconds = time.monotonic() - started
     except EngineError as err:
         out["error"] = str(err)
         return out
-    out.update(ok=True, reply=chat.text.strip()[:300], seconds=round(time.monotonic() - started, 2),
-               input_tokens=chat.input_tokens, output_tokens=chat.output_tokens, placement=_placement(client, model))
+    out.update(ok=True, reply=chat.text.strip()[:300], seconds=round(seconds, 2), input_tokens=chat.input_tokens,
+               output_tokens=chat.output_tokens, placement=_placement(client, model))
+    if chat.load_ns is not None:
+        out["load_seconds"] = round(chat.load_ns / 1e9, 1)
+    if client.engine == "openai":
+        out["approximate"] = True
+        out["writing_tokens_per_second"] = _rate(chat.output_tokens, seconds)
+    else:
+        out["writing_tokens_per_second"] = _rate(chat.output_tokens, chat.eval_ns, 1e9)
+        out["reading_tokens_per_second"] = _rate(chat.input_tokens, chat.prompt_eval_ns, 1e9)
     return out
+
+
+def _rate(tokens, duration, per_second=1.0):
+    """tokens per second, or None when either figure is missing or zero (so nothing divides by zero or lies)."""
+    if not tokens or not duration or duration <= 0:
+        return None
+    return round(tokens / (duration / per_second), 1)
 
 
 def _placement(client, model: str) -> str:

@@ -88,7 +88,16 @@
     local_ai_install_ollama: () => (opts().windows === false ? { ok: false, message: "Installing from here works on Windows only. Download Ollama from ollama.com/download." }
       : (found = true, start("install", opts().fail ? { ok: false, error: "The install did not finish: preview failure" } : { ok: true, error: "" }))),
     local_ai_pull: (m) => (MODEL.test((m || "").trim()) ? (installed = [...names(), m.trim()], start("pull", { ok: true, error: "", model: m.trim() })) : { ok: false, message: "Type the name of the model to download." }),
-    local_ai_trial: (t) => start("trial", S.models[t] ? { ok: true, reply: "I am working. <b>(shown as plain text)</b>", seconds: 1.2, input_tokens: 11, output_tokens: 24, tokens_per_second: 20, error: "", placement: opts().hw === "cpu_only" ? "Ran on the processor" : opts().hw === "big_gpu" ? "Ran fully on the graphics card" : "Ran partly on the graphics card (62%)" } : { ok: false, error: "No model is chosen for this job." }),
+    local_ai_trial: (t) => start("trial", !S.models[t] ? { ok: false, error: "No model is chosen for this job." } : (() => {
+      const slow = opts().speed === "slow";  // set speed: "slow" for a slow, partly-on-the-card run with advice
+      const placement = slow ? "Ran partly on the graphics card (40%)" : opts().hw === "cpu_only" ? "Ran on the processor" : opts().hw === "big_gpu" ? "Ran fully on the graphics card" : "Ran partly on the graphics card (62%)";
+      const have = names().includes("qwen3:4b");
+      const advice = slow ? [{ text: "This model is bigger than your graphics card's memory, so part of it runs on the processor. A smaller model that fits will be much faster. Try qwen3:4b (" + (have ? "already installed" : "a download of about 2.6 GB") + ").", action: { kind: have ? "use" : "download", model: "qwen3:4b" } },
+        { text: "Loading took 45 s; that only happens after the model has been idle. Keeping it loaded longer (Ollama's keep_alive setting) avoids this." }] : [];
+      return { ok: true, reply: "I am working. <b>(shown as plain text)</b>", seconds: 1.2, input_tokens: 11, output_tokens: 24, error: "", placement,
+        writing_tokens_per_second: slow ? 1.4 : 24.5, reading_tokens_per_second: slow ? 30.2 : 310, load_seconds: slow ? 45 : 0.6, approximate: false,
+        verdict: slow ? "Too slow to be useful: try a smaller model or check it runs on the graphics card." : "Good.", advice };
+    })()),
     local_ai_check_registration: () => start("check_registration", { ok: true, registered: !!S.registered, current: !!S.registered, error: "" }),
     local_ai_register: () => (opts().claudeMissing ? start("register", { ok: false, changed: false, error: "Claude Code could not be run (claude not found)." }) : (S.registered = true, start("register", { ok: true, changed: true, error: "" }))),
     local_ai_unregister: () => (S.registered = false, start("unregister", { ok: true, changed: true, error: "" })),

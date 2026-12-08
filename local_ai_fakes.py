@@ -28,6 +28,7 @@ class FakeEngine(ThreadingHTTPServer):
                            {"status": "success"}]
         self.sizes = {}  # model name -> file size in bytes, reported by /api/tags
         self.ps_models = []  # what /api/ps lists: dicts of name, size, size_vram
+        self.timings = {}  # extra fields in an Ollama chat answer, e.g. {"eval_duration": 5_000_000_000}
         self.fail_with = None  # (status code, body dict) for every call
         self.thread = threading.Thread(target=self.serve_forever, daemon=True)
 
@@ -87,7 +88,7 @@ class _Handler(BaseHTTPRequestHandler):
             msgs = body["messages"]
             text = srv.next_reply(msgs[0]["content"], msgs[1]["content"], bool(body.get("format")))
             if ollama:
-                return self._send(200, {"message": {"content": text}, "prompt_eval_count": 11, "eval_count": 7})
+                return self._send(200, {"message": {"content": text}, "prompt_eval_count": 11, "eval_count": 7, **srv.timings})
             return self._send(200, {"choices": [{"message": {"content": text}}], "usage": {"prompt_tokens": 11, "completion_tokens": 7}})
         if path in ("/api/embed", "/v1/embeddings"):
             vecs = [embed_vector(t) for t in body["input"]]

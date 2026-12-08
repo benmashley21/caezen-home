@@ -15,6 +15,7 @@ import threading
 import time
 
 import caezen_data
+import caezen_local_advice as advice
 import caezen_local_fit as fit
 import caezen_local_hardware as hardware
 import caezen_local_config as cfg
@@ -203,22 +204,26 @@ class LocalAiActions:
         says what it has. {"ok", "remote", "hardware", "note", "fits": {"installed", "suggestions"}, "choices"}."""
         return self._run(lambda: self._lai_hardware(choice))
 
+    def _lai_reading(self, choice):
+        """(hardware reading, remote?) for this computer, or for the other one as `choice` describes it (None if invalid)."""
+        if self._lai_config().mode == "other":
+            choice = choice if isinstance(choice, dict) else {}
+            return fit.remote_hardware(str(choice.get("gpu", "unknown")), str(choice.get("ram", "unknown"))), True
+        with self._lai_hw_lock:  # two calls at once share one reading
+            now = time.monotonic()
+            if self._lai_hw is None or now - self._lai_hw[0] > HARDWARE_KEEP:
+                self._lai_hw = (now, self._lai_probe())
+            return self._lai_hw[1], False
+
     def _lai_hardware(self, choice) -> dict:
-        remote = self._lai_config().mode == "other"
+        hw, remote = self._lai_reading(choice)
         out = {"ok": True, "message": "", "remote": remote, "hardware": None, "note": "",
                "choices": {"gpu": list(fit.GPU_CHOICES), "ram": list(fit.RAM_CHOICES)}}
         if remote:
-            choice = choice if isinstance(choice, dict) else {}
-            hw = fit.remote_hardware(str(choice.get("gpu", "unknown")), str(choice.get("ram", "unknown")))
             if hw is None:
                 return _fail("That isn't one of the choices.")
             out["note"] = REMOTE_NOTE
         else:
-            with self._lai_hw_lock:  # two calls at once share one reading
-                now = time.monotonic()
-                if self._lai_hw is None or now - self._lai_hw[0] > HARDWARE_KEEP:
-                    self._lai_hw = (now, self._lai_probe())
-                hw = self._lai_hw[1]
             out["hardware"] = {k: hw.get(k) for k in ("os", "ram_total", "ram_available", "gpus", "disk_free", "notes")}
         approx = fit.APPROX_BYTES
         out["fits"] = {"installed": {n: {**fit.fit(size, hw), "bytes": size} for n, size in self._lai_sizes.items()},
@@ -262,13 +267,24 @@ class LocalAiActions:
             return {**manage.pull_model(self._lai_config(), name, progress), "model": name}
         return self._lai_start("pull", work, True)
 
-    def local_ai_trial(self, task) -> dict:
+    def local_ai_trial(self, task, choice=None) -> dict:
+        """Tests the model chosen for `task`. `choice` is the wizard's graphics card and memory answer for another
+        computer, as for local_ai_hardware. The result carries "advice" (caezen_local_advice) when the speed is poor."""
         if task not in cfg.TASKS or task == "search":
             return _fail("Choose one of the jobs that uses a chat model.")
 
         def work(job):
-            out = manage.trial_run(self._lai_config(), task)
-            out["tokens_per_second"] = round(out["output_tokens"] / out["seconds"], 1) if out["ok"] and out["seconds"] > 0 else 0
+            config = self._lai_config()
+            out = manage.trial_run(config, task)
+            out["advice"] = []
+            out["verdict"] = advice.verdict(out["writing_tokens_per_second"])
+            if out["ok"]:
+                try:
+                    hw, _ = self._lai_reading(choice)
+                    approx = {x["model"]: fit.APPROX_BYTES[x["model"]] for x in SUGGESTIONS if x["model"] in fit.APPROX_BYTES}
+                    out["advice"] = advice.advice(out, hw, config.model(task), dict(self._lai_sizes), approx)
+                except Exception:  # advice is a nicety: a failure in it must not hide the test result
+                    log.exception("local ai advice failed")
             return out
         return self._lai_start("trial", work)
 

@@ -204,7 +204,7 @@ def test_trial_run_reports_speed_and_a_sample(made):
         assert made.local_ai_trial("summarise")["ok"]
         job = finish(made)
     r = job["result"]
-    assert r["ok"] and r["reply"] == "<b>I am working</b>" and r["output_tokens"] == 7 and r["tokens_per_second"] >= 0
+    assert r["ok"] and r["reply"] == "<b>I am working</b>" and r["output_tokens"] == 7 and "advice" in r
 
 
 def test_trial_run_failures(made):

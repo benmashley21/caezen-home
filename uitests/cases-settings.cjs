@@ -269,7 +269,7 @@ cases.push(
     await page.waitForSelector("#lai-sample");
     same(await page.textContent("#lai-sample"), "I am working. <b>(shown as plain text)</b>", "sample");
     same(await page.$$eval("#lai-sample b", (e) => e.length), 0, "no markup made from the model's words");
-    ok((await page.textContent(".slai-ok")).includes("20 tokens per second"), "speed");
+    ok((await page.textContent(".slai-ok")).includes("Writing: 24.5 tokens/s"), "speed");
     await page.click('[data-lai-act="next"]');
     await page.click('[data-lai-act="register"]');
     await page.waitForSelector(".slai-ok");

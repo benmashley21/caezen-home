@@ -79,7 +79,7 @@ module.exports = [
     await page.waitForTimeout(300);
     const m = await page.evaluate(() => {
       const b = document.getElementById("tabs").getBoundingClientRect(), r = document.querySelector('.tab[data-sid][aria-selected="true"]').getBoundingClientRect();
-      const pinned = [...document.querySelectorAll("#tabs .tab.home, #tabs .rail-toggle")].reduce((x, e) => Math.max(x, e.getBoundingClientRect().right), 0);
+      const pinned = [...document.querySelectorAll("#tabs-pinned .tab.home, #tabs-pinned .rail-toggle")].reduce((x, e) => Math.max(x, e.getBoundingClientRect().right), 0);
       return { left: r.left, right: r.right, pinned, barRight: b.right, sl: document.getElementById("tabs").scrollLeft };
     });
     ok(m.left >= m.pinned - 1 && m.right <= m.barRight + 1, "picked tab not fully visible: " + JSON.stringify(m));
@@ -161,9 +161,9 @@ module.exports = [
     const m = await page.evaluate(() => {
       const b = document.getElementById("tabs").getBoundingClientRect();
       const hit = (el) => { const r = el.getBoundingClientRect(); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.width > 0 && el.contains(t); };
-      const pinned = Math.max(...[...document.querySelectorAll("#tabs .tab.home, #tabs .rail-toggle")].map((e) => e.getBoundingClientRect().right));
+      const pinned = Math.max(...[...document.querySelectorAll("#tabs-pinned .tab.home, #tabs-pinned .rail-toggle")].map((e) => e.getBoundingClientRect().right));
       const tab = document.querySelector(".tab[data-sid]").getBoundingClientRect();
-      return { home: hit(document.querySelector(".tab.home")), toggle: hit(document.querySelector(".rail-toggle")), room: b.right - pinned, tab: tab.width };
+      return { home: hit(document.querySelector(".tab.home")), toggle: hit(document.querySelector(".rail-toggle")), room: b.width, tab: tab.width };
     });
     ok(m.home && m.toggle && m.room >= m.tab, "strip too cramped: " + JSON.stringify(m));
   } },

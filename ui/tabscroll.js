@@ -27,20 +27,15 @@
     const a = document.activeElement;
     if ((a === left || a === right) && (a.hidden || a.classList.contains("off"))) {
       const other = a === left ? right : left;
-      const next = !other.hidden && !other.classList.contains("off") ? other : !all.hidden ? all : bar.querySelector("[data-tab-go], [data-view]");
+      const next = !other.hidden && !other.classList.contains("off") ? other : !all.hidden ? all : (bar.querySelector("[data-tab-go]") || $("tabs-pinned").querySelector("[data-view]"));
       if (next) next.focus({ preventScroll: true });
     }
     if (menu.hidden) return;
     if (all.hidden) closeMenu(menu.contains(document.activeElement)); else renderMenu();
   }
 
-  // The strip's width under the pinned Home and panel toggle, which tabs scroll beneath (as term.js revealActive counts it).
-  function visibleWidth() {
-    const b = bar.getBoundingClientRect();
-    let pinned = b.left;
-    for (const p of bar.querySelectorAll(".tab.home, .rail-toggle")) pinned = Math.max(pinned, p.getBoundingClientRect().right);
-    return Math.max(40, b.right - pinned);
-  }
+  // Home and the panel toggle sit in #tabs-pinned, before the left arrow, so the strip's own width is all there is to scroll.
+  function visibleWidth() { return Math.max(40, bar.getBoundingClientRect().width); }
   function scrollBySide(dir) { bar.scrollBy({ left: dir * Math.round(visibleWidth() * 0.9), behavior: "smooth" }); }
   left.addEventListener("click", () => scrollBySide(-1));
   right.addEventListener("click", () => scrollBySide(1));
@@ -93,7 +88,7 @@
     menu.hidden = true;
     all.setAttribute("aria-expanded", "false");
     drawn = "";
-    const back = all.hidden ? bar.querySelector("[data-tab-go], [data-view]") : all;
+    const back = all.hidden ? (bar.querySelector("[data-tab-go]") || $("tabs-pinned").querySelector("[data-view]")) : all;
     if (refocus && back) back.focus({ preventScroll: true });
   }
 

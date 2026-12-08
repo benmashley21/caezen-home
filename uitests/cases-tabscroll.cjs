@@ -161,7 +161,6 @@ module.exports = [
     const m = await page.evaluate(() => {
       const b = document.getElementById("tabs").getBoundingClientRect();
       const hit = (el) => { const r = el.getBoundingClientRect(); const t = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.width > 0 && el.contains(t); };
-      const pinned = Math.max(...[...document.querySelectorAll("#tabs-pinned .tab.home, #tabs-pinned .rail-toggle")].map((e) => e.getBoundingClientRect().right));
       const tab = document.querySelector(".tab[data-sid]").getBoundingClientRect();
       return { home: hit(document.querySelector(".tab.home")), toggle: hit(document.querySelector(".rail-toggle")), room: b.width, tab: tab.width };
     });

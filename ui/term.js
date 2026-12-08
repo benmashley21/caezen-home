@@ -383,7 +383,7 @@
     $("tabs-pinned").innerHTML =
       `<button class="tab home" type="button" data-view="home"${onTerminal ? "" : ' aria-current="page"'}>Home</button>` + rail;
     $("tabs").innerHTML = items;
-    if (focused) { const q = `[${focused[0]}="${cssEsc(focused[1])}"]`; const f = document.querySelector(`#tabs ${q}, #tabs-pinned ${q}`); if (f) f.focus({ preventScroll: true }); }
+    if (focused) { const q = `[${focused[0]}="${cssEsc(focused[1])}"]`; const f = $("tabs").querySelector(q) || $("tabs-pinned").querySelector(q); if (f) f.focus({ preventScroll: true }); }
     if (active !== revealed) { revealed = active; revealActive(); }  // a newly active tab comes into view; a manual scroll is left alone
     afterRender();  // a drag in progress carries over to the rebuilt bar
   }

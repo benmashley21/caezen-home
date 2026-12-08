@@ -18,8 +18,9 @@
     right.classList.toggle("off", bar.scrollLeft + bar.clientWidth >= bar.scrollWidth - EDGE);
     const n = chatTabs().length;
     all.hidden = !overflow || n === 0;
-    if ($("tabs-count").textContent !== String(n)) {
-      $("tabs-count").textContent = String(n);
+    const count = $("tabs-count");
+    if (count && count.textContent !== String(n)) {
+      count.textContent = String(n);
       all.setAttribute("aria-label", `All open tabs (${n})`);
       all.title = `All open tabs (${n})`;
     }

@@ -23,7 +23,10 @@
 .slai-opt { align-items: flex-start }
 .slai-opt input { margin-top: 3px }
 .slai-warn { margin: 8px 0 0; padding: 8px 10px; border-left: 3px solid var(--amber); background: var(--surface); color: var(--ink-2); font-size: 12.5px }
-.slai-ok { color: var(--green); font-size: 13px; margin: 8px 0 }
+.slai-ok { color: var(--slai-ok, #1c7241); font-size: 13px; margin: 8px 0 }  /* --green is 4.42:1 on the light wizard background (--hover); #1c7241 is 4.91:1 */
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .slai-wiz { --slai-ok: var(--green) } }
+:root[data-theme="dark"] .slai-wiz { --slai-ok: var(--green) }
+.slai-vh { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0 }
 .slai-bad { color: var(--red); font-size: 13px; margin: 8px 0 }
 .slai-picks { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 14px; margin-top: 8px }
 .slai-pick { display: flex; flex-direction: column; gap: 3px }

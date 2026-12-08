@@ -126,7 +126,8 @@ class System:
                 return None
             return status.total, status.avail
         if sys.platform == "darwin":
-            out = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=3).stdout.strip()
+            out = subprocess.run(["sysctl", "-n", "hw.memsize"], capture_output=True, text=True, timeout=3, stdin=subprocess.DEVNULL,
+                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout.strip()
             return (int(out), None) if out.isdigit() else None
         fields = {}
         with open("/proc/meminfo", encoding="ascii", errors="replace") as handle:

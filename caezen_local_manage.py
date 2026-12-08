@@ -44,17 +44,14 @@ def status_info(config: cfg.LocalConfig = None, client=None, data_dir=None) -> d
     try:
         client = client or client_for(config)
         info["version"] = client.version()
-        names = client.models()
+        sizes = client.sizes() if hasattr(client, "sizes") else None  # Ollama: one /api/tags gives names and sizes
+        names = sorted(sizes) if sizes is not None else client.models()
     except EngineError as err:
         info["reason"] = str(err)
         return info
     info["reachable"] = True
     info["models_installed"] = names
-    if hasattr(client, "sizes"):  # Ollama says how big each model is, which the ratings use
-        try:
-            info["model_sizes"] = client.sizes()
-        except EngineError:
-            pass
+    info["model_sizes"] = sizes or {}
     for task, entry in info["chosen"].items():
         entry["installed"] = installed(entry["model"], names)
     info["usable"] = any(e["installed"] for e in info["chosen"].values())
@@ -98,8 +95,8 @@ def _placement(client, model: str) -> str:
     try:
         loaded = client.ps()
     except EngineError:
-        return "Not reported by this engine"
+        return fit.UNKNOWN_PLACEMENT
     for row in loaded:
         if row["name"] == model or row["name"] == model + ":latest" or row["name"] + ":latest" == model:
             return fit.placement(row["size"], row["size_vram"])
-    return "Not reported by this engine"
+    return fit.UNKNOWN_PLACEMENT

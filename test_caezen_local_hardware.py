@@ -59,7 +59,11 @@ def test_probe_notes_a_card_whose_memory_could_not_be_read():
 @pytest.mark.parametrize("name,gb,integrated", [
     ("Intel(R) UHD Graphics 770", 0.125, True), ("Intel(R) Iris(R) Xe Graphics", 0.5, True), ("Intel(R) Arc(TM) Graphics", 0.1, True),
     ("AMD Radeon(TM) Graphics", 0.5, True), ("AMD Radeon(TM) Vega 8 Graphics", 2, True), ("AMD Radeon 780M Graphics", 4, True),
-    ("Invented RTX 9000", 12, False), ("Intel(R) Arc(TM) A770 Graphics", 16, False), ("Invented card", 0.5, True)])
+    ("Invented RTX 9000", 12, False), ("Intel(R) Arc(TM) A770 Graphics", 16, False), ("Invented card", 0.5, True),
+    ("AMD Radeon RX Vega 56", 8, False), ("AMD Radeon RX Vega 64", 8, False), ("AMD Radeon Pro W7800 Graphics", 32, False),
+    ("AMD Radeon VII", 16, False), ("AMD Radeon RX 580 Series", 8, False), ("AMD Radeon RX 7900 XTX", 24, False),
+    ("AMD Radeon Vega 8 Graphics", 2, True), ("Intel(R) Iris(R) Xe Graphics", 2, True), ("Intel(R) HD Graphics 530", 1, True),
+    ("Intel(R) Arc(TM) Graphics", 2, True)])
 def test_integrated_graphics_are_recognised(name, gb, integrated):
     assert hardware.is_integrated(name, int(gb * GB)) is integrated
 
@@ -124,10 +128,13 @@ def test_nvidia_smi_reading_uses_fixed_arguments_and_survives_failure():
 
     def missing(cmd, **kw):
         raise FileNotFoundError()
-    gpus = hardware.nvidia_gpus(run)
-    assert [(g["name"], g["vram"]) for g in gpus] == [("Invented RTX 9000", 12288 * 1024 * 1024)] and seen == [hardware.NVIDIA_SMI]
-    assert hardware.nvidia_gpus(missing) == []
-    assert hardware.nvidia_gpus(lambda cmd, **kw: subprocess.CompletedProcess(cmd, 9, "", "")) == []
+    gpus = hardware.nvidia_gpus(run, which=lambda name: "C:/found/nvidia-smi.exe")
+    assert [(g["name"], g["vram"]) for g in gpus] == [("Invented RTX 9000", 12288 * 1024 * 1024)]
+    assert seen == [["C:/found/nvidia-smi.exe"] + hardware.NVIDIA_SMI[1:]]  # the path PATH found, fixed arguments
+    found = lambda name: "nvidia-smi"  # noqa: E731
+    assert hardware.nvidia_gpus(missing, which=found) == []
+    assert hardware.nvidia_gpus(lambda cmd, **kw: subprocess.CompletedProcess(cmd, 9, "", ""), which=found) == []
+    assert hardware.nvidia_gpus(lambda cmd, **kw: (_ for _ in ()).throw(UnicodeDecodeError("utf-8", b"", 0, 1, "bad")), which=found) == []
 
 
 def test_models_folder_uses_ollama_models_then_the_nearest_existing_parent(tmp_path):
@@ -176,6 +183,20 @@ def test_missing_values_rate_unknown():
     assert fit.rate(int(2 * GB), unread) == "slow"
 
 
+def test_a_card_with_unreadable_memory_is_not_called_integrated_and_is_not_rated_on_a_guess():
+    gpus = hardware.registry_gpus(FakeWinreg([{"DriverDesc": "Invented RTX 9000"}]))
+    assert gpus[0]["integrated"] is False and gpus[0]["vram_known"] is False
+    hw = hw_of(16, *gpus)
+    assert fit.rate(int(20 * GB), hw) == "unknown" and fit.rate(int(2 * GB), hw) == "slow"
+    assert "depends on its graphics card" in fit.fit(int(2 * GB), hw)["hint"]
+
+
+def test_no_card_listed_because_the_reading_failed_is_not_no_card():
+    failed = hw_of(16, notes=["Couldn't read the graphics card."])
+    assert fit.rate(int(20 * GB), failed) == "unknown"
+    assert fit.rate(int(20 * GB), hw_of(16)) == "too_big"  # a clean reading with no card really is no card
+
+
 def test_fit_has_text_for_every_rating():
     for size in (2, 6, 40):
         got = fit.fit(int(size * GB), hw_of(16, card("Invented RTX 9000", 8)))
@@ -205,6 +226,7 @@ def test_disk_warning_needs_the_download_plus_a_gigabyte():
 @pytest.mark.parametrize("size,vram,text", [
     (1000, 1000, "Ran fully on the graphics card"), (1000, 995, "Ran fully on the graphics card"),
     (1000, 600, "Ran partly on the graphics card (60%)"), (1000, 0, "Ran on the processor"),
-    (0, 0, "Not reported by this engine"), (None, 5, "Not reported by this engine"), (1000, -1, "Not reported by this engine")])
+    (0, 0, "Couldn't tell where it ran"), (None, 5, "Couldn't tell where it ran"), (1000, -1, "Couldn't tell where it ran"),
+    (1000, None, "Couldn't tell where it ran"), (1000, True, "Couldn't tell where it ran")])
 def test_placement_wording(size, vram, text):
     assert fit.placement(size, vram) == text

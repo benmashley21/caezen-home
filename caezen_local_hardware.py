@@ -15,16 +15,19 @@ GB = 1024 ** 3
 DISPLAY_CLASS = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}"
 NVIDIA_SMI = ["nvidia-smi", "--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]
 SKIP_ADAPTER = re.compile(r"microsoft (basic|remote|hyper-v)|remote display|virtual|indirect display|parsec|displaylink", re.I)
-INTEGRATED = re.compile(r"intel.*(uhd|iris|hd graphics|arc\(tm\) graphics|arc graphics)|radeon\(tm\) graphics|radeon.*vega|radeon \d{3}m\b|amd.*graphics$", re.I)
+INTEGRATED = re.compile(r"intel.*(uhd|iris|hd graphics|arc\(tm\) graphics|arc graphics)|radeon\(tm\) graphics|radeon(?!.*\b(rx|pro|vii)\b).*vega|radeon \d{3}m\b", re.I)
 INTEGRATED_BELOW = 1 * GB  # less dedicated memory than this: it is shared memory in all but name
 
 
-def is_integrated(name: str, vram: int) -> bool:
-    return bool(INTEGRATED.search(name or "")) or vram < INTEGRATED_BELOW
+def is_integrated(name: str, vram: int, known: bool = True) -> bool:
+    """Shared-memory graphics, by name, or by having under 1 GB of its own. When the memory could not be read only the
+    name decides: a missing figure says nothing about the card."""
+    return bool(INTEGRATED.search(name or "")) or (known and vram < INTEGRATED_BELOW)
 
 
 def _gpu(name: str, vram: int, **more) -> dict:
-    return {"name": " ".join(str(name).split())[:80], "vram": int(vram), "integrated": is_integrated(name, vram), "unified": False, **more}
+    return {"name": " ".join(str(name).split())[:80], "vram": int(vram), "integrated": is_integrated(name, vram, more.get("vram_known", True)),
+            "unified": False, **more}
 
 
 def _number(value):
@@ -70,12 +73,18 @@ def registry_gpus(winreg) -> list:
     return gpus
 
 
-def nvidia_gpus(run) -> list:
+NVSMI_FALLBACK = os.path.join(os.environ.get("SystemRoot", r"C:\Windows"), "System32", "nvidia-smi.exe")
+
+
+def nvidia_gpus(run, which=shutil.which) -> list:
     """Graphics cards that nvidia-smi reports (its memory figure is the reliable one), [] when it is not there."""
+    exe = which("nvidia-smi") or (NVSMI_FALLBACK if os.path.isfile(NVSMI_FALLBACK) else "")  # never the current folder
+    if not exe:
+        return []
     try:
-        done = run(list(NVIDIA_SMI), capture_output=True, text=True, timeout=3, stdin=subprocess.DEVNULL,
-                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-    except (OSError, subprocess.SubprocessError):
+        done = run([exe] + NVIDIA_SMI[1:], capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=3,
+                   stdin=subprocess.DEVNULL, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, ValueError, subprocess.SubprocessError):
         return []
     if done.returncode != 0:
         return []

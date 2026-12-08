@@ -57,6 +57,7 @@ class LocalAiActions:
     _lai_registered = None  # None until asked: finding out runs `claude`, which opening the page never does
     _lai_winget = staticmethod(subprocess.run)  # tests replace this: no real winget
     _lai_probe = staticmethod(hardware.probe)  # tests replace this: no real hardware reading
+    _lai_hw_lock = threading.Lock()
     _lai_hw = None  # (when, reading) of this computer, from the last wizard look
     _lai_sizes = {}  # installed model name -> bytes, from the last look for the server
 
@@ -213,10 +214,11 @@ class LocalAiActions:
                 return _fail("That isn't one of the choices.")
             out["note"] = REMOTE_NOTE
         else:
-            now = time.monotonic()
-            if self._lai_hw is None or now - self._lai_hw[0] > HARDWARE_KEEP:
-                self._lai_hw = (now, self._lai_probe())
-            hw = self._lai_hw[1]
+            with self._lai_hw_lock:  # two calls at once share one reading
+                now = time.monotonic()
+                if self._lai_hw is None or now - self._lai_hw[0] > HARDWARE_KEEP:
+                    self._lai_hw = (now, self._lai_probe())
+                hw = self._lai_hw[1]
             out["hardware"] = {k: hw.get(k) for k in ("os", "ram_total", "ram_available", "gpus", "disk_free", "notes")}
         approx = fit.APPROX_BYTES
         out["fits"] = {"installed": {n: {**fit.fit(size, hw), "bytes": size} for n, size in self._lai_sizes.items()},

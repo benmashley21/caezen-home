@@ -17,6 +17,7 @@ RAM_CHOICES = {"unknown": None, "8": 8, "16": 16, "32": 32, "64": 64}
 APPROX_BYTES = {"qwen3:4b": int(2.6 * GB), "qwen3:8b": int(5.2 * GB), "qwen3:14b": int(9.3 * GB),
                 "llama3.2:3b": int(2.0 * GB), "nomic-embed-text": int(0.3 * GB)}
 
+UNKNOWN_PLACEMENT = "Couldn't tell where it ran"
 LABELS = {"fast": "Fast", "slow": "Works, slower", "too_big": "Too big", "unknown": "Unknown"}
 
 
@@ -38,6 +39,17 @@ def gpu_memory(hw: dict):
     return best, known
 
 
+def gpu_unsure(hw: dict) -> bool:
+    """True when the graphics card is not known: a remote "don't know", a card whose memory could not be read, or no card
+    listed because the reading failed. Nothing is rated Too big on that."""
+    if hw.get("gpu_unsure"):
+        return True
+    gpus = hw.get("gpus") or []
+    if any(g.get("vram_known") is False for g in gpus):
+        return True
+    return not gpus and any("graphics card" in n for n in hw.get("notes") or [])
+
+
 def rate(model_bytes, hw) -> str:
     """fast: fits the graphics card; slow: fits in memory and runs on the processor; too_big; unknown."""
     if not model_bytes or not hw:
@@ -51,7 +63,7 @@ def rate(model_bytes, hw) -> str:
         return "unknown"
     if need <= ram - RAM_HEADROOM:
         return "slow"
-    if hw.get("gpu_unsure") or not vram_known:  # a card we know nothing about might still hold it
+    if gpu_unsure(hw):  # a card we know nothing about might still hold it
         return "unknown"
     return "too_big"
 
@@ -60,7 +72,7 @@ def hint(rating: str, hw: dict) -> str:
     if rating == "fast":
         return "Fits in the graphics card's memory, so it should answer quickly."
     if rating == "slow":
-        if hw.get("gpu_unsure"):
+        if gpu_unsure(hw):
             return "Fits in memory. How fast depends on its graphics card."
         return "Fits in memory but runs on the processor, so answers take longer."
     if rating == "too_big":
@@ -92,8 +104,8 @@ def remote_hardware(gpu_choice, ram_choice) -> dict:
 
 def placement(size, size_vram) -> str:
     """Where a model that has just answered was running, from Ollama's /api/ps: size, and how much of it is in GPU memory."""
-    if not isinstance(size, int) or not isinstance(size_vram, int) or size <= 0 or size_vram < 0:
-        return "Not reported by this engine"
+    if any(isinstance(v, bool) or not isinstance(v, int) for v in (size, size_vram)) or size <= 0 or size_vram < 0:
+        return UNKNOWN_PLACEMENT
     share = min(size_vram / size, 1.0)
     if share >= 0.99:
         return "Ran fully on the graphics card"

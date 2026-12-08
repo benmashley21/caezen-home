@@ -75,7 +75,8 @@ def test_trial_run_says_where_the_model_ran(made):
         for ps, text in [([{"name": "small:latest", "size": 1000, "size_vram": 1000}], "Ran fully on the graphics card"),
                          ([{"name": "small:latest", "size": 1000, "size_vram": 400}], "Ran partly on the graphics card (40%)"),
                          ([{"name": "small:latest", "size": 1000, "size_vram": 0}], "Ran on the processor"),
-                         ([], "Not reported by this engine")]:
+                         ([], "Couldn't tell where it ran"),
+                         ([{"name": "small:latest", "size": 1000}], "Couldn't tell where it ran")]:
             server.ps_models = ps
             made.local_ai_trial("summarise")
             assert finish(made)["result"]["placement"] == text

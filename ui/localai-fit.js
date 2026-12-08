@@ -25,9 +25,10 @@
 
   function gpuLine(g) {
     const name = esc(g.name);
+    if (g.vram_known === false && !g.integrated) return `${name}: its memory could not be read`;
     if (g.unified) return `${name}: shares the computer's memory, so the graphics can use most of it`;
     if (g.integrated) return `${name}: built-in graphics (shares memory), so models run on the processor`;
-    return g.vram_known === false ? `${name}: its memory could not be read` : `${name}: ${gb(g.vram)} of its own memory`;
+    return `${name}: ${gb(g.vram)} of its own memory`;
   }
 
   function select(id, label, key, labels) {
@@ -58,7 +59,7 @@
   function suggestion(model) {
     const f = fitOf(model, false);
     if (!f) return "";
-    return `${f.bytes ? ` <span class="shelp">(about ${gb(f.bytes)}, approximate)</span>` : ""} ${withHint(f)}${f.disk ? ` <span class="slai-bad" role="note">${esc(f.disk)}</span>` : ""}`;
+    return `${f.bytes ? ` <span class="shelp">(about ${gb(f.bytes)}, approximate)</span>` : ""} ${withHint(f)}${f.disk ? ` <span class="slai-bad slai-disk" role="note">${esc(f.disk)}</span>` : ""}`;
   }
   const optionText = (name) => { const f = fitOf(name, true); return f ? ` (${f.label})` : ""; };
 

@@ -127,8 +127,9 @@ class OllamaClient(Client):
         for m in self._json("/api/ps").get("models", []):
             if isinstance(m, dict):
                 size, vram = m.get("size"), m.get("size_vram")
-                rows.append({"name": str(m.get("name") or m.get("model") or ""), "size": size if isinstance(size, int) else 0,
-                             "size_vram": vram if isinstance(vram, int) else 0})
+                good = lambda v: isinstance(v, int) and not isinstance(v, bool)  # noqa: E731
+                rows.append({"name": str(m.get("name") or m.get("model") or ""), "size": size if good(size) else 0,
+                             "size_vram": vram if good(vram) else None})  # None: not reported, which is not "none in GPU memory"
         return rows
 
     def chat(self, model: str, system: str, user: str, json_mode: bool = False) -> Chat:

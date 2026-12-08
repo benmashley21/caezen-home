@@ -52,3 +52,9 @@
 .slai-fit-too_big { border-color: var(--red) }
 .slai-pickfit { font-size: 12px }
 .slai-inst li { color: var(--ink-2) }
+/* Contrast on the wizard panel (--hover): the low-disk warning is 5.23:1 in light (the shared red is 4.39:1 there); the
+   muted example text is --ink-2, 5.84:1 in dark (--ink-3 is 4.45:1). */
+.slai-wiz .slai-disk { color: #b32d22 }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .slai-wiz .slai-disk { color: var(--red) } :root:not([data-theme="light"]) .slai-wiz .slai-ex { color: var(--ink-2) } }
+:root[data-theme="dark"] .slai-wiz .slai-disk { color: var(--red) }
+:root[data-theme="dark"] .slai-wiz .slai-ex { color: var(--ink-2) }

@@ -97,7 +97,7 @@ def test_ollama_sizes_and_ps():
         c = fake.client()
         assert c.sizes() == {"embed:latest": 0, "small:latest": 2_000_000_000}  # no usable size is 0, not a guess
         assert c.models() == ["embed:latest", "small:latest"]
-        assert c.ps() == [{"name": "small:latest", "size": 3000, "size_vram": 1500}, {"name": "x", "size": 0, "size_vram": 0}]
+        assert c.ps() == [{"name": "small:latest", "size": 3000, "size_vram": 1500}, {"name": "x", "size": 0, "size_vram": None}]  # no figure is not "none on the card"
         assert fake.requests[-1]["method"] == "GET" and fake.requests[-1]["path"] == "/api/ps"
 
 

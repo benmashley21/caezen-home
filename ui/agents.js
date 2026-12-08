@@ -136,7 +136,7 @@
     if (tries === 0) CZ.settings.open();
     const nav = document.querySelector('[data-sset-nav="local-ai"]');
     if (nav) nav.click();
-    else if (tries < 40) setTimeout(() => openLocalAiSettings(tries + 1), 50);
+    else if (tries < 40 && CZ.getView() === "settings") setTimeout(() => openLocalAiSettings(tries + 1), 50);
   }
 
   function card(a, owner = {}) {

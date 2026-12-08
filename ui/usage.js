@@ -215,7 +215,10 @@
   }
 
   // "about $0.23", or "under $0.01" for a small saving. Always an estimate, never an exact figure.
-  const money = (usd) => (usd < 0.01 ? "under $0.01" : `about $${usd < 10 ? usd.toFixed(2) : Math.round(usd)}`);
+  const money = (usd) => {
+    const cents = Math.round(usd * 100) / 100;
+    return cents < 0.01 ? "under $0.01" : `about $${cents < 10 ? cents.toFixed(2) : Math.round(cents)}`;
+  };
 
   function renderSavings(r) {
     const box = $("usave");
@@ -223,10 +226,10 @@
     if (!r || !r.ok || !r.show) { box.hidden = true; box.textContent = ""; return; }
     box.hidden = false;
     const body = r.calls
-      ? `<span class="umval">${r.calls} ${r.calls === 1 ? "call" : "calls"} · saved ${money(r.saved_usd)}</span>
-        <span class="umsub">${tokens(r.input_tokens)} tokens in · ${tokens(r.output_tokens)} out, handled locally</span>`
+      ? `<span class="umval">saved ${money(r.saved_usd)} (estimate)</span>
+        <span class="umsub">${r.calls} ${r.calls === 1 ? "call" : "calls"} · ${tokens(r.input_tokens)} tokens in · ${tokens(r.output_tokens)} out, handled locally</span>`
       : `<span class="umsub">No local calls in this window.</span>`;
-    box.innerHTML = `<div class="umrow" title="${esc(SAVE_HELP)}"><span class="mname">Local AI (free)<span class="umest">estimate</span></span>${body}</div>`;
+    box.innerHTML = `<div class="umrow" title="${esc(SAVE_HELP)}"><span class="mname">Local AI (free)</span>${body}</div>`;
   }
 
   async function loadSavings() {

@@ -34,6 +34,15 @@ const cases = [
     ok((await page.textContent("#main")).includes("Local AI is off"), "off line");
     ok(await page.locator("[data-localai-open]").count() === 1, "one link");
   } },
+  { name: "local row: going to Settings and back shows what changed there", async run({ page }) {
+    await agentsWith(page, "off");
+    await page.click("[data-localai-open]");
+    await page.waitForSelector(".settings-page .ssec");
+    await page.evaluate(() => { window.CAEZEN_SNAPSHOT.agents_local = "on"; }); // what the wizard would have saved
+    await page.keyboard.press("Escape");
+    await page.waitForSelector(".local-tier");
+    ok(!(await page.textContent("#main")).includes("Local AI is off"), "still says off after returning");
+  } },
   { name: "local savings: the popover shows calls, tokens and an estimate with its explanation", async run({ page }) {
     await savingsWith(page, "data");
     const box = page.locator("#usave");

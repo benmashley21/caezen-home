@@ -78,7 +78,7 @@ def test_meter_is_hidden_only_when_the_ledger_is_empty_and_local_ai_is_off(tmp_p
 def test_bridge_local_savings_uses_the_popover_window(tmp_path, monkeypatch):
     import caezen_data
     monkeypatch.setattr(caezen_data, "DATA_DIR", tmp_path)
-    _record(tmp_path, NOW_DT - timedelta(hours=3))
+    _record(tmp_path, NOW_DT - timedelta(minutes=30))  # inside Today in any time zone
     _record(tmp_path, NOW_DT - timedelta(days=10))
     api = _api(tmp_path, cfg.LocalConfig(mode="this"))
     assert api.local_savings("today")["calls"] == 1
@@ -103,3 +103,18 @@ def test_agents_local_row_reports_the_last_known_state_without_asking_claude(tmp
 def test_agents_page_data_has_the_local_row_with_no_tier_script(tmp_path):
     data = _api(tmp_path).get_agents()  # no set-tier.ps1 in this home
     assert data["ok"] is True and data["ladder"] == [] and data["local"]["mode"] == "off"
+
+
+def test_cheapest_row_ignores_rows_without_a_positive_price(monkeypatch):
+    import caezen_prices
+    monkeypatch.setitem(caezen_prices.PRICES, "broken", {"in": 0, "out": 0, "cw": 0, "cr": 0})
+    assert cheapest_row()[0] != "broken"
+
+
+def test_window_totals_counts_the_rotated_file_and_survives_an_infinite_token_field(tmp_path):
+    path = ledger.ledger_file(tmp_path)
+    path.parent.mkdir(parents=True)
+    path.with_name("ledger.1.jsonl").write_text('{"t":"2026-11-17T10:00:00Z","ok":true,"in":100,"out":10}\n', encoding="utf-8")
+    path.write_text('{"t":"2026-11-17T11:00:00Z","ok":true,"in":1e999,"out":5}\n', encoding="utf-8")
+    t = ledger.window_totals(NOW - DAY, NOW, tmp_path)
+    assert (t["calls"], t["input_tokens"], t["output_tokens"]) == (2, 100, 15)

@@ -60,5 +60,6 @@ def weighted_value(model: str, inp: int, out: int, cache_write: int, cache_read:
 def cheapest_row() -> tuple:
     """(row name, prices) of the row with the lowest list price per token (input plus output). The local AI savings
     estimate uses it, so it never over-claims: the work is priced at the least a Claude model could have charged."""
-    name = min(PRICES, key=lambda n: PRICES[n]["in"] + PRICES[n]["out"])
-    return name, PRICES[name]
+    usable = {n: p for n, p in PRICES.items() if p["in"] > 0 and p["out"] > 0}
+    name = min(usable, key=lambda n: PRICES[n]["in"] + PRICES[n]["out"])
+    return name, usable[name]

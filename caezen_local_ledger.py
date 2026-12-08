@@ -96,6 +96,6 @@ def window_totals(start_ms: int, end_ms: int, data_dir=None, rows=None) -> dict:
         for key, field in (("input_tokens", "in"), ("output_tokens", "out")):
             try:
                 result[key] += max(0, int(row.get(field) or 0))
-            except (TypeError, ValueError):
+            except (TypeError, ValueError, OverflowError):
                 pass
     return result

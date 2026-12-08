@@ -34,7 +34,14 @@
 .slai-ex { margin: 4px 0 8px; padding: 0; list-style: none; display: grid; gap: 4px; font-size: 12.5px; color: var(--ink-3) }
 .slai-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 12.5px }
 .slai-bar progress { width: 220px; max-width: 100% }
-.slai-verdict { margin: 4px 0; font-size: 13px }
+.slai-jobs { margin: 8px 0; padding: 0; list-style: none; display: grid; gap: 10px }
+.slai-job { padding: 8px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface) }
+.slai-job h5 { margin: 0 0 4px }
+.slai-verdict { margin: 4px 0; padding-left: 8px; border-left: 3px solid var(--ink-3); font-size: 13px; color: var(--ink) }  /* the word says it; the bar only backs it up */
+.slai-v-good, .slai-v-ok { border-left-color: var(--green) }
+.slai-v-slow { border-left-color: var(--amber) }
+.slai-v-too_slow { border-left-color: var(--red) }
+.slai-confirm { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px }
 .slai-advice { margin: 6px 0; padding-left: 18px; font-size: 13px; color: var(--ink-2); display: grid; gap: 6px }
 .slai-advice .btn { margin-left: 4px }
 .slai-sample { margin: 6px 0 0; padding: 8px 10px; max-height: 160px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); font-family: var(--f-mono); font-size: 12px }

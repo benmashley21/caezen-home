@@ -39,9 +39,35 @@
   let job = null, seq = 0, found = null, installed = null;
 
   const state = () => ({ ...S, windows: opts().windows !== false, variant_reason: opts().variant ? "Set by the main Caezen Home window." : "", models: { ...S.models }, address: S.url || (S.mode === "this" ? S.default_url : "") });
-  const start = (kind, result) => { seq += 1; job = { id: seq, kind, state: "done", progress: {}, result }; return { ok: true, message: "", job: seq }; };
+  const start = (kind, result, progress) => { seq += 1; job = { id: seq, kind, state: "done", progress: progress || {}, result }; return { ok: true, message: "", job: seq }; };
   const names = () => installed || opts().installed || ["qwen3:8b", "nomic-embed-text:latest"];
   const here = () => (found === null ? opts().found !== false : found);
+
+  // The test step's rows: what the app's run_all would say for a model of a given profile (good, ok, slow, too_slow), set with
+  // CAEZEN_SNAPSHOT.local_ai.profiles = { "qwen3:8b": "slow" }. A mirror of caezen_local_advice.NEEDS and job_verdict.
+  const norm = (m) => (m || "").replace(/:latest$/, "");
+  const NEEDS = { summarise: { reading: [100, 50, 20], writing: [8, 8, 2] }, extract: { reading: [100, 50, 20], writing: [10, 5, 2] }, classify: { reading: [100, 50, 20], writing: [2, 2, 0.5] }, draft: { writing: [20, 8, 2] }, search: { reading: [300, 100, 30] } };
+  const WORDS = ["Too slow", "Slow", "Fast enough", "Good"], LEVELS = ["too_slow", "slow", "ok", "good"];
+  const CHAT = { good: [24.5, 310, 0.6], ok: [9, 60, 3.4], slow: [4.1, 22, 1], too_slow: [1.4, 30, 45] };
+  const EMBED = { good: [null, 350, 0.5], ok: [null, 150, 1.2], slow: [null, 40, 2], too_slow: [null, 12, 40] };
+  function testRow(task, model, profile, jobs) {
+    const embed = task === "search" && !jobs.some(([t, m]) => t !== "search" && m === model);
+    const [writing, reading, load] = (embed ? EMBED : CHAT)[profile] || CHAT.good;
+    const got = { writing, reading };
+    const scored = Object.entries(NEEDS[task]).filter(([m]) => got[m] != null).map(([m, n]) => [got[m] >= n[0] ? 3 : got[m] >= n[1] ? 2 : got[m] >= n[2] ? 1 : 0, m, n]);
+    const [level, metric, need] = scored.reduce((a, b) => (b[0] < a[0] ? b : a));
+    const reason = level === 3 ? "Faster than this job needs: " + Object.entries(got).filter(([, v]) => v != null).map(([m, v]) => m + " " + v + " tokens/s").join(" and ") + "."
+      : level === 2 ? `${metric[0].toUpperCase() + metric.slice(1)} is ${got[metric]} tokens/s, enough for this job (${need[0]} or more would be good).`
+      : `${metric[0].toUpperCase() + metric.slice(1)} is ${got[metric]} tokens/s; this job needs ${need[1]} or more to be fast enough.`;
+    const placement = level < 2 ? "Ran partly on the graphics card (40%)" : opts().hw === "cpu_only" ? "Ran on the processor" : opts().hw === "big_gpu" ? "Ran fully on the graphics card" : "Ran partly on the graphics card (62%)";
+    const have = names().some((n) => norm(n) === "qwen3:4b");
+    const advice = [];
+    if (level < 2 && !embed) advice.push({ text: "This model is bigger than your graphics card's memory, so part of it runs on the processor. A smaller model that fits will be much faster. Try qwen3:4b (" + (have ? "already installed" : "a download of about 2.6 GB") + ").", action: { kind: have ? "use" : "download", model: "qwen3:4b", task } });
+    if (load > 30) advice.push({ text: "Loading took " + load + " s; that only happens after the model has been idle. Keeping it loaded longer (Ollama's keep_alive setting) avoids this." });
+    return { task, model, ok: true, error: "", reply: embed ? "" : "I am working. <b>(shown as plain text)</b>", seconds: 1.2, input_tokens: 11, output_tokens: embed ? 0 : 24, placement,
+      writing_tokens_per_second: writing, reading_tokens_per_second: reading, load_seconds: load, approximate: false, advice, size_bytes: Math.round((SIZES[model] || 0) * GB),
+      shared_with: jobs.filter(([t, m]) => m === model && t !== task).map((j) => j[0]), verdict: { level: LEVELS[level], word: WORDS[level], reason } };
+  }
 
   const PV = {
     local_ai_state: () => state(),
@@ -88,16 +114,22 @@
     local_ai_install_ollama: () => (opts().windows === false ? { ok: false, message: "Installing from here works on Windows only. Download Ollama from ollama.com/download." }
       : (found = true, start("install", opts().fail ? { ok: false, error: "The install did not finish: preview failure" } : { ok: true, error: "" }))),
     local_ai_pull: (m) => (MODEL.test((m || "").trim()) ? (installed = [...names(), m.trim()], start("pull", { ok: true, error: "", model: m.trim() })) : { ok: false, message: "Type the name of the model to download." }),
-    local_ai_trial: (t) => start("trial", !S.models[t] ? { ok: false, error: "No model is chosen for this job." } : (() => {
-      const slow = opts().speed === "slow";  // set speed: "slow" for a slow, partly-on-the-card run with advice
-      const placement = slow ? "Ran partly on the graphics card (40%)" : opts().hw === "cpu_only" ? "Ran on the processor" : opts().hw === "big_gpu" ? "Ran fully on the graphics card" : "Ran partly on the graphics card (62%)";
-      const have = names().includes("qwen3:4b");
-      const advice = slow ? [{ text: "This model is bigger than your graphics card's memory, so part of it runs on the processor. A smaller model that fits will be much faster. Try qwen3:4b (" + (have ? "already installed" : "a download of about 2.6 GB") + ").", action: { kind: have ? "use" : "download", model: "qwen3:4b" } },
-        { text: "Loading took 45 s; that only happens after the model has been idle. Keeping it loaded longer (Ollama's keep_alive setting) avoids this." }] : [];
-      return { ok: true, reply: "I am working. <b>(shown as plain text)</b>", seconds: 1.2, input_tokens: 11, output_tokens: 24, error: "", placement,
-        writing_tokens_per_second: slow ? 1.4 : 24.5, reading_tokens_per_second: slow ? 30.2 : 310, load_seconds: slow ? 45 : 0.6, approximate: false,
-        verdict: slow ? "Too slow to be useful: try a smaller model or check it runs on the graphics card." : "Good.", advice };
-    })()),
+    local_ai_test_all: () => {
+      const jobs = TASKS.filter((t) => S.models[t]).map((t) => [t, S.models[t]]);
+      if (!jobs.length) return start("test", { ok: false, error: "No model is chosen yet.", rows: [] });
+      const profiles = opts().profiles || {};
+      const rows = jobs.map(([task, model]) => testRow(task, model, profiles[model] || "good", jobs));
+      const distinct = new Set(jobs.map((j) => j[1])).size;
+      return start("test", { ok: true, error: "", rows }, { index: distinct, total: distinct, model: jobs[jobs.length - 1][1] });
+    },
+    local_ai_delete_model: (m) => {
+      if (opts().variant) return { ok: false, message: "This window can't change settings." };
+      if (S.mode === "other") return { ok: false, message: "Delete it on that computer: Caezen Home won't remove models from another computer." };
+      if (TASKS.some((t) => norm(S.models[t]) === norm(m))) return { ok: false, message: "A job still uses that model. Remove it from the job first." };
+      if (!names().some((n) => norm(n) === norm(m))) return { ok: false, message: "That model isn't installed on this computer." };
+      installed = names().filter((n) => norm(n) !== norm(m));
+      return { ok: true, message: "Deleted " + m + "." };
+    },
     local_ai_check_registration: () => start("check_registration", { ok: true, registered: !!S.registered, current: !!S.registered, error: "" }),
     local_ai_register: () => (opts().claudeMissing ? start("register", { ok: false, changed: false, error: "Claude Code could not be run (claude not found)." }) : (S.registered = true, start("register", { ok: true, changed: true, error: "" }))),
     local_ai_unregister: () => (S.registered = false, start("unregister", { ok: true, changed: true, error: "" })),

@@ -21,6 +21,7 @@ import caezen_local_hardware as hardware
 import caezen_local_config as cfg
 import caezen_local_manage as manage
 import caezen_local_register as register
+import caezen_local_testall as testall
 from caezen_local_engine import EngineError
 from caezen_settings import LOCAL_AI_TEXT, VARIANT_REASON, check, clean_model
 
@@ -154,7 +155,7 @@ class LocalAiActions:
     def local_ai_cancel(self) -> dict:
         with self._lai_lock:
             job = self._lai_job
-            if job is None or job["state"] != "running" or job["kind"] != "pull":
+            if job is None or job["state"] != "running" or job["kind"] not in ("pull", "test"):
                 return _fail("Nothing to cancel.")
             job["cancel"].set()
         return {"ok": True, "message": "Cancelling"}
@@ -267,26 +268,54 @@ class LocalAiActions:
             return {**manage.pull_model(self._lai_config(), name, progress), "model": name}
         return self._lai_start("pull", work, True)
 
-    def local_ai_trial(self, task, choice=None) -> dict:
-        """Tests the model chosen for `task`. `choice` is the wizard's graphics card and memory answer for another
-        computer, as for local_ai_hardware. The result carries "advice" (caezen_local_advice) when the speed is poor."""
-        if task not in cfg.TASKS or task == "search":
-            return _fail("Choose one of the jobs that uses a chat model.")
-
+    def local_ai_test_all(self, choice=None) -> dict:
+        """Tests every job that has a model chosen, one distinct model at a time, as one background job (progress:
+        {"index", "total", "model"}; cancel stops between models). `choice` is the wizard's graphics card and memory answer
+        for another computer, as for local_ai_hardware. Read-only, so a --variant window may run it. The result is
+        caezen_local_testall.run_all's: {"ok", "error", "rows"}, a row per job with its speeds, verdict and advice."""
         def work(job):
             config = self._lai_config()
-            out = manage.trial_run(config, task)
-            out["advice"] = []
-            out["verdict"] = advice.verdict(out["writing_tokens_per_second"])
-            if out["ok"]:
-                try:
-                    hw, _ = self._lai_reading(choice)
-                    approx = {x["model"]: fit.APPROX_BYTES[x["model"]] for x in SUGGESTIONS if x["model"] in fit.APPROX_BYTES}
-                    out["advice"] = advice.advice(out, hw, config.model(task), dict(self._lai_sizes), approx)
-                except Exception:  # advice is a nicety: a failure in it must not hide the test result
-                    log.exception("local ai advice failed")
-            return out
-        return self._lai_start("trial", work)
+            try:
+                hw, remote = self._lai_reading(choice)
+            except Exception:  # advice is a nicety: no reading is not a reason to skip the test
+                log.exception("local ai hardware reading failed")
+                hw, remote = None, config.mode == "other"
+
+            def progress(p):
+                job["progress"] = p
+            return testall.run_all(config, hw, dict(self._lai_sizes), remote, progress, job["cancel"])
+        return self._lai_start("test", work)
+
+    def local_ai_delete_model(self, model) -> dict:
+        """Deletes an installed model from this computer's Ollama. Refused in a --variant window, for another computer
+        ("delete it on that computer"), for a name that isn't one the server lists as installed, and for a model that a
+        job still uses."""
+        if self._variant:
+            return _fail(VARIANT_REASON)
+        config = self._lai_config()
+        if config.mode == "other":
+            return _fail("Delete it on that computer: Caezen Home won't remove models from another computer.")
+        if config.engine != "ollama":
+            return _fail("Only Ollama models can be deleted from here.")
+        name, why = clean_model(model)
+        if why or not name:
+            return _fail(why or "Type the name of the model.")
+        if any(advice.norm(config.model(t)) == advice.norm(name) for t in cfg.TASKS):
+            return _fail("A job still uses that model. Remove it from the job first.")
+        with self._lai_lock:
+            if self._lai_job is not None and self._lai_job["state"] == "running":
+                return _fail("Another Local AI step is still running. Wait for it to finish.")
+        try:
+            client = manage.client_for(config)
+            installed = client.models()
+            exact = next((m for m in installed if advice.norm(m) == advice.norm(name)), "")
+            if not exact:
+                return _fail("That model isn't installed on this computer.")
+            client.delete(exact)
+        except EngineError as err:
+            return _fail(str(err))
+        self._lai_sizes = {n: b for n, b in self._lai_sizes.items() if advice.norm(n) != advice.norm(exact)}
+        return {"ok": True, "message": f"Deleted {exact}."}
 
     def local_ai_check_registration(self) -> dict:
         return self._lai_start("check_registration", lambda job: self._lai_remember(register.status(run=self._claude_run)))

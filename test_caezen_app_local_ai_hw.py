@@ -2,7 +2,7 @@
 a fake model server, invented numbers."""
 import caezen_local_config as cfg
 from local_ai_fakes import FakeEngine
-from test_caezen_app_local_ai import finish, made, point_at  # noqa: F401  (made is a fixture)
+from test_caezen_app_local_ai import finish, first_row, made, point_at  # noqa: F401  (made is a fixture)
 
 # ----- what this machine can run -----
 
@@ -78,8 +78,7 @@ def test_trial_run_says_where_the_model_ran(made):
                          ([], "Couldn't tell where it ran"),
                          ([{"name": "small:latest", "size": 1000}], "Couldn't tell where it ran")]:
             server.ps_models = ps
-            made.local_ai_trial("summarise")
-            assert finish(made)["result"]["placement"] == text
+            assert first_row(made)["placement"] == text
 
 
 def test_trial_run_on_an_openai_server_is_not_reported():
@@ -137,7 +136,6 @@ def test_trial_result_carries_advice_for_a_slow_model(made):
         point_at(made, server, {"local_ai_model_summarise": "big:latest"})
         made.local_ai_detect()
         finish(made)
-        made.local_ai_trial("summarise")
-        r = finish(made)["result"]
-    assert r["writing_tokens_per_second"] == 1.0
-    assert r["advice"][0]["action"] == {"kind": "use", "model": "tiny:latest"}
+        r = first_row(made)
+    assert r["writing_tokens_per_second"] == 1.0 and r["verdict"]["level"] == "too_slow"
+    assert r["advice"][0]["action"] == {"kind": "use", "model": "tiny:latest", "task": "summarise"}

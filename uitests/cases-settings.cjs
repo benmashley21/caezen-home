@@ -264,12 +264,10 @@ cases.push(
     await page.waitForSelector('[data-lai-in="msel-summarise"]');
     await page.selectOption('[data-lai-in="msel-summarise"]', "qwen3:8b");
     await page.click('[data-lai-act="next"]');
-    await page.waitForSelector('[data-lai-act="trial"]');
-    await page.click('[data-lai-act="trial"]');
-    await page.waitForSelector("#lai-sample");
-    same(await page.textContent("#lai-sample"), "I am working. <b>(shown as plain text)</b>", "sample");
-    same(await page.$$eval("#lai-sample b", (e) => e.length), 0, "no markup made from the model's words");
-    ok((await page.textContent(".slai-ok")).includes("Writing: 24.5 tokens/s"), "speed");
+    await page.waitForSelector("#lai-sample-summarise");
+    same(await page.textContent("#lai-sample-summarise"), "I am working. <b>(shown as plain text)</b>", "sample");
+    same(await page.$$eval("#lai-sample-summarise b", (e) => e.length), 0, "no markup made from the model's words");
+    ok((await page.textContent(".slai-wiz")).includes("Writing: 24.5 tokens/s"), "speed");
     await page.click('[data-lai-act="next"]');
     await page.click('[data-lai-act="register"]');
     await page.waitForSelector(".slai-ok");
@@ -478,9 +476,8 @@ cases.push(
     await page.waitForSelector('[data-lai-in="msel-summarise"]');
     await page.selectOption('[data-lai-in="msel-summarise"]', "qwen3:8b");
     await page.click('[data-lai-act="next"]');
-    await page.click('[data-lai-act="trial"]');
-    await page.waitForSelector("#lai-sample");
-    ok((await page.textContent(".slai-ok")).includes("Ran fully on the graphics card"), "on the test step");
+    await page.waitForSelector("#lai-sample-summarise");
+    ok((await page.textContent(".slai-wiz")).includes("Ran fully on the graphics card"), "on the test step");
     for (let i = 0; i < 2; i++) await page.click('[data-lai-act="next"]');
     await page.waitForSelector(".slai-sum");
     ok((await page.textContent(".slai-sum")).includes("Ran fully on the graphics card"), "in the summary");

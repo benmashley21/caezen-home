@@ -13,6 +13,10 @@ from caezen_local_engine import EngineError, make_client
 TRIAL_SYSTEM = "You are a test. Answer plainly."
 TRIAL_ASK = "Write three short sentences about why a tidy desk helps."  # long enough for a steady writing speed
 TRIAL_TOKENS = 120  # cap, so the test stays quick
+EMBED_TEXT = ("The quarterly invoice for the garden project was sent to the server team on Tuesday. Everyone agreed the holiday "
+              "rota needed another look before the next review, so the notes were moved to the shared folder, the old copies "
+              "were archived, and a short summary went out to the people who could not attend. The follow-up meeting is booked "
+              "for the end of the month, when the budget, the delivery dates and the open questions will be settled. ") * 2
 
 
 def client_for(config: cfg.LocalConfig, token=None, opener=None):
@@ -106,6 +110,38 @@ def trial_run(config: cfg.LocalConfig, task: str = "summarise", client=None) -> 
     else:
         out["writing_tokens_per_second"] = _rate(chat.output_tokens, chat.eval_ns, 1e9)
         out["reading_tokens_per_second"] = _rate(chat.input_tokens, chat.prompt_eval_ns, 1e9)
+    return out
+
+
+def embed_run(config: cfg.LocalConfig, client=None) -> dict:
+    """Times the embedding model on a short paragraph (about 200 tokens) after a tiny warm-up. Same shape as trial_run;
+    only "reading_tokens_per_second" is a speed. Ollama gives its own timings (the time after loading); other engines
+    give none, so the whole call is timed and the figure is approximate."""
+    out = {"ok": False, "reply": "", "seconds": 0.0, "input_tokens": 0, "output_tokens": 0, "error": "", "placement": "",
+           "load_seconds": None, "writing_tokens_per_second": None, "reading_tokens_per_second": None, "approximate": False}
+    model = config.model("search")
+    if not model:
+        out["error"] = "No model is chosen for this job."
+        return out
+    try:
+        client = client or client_for(config)
+        warm = client.embed(model, ["Hello."])  # warm-up: loads the model, not timed
+        started = time.monotonic()
+        got = client.embed(model, [EMBED_TEXT])
+        seconds = time.monotonic() - started
+    except EngineError as err:
+        out["error"] = str(err)
+        return out
+    tokens = got.input_tokens or len(EMBED_TEXT) // 4
+    own = got.total_ns - (got.load_ns or 0) if got.total_ns else None
+    out.update(ok=True, seconds=round(seconds, 2), input_tokens=tokens, placement=_placement(client, model))
+    if warm.load_ns is not None:
+        out["load_seconds"] = round(warm.load_ns / 1e9, 1)
+    if own and own > 0:
+        out["reading_tokens_per_second"] = _rate(tokens, own, 1e9)
+    else:
+        out["approximate"] = True
+        out["reading_tokens_per_second"] = _rate(tokens, seconds)
     return out
 
 

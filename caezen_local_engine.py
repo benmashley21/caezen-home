@@ -49,6 +49,8 @@ def _count(value) -> Optional[int]:
 class Embedded:
     vectors: list = field(default_factory=list)
     input_tokens: int = 0
+    total_ns: Optional[int] = None  # Ollama's own timings, as on Chat
+    load_ns: Optional[int] = None
 
 
 class Client:
@@ -64,7 +66,7 @@ class Client:
             opener = urllib.request.build_opener(*handlers)
         self.opener = opener
 
-    def _request(self, path: str, body=None, timeout: float = QUICK):
+    def _request(self, path: str, body=None, timeout: float = QUICK, method: str = ""):
         headers = {"Accept": "application/json"}
         data = None
         if body is not None:
@@ -72,7 +74,7 @@ class Client:
             headers["Content-Type"] = "application/json"
         if self.token:
             headers["Authorization"] = "Bearer " + self.token
-        req = urllib.request.Request(self.base + path, data=data, headers=headers, method="POST" if body is not None else "GET")
+        req = urllib.request.Request(self.base + path, data=data, headers=headers, method=method or ("POST" if body is not None else "GET"))
         try:
             return self.opener.open(req, timeout=timeout)
         except urllib.error.HTTPError as err:
@@ -165,7 +167,15 @@ class OllamaClient(Client):
         vectors = data.get("embeddings") or []
         if len(vectors) != len(texts):
             raise EngineError("the model server returned the wrong number of embeddings")
-        return Embedded(vectors, int(data.get("prompt_eval_count") or 0))
+        return Embedded(vectors, _count(data.get("prompt_eval_count")) or 0, _count(data.get("total_duration")), _count(data.get("load_duration")))
+
+    def delete(self, model: str) -> None:
+        """Deletes a model from the server's disk (Ollama's DELETE /api/delete, which answers with an empty body)."""
+        try:
+            with self._request("/api/delete", {"model": model}, QUICK, "DELETE") as resp:
+                resp.read(1024)
+        except (OSError, http.client.HTTPException) as err:
+            raise EngineError(f"the model server connection failed ({err})") from None
 
     def pull(self, model: str, progress=None) -> None:
         """Downloads a model. progress(status, completed_bytes, total_bytes) is called for every update."""

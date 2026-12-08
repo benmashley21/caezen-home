@@ -1,59 +1,114 @@
-/* UI behaviour cases for the Local AI wizard's test step: the writing and reading speeds, the verdict, and the advice
-   with its buttons. The preview's sample run is switched with CAEZEN_SNAPSHOT.local_ai.speed ("slow" for a slow one). */
+/* UI behaviour cases for the Local AI wizard's test step: it tests every chosen job by itself, one row per job with its
+   speeds, a verdict in words, advice, Keep and Remove, and an inline confirm before deleting a model. The preview's
+   sample runs are switched with CAEZEN_SNAPSHOT.local_ai.profiles = { "<model>": "good" | "ok" | "slow" | "too_slow" }. */
 const { ok, same } = require("./case-helpers.cjs");
 
-const toTestStep = async (page, snapshot) => {
-  await page.evaluate((s) => { window.CAEZEN_SNAPSHOT.local_ai = s; }, snapshot);
+const INSTALLED = ["qwen3:8b", "qwen3:4b", "nomic-embed-text:latest"];
+
+// Opens the wizard and walks to the test step, choosing `picks` ({ job: model }) on the way. The test starts by itself.
+const toTestStep = async (page, snapshot, picks = { summarise: "qwen3:8b" }) => {
+  await page.evaluate((s) => { window.CAEZEN_SNAPSHOT.local_ai = s; }, { installed: INSTALLED, ...snapshot });
   await page.click("#gear");
   await page.click('[data-lai-act="setup"]');
   await page.click('[data-lai-act="next"]');
   await page.waitForSelector(".slai-ok");
   await page.click('[data-lai-act="next"]');
   await page.waitForSelector('[data-lai-in="msel-summarise"]');
-  await page.selectOption('[data-lai-in="msel-summarise"]', "qwen3:8b");
+  for (const [job, model] of Object.entries(picks)) await page.selectOption(`[data-lai-in="msel-${job}"]`, model);
   await page.click('[data-lai-act="next"]');
-  await page.click('[data-lai-act="trial"]');
-  await page.waitForSelector("#lai-sample");
+  await page.waitForSelector(".slai-job");
 };
+const MIXED = { summarise: "qwen3:8b", extract: "qwen3:8b", classify: "qwen3:4b", search: "nomic-embed-text:latest" };
+const PROFILES = { profiles: { "qwen3:8b": "slow", "nomic-embed-text:latest": "slow" } };
+const row = (page, n) => page.locator(".slai-job").nth(n);
+const text = async (loc) => (await loc.textContent()).replace(/\s+/g, " ");
 
 const cases = [
-  { name: "local ai test: a good run shows writing and reading speed and a verdict, with no advice", async run({ page }) {
+  { name: "local ai test: entering the step tests the job by itself; a good run shows speeds, a verdict and Keep/Remove", async run({ page }) {
     await toTestStep(page, { hw: "big_gpu" });
-    const text = (await page.textContent(".slai-wiz")).replace(/\s+/g, " ");
-    ok(text.includes("Writing: 24.5 tokens/s · Reading: 310 tokens/s"), "speeds: " + text);
-    ok(!text.includes("Loading the model took"), "a short load is not mentioned");
-    same((await page.textContent(".slai-verdict")).trim(), "Good.", "verdict");
-    same(await page.$$eval(".slai-advice", (e) => e.length), 0, "no advice");
-    same((await page.textContent('[data-lai-act="trial"]')).trim(), "Run the test again", "button");
+    same(await page.$$eval(".slai-job", (e) => e.length), 1, "one job");
+    const t = await text(row(page, 0));
+    ok(t.includes("Summarise: qwen3:8b") && t.includes("Good") && t.includes("It works."), "row: " + t);
+    ok(t.includes("Writing: 24.5 tokens/s · Reading: 310 tokens/s"), "speeds");
+    ok(!t.includes("Loading the model took"), "a short load is not mentioned");
+    same(await page.$$eval(".slai-advice", (e) => e.length), 0, "no advice for a good run");
+    same((await page.textContent('[data-lai-act="test-all"]')).trim(), "Test again", "button");
+    await page.click('[data-lai-act="test-all"]');
+    await page.waitForSelector(".slai-job");
+    same(await page.$$eval(".slai-job", (e) => e.length), 1, "tested again");
+  } },
+  { name: "local ai test: several jobs get their own rows and verdicts; a shared model is tested once; the embedding row has no sample", async run({ page }) {
+    await toTestStep(page, PROFILES, MIXED);
+    same(await page.$$eval(".slai-job", (e) => e.length), 4, "four rows");
+    const [sum, ext, cls, search] = [await text(row(page, 0)), await text(row(page, 1)), await text(row(page, 2)), await text(row(page, 3))];
+    ok(sum.includes("Summarise: qwen3:8b") && sum.includes("Slow") && sum.includes("It ran, but slowly.") && sum.includes("needs 50 or more"), "summarise: " + sum);
+    ok(sum.includes("Same model as Extract: tested once") && ext.includes("Same model as Summarise"), "shared note");
+    ok(cls.includes("Good") && cls.includes("It works."), "classify: " + cls);
+    ok(search.includes("Search (embeddings): nomic-embed-text:latest") && search.includes("Slow") && search.includes("Reading: 40 tokens/s") && !search.includes("Writing"), "search: " + search);
+    same(await page.$$eval("#lai-sample-search", (e) => e.length), 0, "no sample for the embedding model");
+    ok(sum.includes("Download") || sum.includes("Use qwen3:4b for Summarise"), "advice button for that job: " + sum);
+    ok(!(await text(row(page, 2))).includes("bigger than your graphics card"), "no advice for a good row");
+  } },
+  { name: "local ai test: the verdict is words, not only colour, and a slow load beyond 30 s is said once", async run({ page }) {
+    await toTestStep(page, { profiles: { "qwen3:8b": "too_slow" } });
+    const t = await text(row(page, 0));
+    ok(t.includes("Too slow") && t.includes("Writing is 1.4 tokens/s"), t);
+    same((t.match(/Loading/g) || []).length, 1, "the load is mentioned once: " + t);
+    ok(t.includes("keep_alive") && !t.includes("Loading the model took"), "as advice, not as the grey line");
+  } },
+  { name: "local ai test: advice downloads or switches the model for that job, and the summary has one line per job", async run({ page }) {
+    await toTestStep(page, PROFILES, MIXED);
+    await page.locator('[data-lai-act="advice-use"][data-lai-task="extract"]').focus();
+    same(await page.evaluate(() => document.activeElement.dataset.laiTask), "extract", "reachable by keyboard");
+    same((await page.locator('[data-lai-act="advice-use"][data-lai-task="extract"]').textContent()).trim(), "Use qwen3:4b for Extract", "label names the job");
+    await page.click('[data-lai-act="advice-use"][data-lai-task="extract"]');
+    await page.waitForSelector("text=Now using qwen3:4b for Extract");
+    same(await page.evaluate(() => CZ.localai.state().models.extract), "qwen3:4b", "saved for that job only");
+    same(await page.evaluate(() => CZ.localai.state().models.summarise), "qwen3:8b", "other jobs untouched");
+    await page.click('[data-lai-act="job-keep"][data-lai-task="summarise"]');
     await page.click('[data-lai-act="next"]');
     await page.click('[data-lai-act="skip"]');
     await page.waitForSelector(".slai-sum");
-    ok((await page.textContent(".slai-sum")).includes("Writing: 24.5 tokens/s"), "summary line");
+    const sum = (await page.textContent(".slai-sum")).replace(/\s+/g, " ");
+    ok(sum.includes("Summarise qwen3:8b: Ran slowly: Slow") && sum.includes("Kept."), "summarise line: " + sum);
+    ok(sum.includes("Extract qwen3:8b") && sum.includes("Switched to qwen3:4b"), "extract line");
+    ok(sum.includes("Classify qwen3:4b: Worked: Good") && sum.includes("Not decided"), "classify line");
+    ok(sum.includes("Search (embeddings) nomic-embed-text:latest: Ran slowly"), "search line");
   } },
-  { name: "local ai test: a slow run gets a verdict in words, the load time, and advice with a download button that becomes Use", async run({ page }) {
-    await toTestStep(page, { hw: "small_gpu", speed: "slow" });
-    const text = (await page.textContent(".slai-wiz")).replace(/\s+/g, " ");
-    ok(text.includes("Writing: 1.4 tokens/s") && text.includes("Too slow to be useful"), "verdict: " + text);
-    ok(text.includes("Loading the model took 45 s (only the first time after it has been idle)"), "load line");
-    ok(text.includes("bigger than your graphics card's memory"), "advice text");
-    same((await page.textContent('[data-lai-act="advice-download"]')).trim(), "Download qwen3:4b", "download button");
-    await page.click('[data-lai-act="advice-download"]');
-    await page.waitForSelector('[data-lai-act="advice-use"]');
-    same((await page.textContent('[data-lai-act="advice-use"]')).trim(), "Use qwen3:4b for Summarise", "use button");
-    await page.click('[data-lai-act="advice-use"]');
-    await page.waitForSelector(".slai-ok");
-    ok((await page.textContent(".slai-ok")).includes("Now using qwen3:4b for Summarise"), "switched");
-    ok((await page.textContent('[data-lai-act="trial"]')).includes("Run the test again"), "run again offered");
+  { name: "local ai test: Keep changes nothing; Remove clears that job's model; a shared model is not offered for deleting", async run({ page }) {
+    await toTestStep(page, {}, MIXED);
+    await page.click('[data-lai-act="job-keep"][data-lai-task="classify"]');
+    ok((await text(row(page, 2))).includes("Kept."), "kept");
+    same(await page.evaluate(() => CZ.localai.state().models.classify), "qwen3:4b", "keep changes nothing");
+    await page.click('[data-lai-act="job-remove"][data-lai-task="summarise"]');
+    await page.waitForSelector("text=Removed from this job.");
+    same(await page.evaluate(() => CZ.localai.state().models.summarise), "", "cleared");
+    same(await page.$$eval('[data-lai-act="del-ask"]', (e) => e.length), 0, "extract still uses qwen3:8b, so no delete offer");
   } },
-  { name: "local ai test: the advice buttons are reachable by keyboard and the summary carries a one-line version", async run({ page }) {
-    await toTestStep(page, { hw: "small_gpu", speed: "slow", installed: ["qwen3:8b", "qwen3:4b"] });
-    await page.focus('[data-lai-act="advice-use"]');
-    same(await page.evaluate(() => document.activeElement.dataset.laiAct), "advice-use", "focusable");
-    await page.click('[data-lai-act="next"]');
-    await page.click('[data-lai-act="skip"]');
-    await page.waitForSelector(".slai-sum");
-    const line = (await page.textContent(".slai-sum")).replace(/\s+/g, " ");
-    ok(line.includes("Too slow to be useful") && line.includes("Advice: This model is bigger than your graphics card's memory, so part of it runs on the processor"), line);
+  { name: "local ai test: deleting a model asks inline first, can be cancelled, and then frees it", async run({ page }) {
+    await toTestStep(page, {}, { summarise: "qwen3:4b" });
+    await page.click('[data-lai-act="job-remove"][data-lai-task="summarise"]');
+    await page.waitForSelector("text=Removed from this job.");
+    const ask = page.locator('[data-lai-act="del-ask"]');
+    same((await ask.textContent()).trim(), "Also delete qwen3:4b from this computer (frees 2.6 GB)", "offer");
+    await ask.click();
+    ok((await text(row(page, 0))).includes("Are you sure?"), "inline confirm");
+    same(await page.evaluate(() => document.activeElement.dataset.laiAct), "del-no", "focus on Cancel");
+    await page.click('[data-lai-act="del-no"]');
+    same(await page.$$eval('[data-lai-act="del-ask"]', (e) => e.length), 1, "back to the offer");
+    await page.click('[data-lai-act="del-ask"]');
+    await page.click('[data-lai-act="del-yes"]');
+    await page.waitForSelector('[data-lai-act="del-ask"]', { state: "detached" });
+    ok((await page.textContent(".slai-job")).includes("Deleted qwen3:4b."), "says so");
+    same(await page.$$eval('[data-lai-act="del-ask"]', (e) => e.length), 0, "offer gone");
+  } },
+  { name: "local ai test: a variant window can test but not change jobs", async run({ page }) {
+    await toTestStep(page, { hw: "big_gpu" }, { summarise: "qwen3:4b" });
+    await page.evaluate(() => { CZ.localai.setState({ ...CZ.localai.state(), variant_reason: "Set by the main Caezen Home window." }); CZ.localai.paint(); });  // the wizard itself only opens in the main window
+    ok((await text(row(page, 0))).includes("Good"), "tested anyway");
+    ok(await page.locator('[data-lai-act="job-remove"]').isDisabled(), "Remove is disabled");
+    ok((await text(row(page, 0))).includes("isn't available in this window"), "says why");
+    ok(await page.locator('[data-lai-act="job-keep"]').isEnabled(), "Keep needs no change, so it works");
   } },
 ];
 

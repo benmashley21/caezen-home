@@ -37,10 +37,14 @@ SUGGESTIONS = [
     {"size": "Large (about 9 GB)", "model": "qwen3:14b", "for": "harder reading, on a strong computer"},
     {"size": "Embeddings (under 1 GB)", "model": "nomic-embed-text", "for": "searching your notes"},
 ]
-KEYS = ["local_ai_mode", "local_ai_engine", "local_ai_url"] + ["local_ai_model_" + t for t in cfg.TASKS]
+KEYS = ["local_ai_mode", "local_ai_engine", "local_ai_url"] + ["local_ai_model_" + t for t in cfg.TASKS] + ["local_ai_share"]
 TOKEN_MAX = 2000
 HARDWARE_KEEP = 60  # seconds a reading of this computer is reused, so stepping back and forth in the wizard doesn't re-read it
 REMOTE_NOTE = "Can't check another computer's hardware from here. Say what it has and the ratings will follow."
+
+
+def share_changed(changes) -> bool:
+    return any(k in changes for k in ("local_ai_share", "local_ai_mode", "local_ai_engine", "local_ai_url"))
 
 
 def _fail(message: str, **more) -> dict:
@@ -82,6 +86,7 @@ class LocalAiActions:
                 "address": cfg.display_url(config.base_url), "default_url": cfg.DEFAULT_URLS[config.engine],
                 "models": {t: config.model(t) for t in cfg.TASKS}, "problem": why,
                 "registered": self._lai_registered, "token_saved": bool(cfg.get_token()),
+                "share": bool(self._alert_settings().get("local_ai_share")),
                 "variant_reason": VARIANT_REASON if self._variant else "", "windows": sys.platform == "win32", "install_link": OLLAMA_LINK, "suggestions": SUGGESTIONS}
 
     def local_ai_save(self, values) -> dict:
@@ -111,6 +116,8 @@ class LocalAiActions:
             return _fail(saved["message"], key=saved.get("key", ""))
         if any(saved["settings"].get(k) != v for k, v in changes.items()):
             return _fail("Some of that could not be saved.")
+        if share_changed(changes):
+            self._share_apply_later()
         state = self._run(self._lai_state)
         state["message"] = "Saved"
         return state

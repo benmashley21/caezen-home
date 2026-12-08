@@ -151,6 +151,12 @@ SETTINGS += [  # Local AI: caezen_local_config reads these same keys; the sectio
     for task, label in (("summarise", "summarise"), ("extract", "extract"), ("classify", "classify"), ("draft", "draft"),
                         ("search", "search (embeddings)"))]
 
+SETTINGS.append(
+    {"key": "local_ai_share", "section": "Local AI", "label": "Let other computers use this one",
+     "help": "Shares this computer's model server with other computers on your home network or Tailscale. "
+             "No password yet: any device there can use your models. They can't download or delete them. Only acts when Local AI is This computer.",
+     "type": "bool", "default": False, "variants": False})
+
 _BY_KEY = {e["key"]: e for e in SETTINGS}
 STORED = [e for e in SETTINGS if e["type"] in ("bool", "choice", "folder", "url", "model")]  # what settings.json holds
 URL_MAX = 500

@@ -33,7 +33,7 @@ def test_every_entry_is_complete():
 
 
 def test_defaults_and_old_names_derive_from_the_registry():
-    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "needs_input": True, "taskbar_badge": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "theme": "system", "rail_chats": False, "projects_folder": "", "sync_projects": True, "usage_fetch": True, "auto_update": True, "local_ai_mode": "off", "local_ai_engine": "ollama", "local_ai_url": "", "local_ai_model_summarise": "", "local_ai_model_extract": "", "local_ai_model_classify": "", "local_ai_model_draft": "", "local_ai_model_search": ""}
+    assert cs.DEFAULT_SETTINGS == {"reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "needs_input": True, "taskbar_badge": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "theme": "system", "rail_chats": False, "projects_folder": "", "sync_projects": True, "usage_fetch": True, "auto_update": True, "local_ai_mode": "off", "local_ai_engine": "ollama", "local_ai_url": "", "local_ai_model_summarise": "", "local_ai_model_extract": "", "local_ai_model_classify": "", "local_ai_model_draft": "", "local_ai_model_search": "", "local_ai_share": False}
     assert caezen_alerts.DEFAULT_SETTINGS is cs.DEFAULT_SETTINGS
     assert caezen_alerts.REOPEN_MODES == cs.REOPEN_MODES == ("auto", "ask", "off")
     assert "start_with_windows" not in cs.DEFAULT_SETTINGS  # it is the Startup shortcut, not a stored value

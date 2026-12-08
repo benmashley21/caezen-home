@@ -8,7 +8,7 @@
   const TASKS = ["summarise", "extract", "classify", "draft", "search"];
   const MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/;
   const S = { ok: true, message: "", mode: "off", engine: "ollama", url: "", address: "", default_url: "http://127.0.0.1:11434",
-    models: Object.fromEntries(TASKS.map((t) => [t, ""])), problem: "", registered: null, token_saved: false, windows: true,
+    models: Object.fromEntries(TASKS.map((t) => [t, ""])), problem: "", registered: null, token_saved: false, windows: true, share: false,
     install_link: "ollama.com/download",
     suggestions: [{ size: "Small (about 3 GB)", model: "qwen3:4b", for: "quick jobs" }, { size: "Medium (about 5 GB)", model: "qwen3:8b", for: "better summaries and extraction" },
       { size: "Large (about 9 GB)", model: "qwen3:14b", for: "harder reading, on a strong computer" },
@@ -36,7 +36,8 @@
     too_big: "More than this computer can hold comfortably; it may crawl or fail.", unknown: "Not enough is known to say." };
   const fitOf = (bytes, hw) => { const r = rate(bytes, hw); return { rating: r, label: LABEL[r], hint: HINT[r], bytes: bytes || 0 }; };
   let choice = { gpu: "unknown", ram: "unknown" };
-  let job = null, seq = 0, found = null, installed = null;
+  let job = null, seq = 0, found = null, installed = null, rule = null;
+  const fw = () => rule || (opts().share || {}).firewall || "missing";
 
   const state = () => ({ ...S, windows: opts().windows !== false, variant_reason: opts().variant ? "Set by the main Caezen Home window." : "", models: { ...S.models }, address: S.url || (S.mode === "this" ? S.default_url : "") });
   const start = (kind, result, progress) => { seq += 1; job = { id: seq, kind, state: "done", progress: progress || {}, result }; return { ok: true, message: "", job: seq }; };
@@ -77,15 +78,27 @@
         if (k === "local_ai_engine" && !["ollama", "openai"].includes(v)) return { ok: false, message: "That isn't a valid value for Model server." };
         if (k === "local_ai_url" && v && !/^https?:\/\/[^\s@]+$/.test(v.trim())) return { ok: false, key: k, message: "The address must start with http:// or https:// and name a computer." };
         if (k === "local_ai_url" && /^http:\/\/(?!(127\.|10\.|192\.168\.|100\.6|localhost))/.test(v.trim())) return { ok: false, key: k, message: "That address is not on this computer or a private network, so it must use https://." };
+        if (k === "local_ai_share" && typeof v !== "boolean") return { ok: false, key: k, message: "That isn't a valid value for Let other computers use this one." };
         if (k.startsWith("local_ai_model_") && v && !MODEL.test(v.trim())) return { ok: false, key: k, message: "A model name can use letters, digits and . : _ / - only (up to 100 characters), and starts with a letter or digit." };
       }
       if ((values.local_ai_mode || S.mode) === "other" && !(("local_ai_url" in values ? values.local_ai_url : S.url) || "").trim()) return { ok: false, key: "local_ai_url", message: "Type the address of the other computer." };
       for (const [k, v] of Object.entries(values)) {
         const key = k.slice("local_ai_".length);
-        if (key.startsWith("model_")) S.models[key.slice(6)] = v.trim(); else S[key] = v.trim();
+        if (key === "share") S.share = v; else if (key.startsWith("model_")) S.models[key.slice(6)] = v.trim(); else S[key] = v.trim();
       }
       return { ...state(), message: "Saved" };
     },
+    // Sharing with other computers. CAEZEN_SNAPSHOT.local_ai.share = { firewall: "allowed"|"missing"|"unknown"|"not_managed", error: "...", addresses: [{url, label}], decline: true }.
+    local_ai_share_state: () => {
+      if (opts().variant) return { ok: false, message: "Set by the main Caezen Home window." };
+      const o = opts().share || {}, on = S.share && S.mode === "this";
+      return { ok: true, message: "", on, running: on && !o.error, error: on ? o.error || "" : "", port: 11435, firewall: fw(),
+        addresses: !on ? [] : o.addresses || [{ url: "http://192.168.1.20:11435", label: "Home network" }, { url: "http://100.101.5.6:11435", label: "Tailscale" }] };
+    },
+    local_ai_share_allow_firewall: () => (opts().variant ? { ok: false, message: "Set by the main Caezen Home window." }
+      : opts().share && opts().share.decline ? start("firewall_allow", { ok: false, error: "Windows permission wasn't given, so nothing was changed.", firewall: fw() })
+      : (rule = "allowed", start("firewall_allow", { ok: true, error: "", firewall: "allowed" }))),
+    local_ai_share_remove_firewall: () => (opts().variant ? { ok: false, message: "Set by the main Caezen Home window." } : (rule = "missing", start("firewall_remove", { ok: true, error: "", firewall: "missing" }))),
     local_ai_hardware: (c) => {
       const remote = S.mode === "other";
       let hw, hardware = null;

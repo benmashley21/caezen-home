@@ -87,6 +87,7 @@ def main(argv: list = None) -> int:
     api._start_usage_polling()  # underscore: not published to the page
     api._start_sync_watch()  # about every 60 s: picks up what the other computer saved (not in a variant: no sync)
     api._start_update_watch()  # the code version this window runs, for the "was updated" banner
+    api._start_local_share()  # the Local AI sharing gatekeeper, if it is switched on (the main window only)
     api._start_auto_update()  # fetches main from GitHub every 15 min and fast-forwards when safe (not in a smoke run)
     api.warm_version()  # git describe for the Settings page, off the UI thread
     api._start_alerts(_no_toast if variant.is_variant else ToastNotifier(ICON_PATH).show,  # 30 s job poll, usage toasts

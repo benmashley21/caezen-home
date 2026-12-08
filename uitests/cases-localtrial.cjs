@@ -41,8 +41,9 @@ const cases = [
     await toTestStep(page, PROFILES, MIXED);
     same(await page.$$eval(".slai-job", (e) => e.length), 4, "four rows");
     const [sum, ext, cls, search] = [await text(row(page, 0)), await text(row(page, 1)), await text(row(page, 2)), await text(row(page, 3))];
-    ok(sum.includes("Summarise: qwen3:8b") && sum.includes("Slow") && sum.includes("It ran, but slowly.") && sum.includes("needs 50 or more"), "summarise: " + sum);
-    ok(sum.includes("Same model as Extract: tested once") && ext.includes("Same model as Summarise"), "shared note");
+    ok(sum.includes("Summarise: qwen3:8b") && sum.includes("Slow") && !sum.includes("It ran, but slowly") && !sum.includes("It works.") && sum.includes("needs 50 or more"), "summarise: " + sum);
+    ok(!sum.includes("Same model as") && ext.includes("Same model as Summarise, tested once") && ext.includes("Slow") && !ext.includes("Writing:"), "the second job of a shared model is compact: " + ext);
+    same(await page.$$eval("#lai-sample-extract", (e) => e.length), 0, "no repeated sample");
     ok(cls.includes("Good") && cls.includes("It works."), "classify: " + cls);
     ok(search.includes("Search (embeddings): nomic-embed-text:latest") && search.includes("Slow") && search.includes("Reading: 40 tokens/s") && !search.includes("Writing"), "search: " + search);
     same(await page.$$eval("#lai-sample-search", (e) => e.length), 0, "no sample for the embedding model");
@@ -58,37 +59,41 @@ const cases = [
   } },
   { name: "local ai test: advice downloads or switches the model for that job, and the summary has one line per job", async run({ page }) {
     await toTestStep(page, PROFILES, MIXED);
-    await page.locator('[data-lai-act="advice-use"][data-lai-task="extract"]').focus();
-    same(await page.evaluate(() => document.activeElement.dataset.laiTask), "extract", "reachable by keyboard");
-    same((await page.locator('[data-lai-act="advice-use"][data-lai-task="extract"]').textContent()).trim(), "Use qwen3:4b for Extract", "label names the job");
-    await page.click('[data-lai-act="advice-use"][data-lai-task="extract"]');
-    await page.waitForSelector("text=Now using qwen3:4b for Extract");
-    same(await page.evaluate(() => CZ.localai.state().models.extract), "qwen3:4b", "saved for that job only");
-    same(await page.evaluate(() => CZ.localai.state().models.summarise), "qwen3:8b", "other jobs untouched");
-    await page.click('[data-lai-act="job-keep"][data-lai-task="summarise"]');
+    await page.locator('[data-lai-act="advice-use"][data-lai-task="summarise"]').focus();
+    same(await page.evaluate(() => document.activeElement.dataset.laiTask), "summarise", "reachable by keyboard");
+    same((await page.locator('[data-lai-act="advice-use"][data-lai-task="summarise"]').textContent()).trim(), "Use qwen3:4b for Summarise", "label names the job");
+    await page.click('[data-lai-act="advice-use"][data-lai-task="summarise"]');
+    await page.waitForSelector("text=Now using qwen3:4b for Summarise");
+    same(await page.evaluate(() => CZ.localai.state().models.summarise), "qwen3:4b", "saved for that job");
+    same(await page.evaluate(() => CZ.localai.state().models.extract), "qwen3:8b", "other jobs untouched");
+    await page.click('[data-lai-act="job-keep"][data-lai-task="extract"]');
     await page.click('[data-lai-act="next"]');
     await page.click('[data-lai-act="skip"]');
     await page.waitForSelector(".slai-sum");
     const sum = (await page.textContent(".slai-sum")).replace(/\s+/g, " ");
-    ok(sum.includes("Summarise qwen3:8b: Ran slowly: Slow") && sum.includes("Kept."), "summarise line: " + sum);
-    ok(sum.includes("Extract qwen3:8b") && sum.includes("Switched to qwen3:4b"), "extract line");
     ok(sum.includes("Classify qwen3:4b: Worked: Good") && sum.includes("Not decided"), "classify line");
-    ok(sum.includes("Search (embeddings) nomic-embed-text:latest: Ran slowly"), "search line");
+    ok(sum.includes("Extract qwen3:8b: Slow (") && sum.includes("Kept."), "extract line: " + sum);
+    ok(sum.includes("Summarise qwen3:8b") && sum.includes("Switched to qwen3:4b"), "summarise line");
+    ok(sum.includes("Search (embeddings) nomic-embed-text:latest: Slow ("), "search line");
   } },
   { name: "local ai test: Keep changes nothing; Remove clears that job's model; a shared model is not offered for deleting", async run({ page }) {
     await toTestStep(page, {}, MIXED);
     await page.click('[data-lai-act="job-keep"][data-lai-task="classify"]');
     ok((await text(row(page, 2))).includes("Kept."), "kept");
+    same(await page.evaluate(() => document.activeElement.id), "lai-job-h-classify", "focus stays in the row after Keep");
     same(await page.evaluate(() => CZ.localai.state().models.classify), "qwen3:4b", "keep changes nothing");
     await page.click('[data-lai-act="job-remove"][data-lai-task="summarise"]');
     await page.waitForSelector("text=Removed from this job.");
     same(await page.evaluate(() => CZ.localai.state().models.summarise), "", "cleared");
+    same(await page.evaluate(() => document.activeElement.id), "lai-job-h-summarise", "focus on the row heading when there is nothing to offer");
+    same(await page.$$eval("#lai-sample-summarise, #lai-job-h-summarise ~ .slai-advice", (e) => e.length), 0, "a removed row shows no sample or advice");
     same(await page.$$eval('[data-lai-act="del-ask"]', (e) => e.length), 0, "extract still uses qwen3:8b, so no delete offer");
   } },
   { name: "local ai test: deleting a model asks inline first, can be cancelled, and then frees it", async run({ page }) {
     await toTestStep(page, {}, { summarise: "qwen3:4b" });
     await page.click('[data-lai-act="job-remove"][data-lai-task="summarise"]');
     await page.waitForSelector("text=Removed from this job.");
+    same(await page.evaluate(() => document.activeElement.dataset.laiAct), "del-ask", "focus on the next control after Remove");
     const ask = page.locator('[data-lai-act="del-ask"]');
     same((await ask.textContent()).trim(), "Also delete qwen3:4b from this computer (frees 2.6 GB)", "offer");
     await ask.click();
@@ -100,6 +105,11 @@ const cases = [
     await page.click('[data-lai-act="del-yes"]');
     await page.waitForSelector('[data-lai-act="del-ask"]', { state: "detached" });
     ok((await page.textContent(".slai-job")).includes("Deleted qwen3:4b."), "says so");
+    same(await page.evaluate(() => document.activeElement.id), "lai-job-h-summarise", "focus back on the row heading after Delete");
+    await page.click('[data-lai-act="next"]');
+    await page.click('[data-lai-act="skip"]');
+    await page.waitForSelector(".slai-sum");
+    ok((await page.textContent(".slai-sum")).includes("Removed; model deleted."), "summary says the model was deleted");
     same(await page.$$eval('[data-lai-act="del-ask"]', (e) => e.length), 0, "offer gone");
   } },
   { name: "local ai test: a variant window can test but not change jobs", async run({ page }) {

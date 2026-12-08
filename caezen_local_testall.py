@@ -16,7 +16,7 @@ def run_all(config, hw, sizes, remote=False, progress=None, cancel=None, client=
     jobs = [(t, config.model(t)) for t in cfg.TASKS if config.model(t)]
     if not jobs:
         return {"ok": False, "error": "No model is chosen yet.", "rows": []}
-    models = list(dict.fromkeys(m for _, m in jobs))
+    models = list({advice.norm(m): m for _, m in reversed(jobs)}.values())[::-1]  # one per model, "qwen3" and "qwen3:latest" being the same
     try:
         client = client or manage.client_for(config)
     except EngineError as err:
@@ -28,18 +28,16 @@ def run_all(config, hw, sizes, remote=False, progress=None, cancel=None, client=
             break
         if progress:
             progress({"index": i, "total": len(models), "model": model})
-        chat_task = next((t for t, m in jobs if m == model and t != "search"), "")
-        if chat_task:
-            results[model] = manage.trial_run(config, chat_task, client)
-        else:
-            results[model] = manage.embed_run(config, client)
+        chat_task = next((t for t, m in jobs if advice.norm(m) == advice.norm(model) and t != "search"), "")
+        key = advice.norm(model)
+        results[key] = manage.trial_run(config, chat_task, client) if chat_task else manage.embed_run(config, client)
     rows = []
     for task, model in jobs:
-        trial = results.get(model)
+        trial = results.get(advice.norm(model))
         if trial is None:
             continue
         row = {"task": task, "model": model, **trial,
-               "shared_with": [t for t, m in jobs if m == model and t != task],
+               "shared_with": [t for t, m in jobs if advice.norm(m) == advice.norm(model) and t != task],
                "size_bytes": {advice.norm(n): b for n, b in sizes.items()}.get(advice.norm(model), 0)}
         row["verdict"] = advice.job_verdict(task, trial) if trial["ok"] else None
         slow = bool(row["verdict"]) and row["verdict"]["level"] in ("slow", "too_slow")

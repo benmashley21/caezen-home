@@ -39,22 +39,26 @@
     if (ctx.canDelete(m)) {
       const free = r.size_bytes ? ` (frees ${(r.size_bytes / GB).toFixed(1)} GB)` : "";
       offer = W.confirmDel === m
-        ? `<span class="slai-confirm" role="group" aria-label="Confirm deleting ${esc(m)}"><b>Are you sure?</b> <button class="btn sm" type="button" data-lai-act="del-yes" data-lai-model="${esc(m)}">Delete</button> <button class="btn sm" type="button" data-lai-act="del-no">Cancel</button></span>`
-        : `<button class="btn sm" type="button" data-lai-act="del-ask" data-lai-model="${esc(m)}"${W.busy ? " disabled" : ""}>Also delete ${esc(m)} from this computer${esc(free)}</button>`;
+        ? `<span class="slai-confirm" role="group" aria-label="Confirm deleting ${esc(m)}"><b>Are you sure?</b> <button class="btn sm" type="button" data-lai-act="del-yes" data-lai-model="${esc(m)}" data-lai-task="${esc(task)}">Delete</button> <button class="btn sm" type="button" data-lai-act="del-no" data-lai-task="${esc(task)}">Cancel</button></span>`
+        : `<button class="btn sm" type="button" data-lai-act="del-ask" data-lai-model="${esc(m)}" data-lai-task="${esc(task)}"${W.busy ? " disabled" : ""}>Also delete ${esc(m)} from this computer${esc(free)}</button>`;
     } else if (ctx.otherComputer && installedHas(W, m)) offer = `<span class="shelp">To free the space, delete ${esc(m)} on that computer.</span>`;
     return `<p class="shelp" role="status">Removed from this job.</p>${offer ? `<div class="slai-line">${offer}</div>` : ""}${note ? `<p class="shelp ${note.err ? "serr" : ""}" role="${note.err ? "alert" : "status"}">${esc(note.text)}</p>` : ""}`;
   }
 
-  function row(r, W, ctx) {
-    const head = `<h5>${esc(ctx.label(r.task))}: ${esc(r.model)}</h5>`;
+  const norm = (m) => (m || "").replace(/:latest$/, "");
+
+  function row(r, W, ctx, earlier) {
+    const head = `<h5 id="lai-job-h-${esc(r.task)}" tabindex="-1">${esc(ctx.label(r.task))}: ${esc(r.model)}</h5>`;
+    if (W.kept[r.task] === "removed") return `<li class="slai-job">${head}${decision(r, W, ctx)}</li>`;
     if (!r.ok) return `<li class="slai-job">${head}<p class="slai-bad" role="alert">The test failed: ${esc(r.error || "no reason given")}</p></li>`;
     const v = r.verdict || { level: "unknown", word: "Not measured", reason: "" };
     const items = (r.advice || []).map((a) => `<li>${esc(a.text)}${a.action ? " " + button(a.action, W, ctx, r.task) : ""}</li>`).join("");
-    const shared = (r.shared_with || []).length ? `<p class="shelp">Same model as ${r.shared_with.map((t) => esc(ctx.label(t))).join(", ")}: tested once.</p>` : "";
+    const verdict = `<p class="slai-verdict slai-v-${esc(v.level)}" role="status"><b>${esc(v.word)}</b>. ${slow(r) ? "" : "It works. "}${esc(v.reason)}</p>`;
+    if (earlier) return `<li class="slai-job">${head}<p class="shelp">Same model as ${esc(ctx.label(earlier.task))}, tested once: see above for the speeds.</p>${verdict}${decision(r, W, ctx)}</li>`;
     return `<li class="slai-job">${head}
-      <p class="slai-verdict slai-v-${esc(v.level)}" role="status"><b>${esc(v.word)}</b>. ${slow(r) ? "It ran, but slowly." : "It works."} ${esc(v.reason)}</p>
+      ${verdict}
       <p class="shelp">${speeds(r) || "The speed could not be measured."}${r.approximate ? " (approximate: includes reading time)" : ""} · ${esc(r.placement || "Not reported by this engine")}</p>
-      ${loadLine(r) ? `<p class="shelp">${loadLine(r)}</p>` : ""}${shared}${items ? `<ul class="slai-advice" aria-label="Advice for ${esc(ctx.label(r.task))}">${items}</ul>` : ""}
+      ${loadLine(r) ? `<p class="shelp">${loadLine(r)}</p>` : ""}${items ? `<ul class="slai-advice" aria-label="Advice for ${esc(ctx.label(r.task))}">${items}</ul>` : ""}
       ${r.task === "search" ? "" : `<pre class="slai-sample" id="lai-sample-${esc(r.task)}" tabindex="0" aria-label="Sample reply from ${esc(r.model)}"></pre>`}
       ${decision(r, W, ctx)}</li>`;
   }
@@ -65,7 +69,7 @@
     const run = W.busy === "test" ? `<div class="slai-bar"><span id="lai-test-prog" role="status">${esc(p)}</span> <button class="btn sm" type="button" data-lai-act="cancel-pull">Cancel</button></div>` : "";
     const t = W.tests;
     const err = t && t.error ? `<p class="${t.cancelled ? "shelp" : "slai-bad"}" role="${t.cancelled ? "status" : "alert"}">${esc(t.error)}</p>` : "";
-    const list = t && t.rows.length ? `<ul class="slai-jobs">${t.rows.map((r) => row(r, W, ctx)).join("")}</ul>` : "";
+    const list = t && t.rows.length ? `<ul class="slai-jobs">${t.rows.map((r, i) => row(r, W, ctx, t.rows.slice(0, i).find((e) => e.ok && norm(e.model) === norm(r.model)))).join("")}</ul>` : "";
     const running = W.busy === "pull" ? `<div class="slai-bar"><progress id="lai-prog" max="100" value="${ctx.pct}" aria-label="Download progress"></progress> <span id="lai-prog-t">${esc(ctx.pullText)}</span> <button class="btn sm" type="button" data-lai-act="cancel-pull">Cancel</button></div>` : "";
     const note = W.pull.note ? `<p class="shelp ${W.pull.noteErr ? "serr" : ""}" role="${W.pull.noteErr ? "alert" : "status"}">${esc(W.pull.note)}</p>` : "";
     return run + err + list + running + note;
@@ -83,8 +87,8 @@
     for (const [task, label] of ctx.tasks) {
       const r = rowsByTask[task], gone = W.removed[task];
       if (!r && !gone) continue;
-      const fate = W.kept[task] === "removed" ? "Removed" : W.kept[task] === "kept" ? "Kept" : W.switched[task] ? "Switched to " + W.switched[task] : "Not decided";
-      const said = !r ? "" : !r.ok ? `Failed: ${esc(r.error || "no reason given")}.` : `${slow(r) ? "Ran slowly" : "Worked"}: ${esc(r.verdict ? r.verdict.word : "Not measured")} (${esc(speeds(r) || "speed not measured")}; ${esc(r.placement || "Not reported by this engine")}).`;
+      const fate = W.kept[task] === "removed" ? (W.deleted[gone] ? "Removed; model deleted" : "Removed") : W.kept[task] === "kept" ? "Kept" : W.switched[task] ? "Switched to " + W.switched[task] : "Not decided";
+      const said = !r ? "" : !r.ok ? `Failed: ${esc(r.error || "no reason given")}.` : `${slow(r) ? "" : "Worked: "}${esc(r.verdict ? r.verdict.word : "Not measured")} (${esc(speeds(r) || "speed not measured")}; ${esc(r.placement || "Not reported by this engine")}).`;
       lines.push(`<li><b>${esc(label)}</b> ${esc((r && r.model) || gone)}: ${said} ${fate}.</li>`);
     }
     return lines;

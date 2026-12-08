@@ -290,6 +290,9 @@ class LocalAiActions:
         """Deletes an installed model from this computer's Ollama. Refused in a --variant window, for another computer
         ("delete it on that computer"), for a name that isn't one the server lists as installed, and for a model that a
         job still uses."""
+        return self._run(self._lai_delete_model, model)
+
+    def _lai_delete_model(self, model) -> dict:
         if self._variant:
             return _fail(VARIANT_REASON)
         config = self._lai_config()
@@ -300,7 +303,7 @@ class LocalAiActions:
         name, why = clean_model(model)
         if why or not name:
             return _fail(why or "Type the name of the model.")
-        if any(advice.norm(config.model(t)) == advice.norm(name) for t in cfg.TASKS):
+        if self._used_by_a_job(config, name):
             return _fail("A job still uses that model. Remove it from the job first.")
         with self._lai_lock:
             if self._lai_job is not None and self._lai_job["state"] == "running":
@@ -311,11 +314,17 @@ class LocalAiActions:
             exact = next((m for m in installed if advice.norm(m) == advice.norm(name)), "")
             if not exact:
                 return _fail("That model isn't installed on this computer.")
+            if self._used_by_a_job(self._lai_config(), name):  # the settings may have changed while the server was asked
+                return _fail("A job still uses that model. Remove it from the job first.")
             client.delete(exact)
         except EngineError as err:
             return _fail(str(err))
         self._lai_sizes = {n: b for n, b in self._lai_sizes.items() if advice.norm(n) != advice.norm(exact)}
         return {"ok": True, "message": f"Deleted {exact}."}
+
+    @staticmethod
+    def _used_by_a_job(config, name) -> bool:
+        return any(advice.norm(config.model(t)) == advice.norm(name) for t in cfg.TASKS)
 
     def local_ai_check_registration(self) -> dict:
         return self._lai_start("check_registration", lambda job: self._lai_remember(register.status(run=self._claude_run)))

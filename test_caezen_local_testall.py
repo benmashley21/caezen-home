@@ -146,3 +146,49 @@ def test_delete_is_refused_for_another_computer_and_other_engines(made):
         assert "Delete it on that computer" in made.local_ai_delete_model("old:latest")["message"]
         made.local_ai_save({"local_ai_mode": "this", "local_ai_engine": "openai"})
         assert not made.local_ai_delete_model("old:latest")["ok"] and not any(q["method"] == "DELETE" for q in server.requests)
+
+
+# ----- final fixes -----
+
+def test_every_run_starts_its_prompt_with_a_new_id_so_nothing_is_cached():
+    with FakeEngine() as server:
+        for _ in range(2):
+            manage.trial_run(config_for(server, summarise="small:latest"), "summarise", server.client())
+    systems = [q["body"]["messages"][0]["content"] for q in server.requests if q["path"] == "/api/chat"]
+    assert len(set(systems)) == 2 and all(s.startswith("[") for s in systems)
+
+
+def test_reading_speed_is_not_reported_from_a_handful_of_tokens():
+    with FakeEngine() as server:
+        server.timings = {"prompt_eval_count": 4, "prompt_eval_duration": 1_000_000, "eval_duration": 1_000_000_000}
+        r = manage.trial_run(config_for(server, summarise="small:latest"), "summarise", server.client())
+        assert r["reading_tokens_per_second"] is None and r["writing_tokens_per_second"] == 7.0
+        server.timings = {"prompt_eval_count": 10, "prompt_eval_duration": 1_000_000_000}
+        assert manage.trial_run(config_for(server, summarise="small:latest"), "summarise", server.client())["reading_tokens_per_second"] == 10.0
+
+
+def test_an_estimated_token_count_makes_the_embedding_figure_approximate():
+    with FakeEngine(models=("embed:latest",)) as server:
+        server.timings = {"prompt_eval_count": 0, "total_duration": 1_500_000_000, "load_duration": 1_000_000_000}
+        assert manage.embed_run(config_for(server, search="embed:latest"), server.client())["approximate"]
+
+
+def test_spellings_of_one_model_are_tested_once():
+    with FakeEngine(models=("a:latest",)) as server:
+        result = testall.run_all(config_for(server, summarise="a", extract="a:latest"), None, {}, client=server.client())
+    assert len([q for q in server.requests if q["path"] == "/api/chat"]) == 1 and len(result["rows"]) == 2
+    assert result["rows"][0]["shared_with"] == ["extract"]
+
+
+def test_delete_rechecks_the_jobs_just_before_deleting(made):
+    with FakeEngine(models=("keep:latest", "old:latest")) as server:
+        installed_made(made, server, local_ai_model_summarise="keep:latest")
+        real, calls = made._lai_config, [0]
+
+        def changing():
+            calls[0] += 1
+            config = real()
+            return config if calls[0] < 2 else cfg.LocalConfig(config.mode, config.engine, config.url, (("draft", "old:latest"),))
+        made._lai_config = changing
+        r = made.local_ai_delete_model("old:latest")
+    assert not r["ok"] and "still uses" in r["message"] and "old:latest" in server.models

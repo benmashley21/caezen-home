@@ -15,7 +15,7 @@
   let W = null;
 
   const fresh = (s) => ({ step: "where", mode: s.mode === "off" ? "this" : s.mode, engine: s.engine, url: s.url || "", models: { ...s.models },
-    detect: null, busy: "", msg: "", err: false, at: "", other: {}, engineTouched: false, shown: false, offNote: "", pull: { name: "", progress: null, note: "" }, tests: null, testProg: null, kept: {}, removed: {}, switched: {}, delNote: {}, confirmDel: "", reg: null, did: {}, installNote: "", triedAuto: false });
+    detect: null, busy: "", msg: "", err: false, at: "", other: {}, engineTouched: false, shown: false, offNote: "", pull: { name: "", progress: null, note: "" }, tests: null, testProg: null, kept: {}, removed: {}, switched: {}, delNote: {}, deleted: {}, confirmDel: "", reg: null, did: {}, installNote: "", triedAuto: false });
 
   // at: which field an error is about ("url", "token", "model-<job>"); "" for the line under the step. A new error clears
   // success lines left over from before.
@@ -284,7 +284,9 @@
 
   // A decision on a job's row. Remove clears that job's model through the same save as everything else; the page
   // forgets the model only once the save went through.
-  const keep = (task) => { W.kept[task] = "kept"; Z().paint(); };
+  // After a repaint, focus goes to `selector` in the row if it is there, else to the row's heading, so a keyboard user keeps their place.
+  const refocus = (task, selector) => { const el = (selector && document.querySelector(selector)) || $("lai-job-h-" + task); if (el) el.focus({ preventScroll: true }); };
+  const keep = (task) => { W.kept[task] = "kept"; Z().paint(); refocus(task); };
   async function remove(task) {
     W.busy = "save"; Z().paint();
     const model = W.models[task];
@@ -292,13 +294,15 @@
     W.busy = "";
     if (ok) { W.models[task] = ""; W.removed[task] = model; W.kept[task] = "removed"; }
     Z().paint();
+    refocus(task, ok ? '[data-lai-act="del-ask"][data-lai-task="' + CSS.escape(task) + '"]' : '[data-lai-act="job-remove"][data-lai-task="' + CSS.escape(task) + '"]');
   }
-  async function deleteModel(model) {
+  async function deleteModel(model, task) {
     W.busy = "delete"; W.confirmDel = ""; Z().paint();
     const r = await Z().safe("local_ai_delete_model", model);
     W.delNote[model] = { text: r.message || "Couldn't delete it.", err: !r.ok };
     W.busy = "";
-    if (r.ok) await detect(); else Z().paint();
+    if (r.ok) { W.deleted[model] = true; await detect(); } else Z().paint();
+    refocus(task);
   }
 
   // Advice buttons: both go through the same save and download paths as the Models step. The model is remembered
@@ -309,6 +313,7 @@
     W.busy = "";
     if (ok) { W.models[task] = model; W.switched[task] = model; }
     Z().paint();
+    refocus(task);
   }
   async function adviceDownload(model) {
     W.pull.name = model;
@@ -350,8 +355,8 @@
     else if (act === "job-keep") keep(b.dataset.laiTask);
     else if (act === "job-remove") remove(b.dataset.laiTask);
     else if (act === "del-ask") { W.confirmDel = b.dataset.laiModel; Z().paint(); const c = document.querySelector('[data-lai-act="del-no"]'); if (c) c.focus({ preventScroll: true }); }
-    else if (act === "del-no") { const m = W.confirmDel; W.confirmDel = ""; Z().paint(); const a = document.querySelector(`[data-lai-act="del-ask"][data-lai-model="${m}"]`); if (a) a.focus({ preventScroll: true }); }
-    else if (act === "del-yes") deleteModel(b.dataset.laiModel);
+    else if (act === "del-no") { const m = W.confirmDel; W.confirmDel = ""; Z().paint(); refocus(b.dataset.laiTask, `[data-lai-act="del-ask"][data-lai-model="${CSS.escape(m)}"]`); }
+    else if (act === "del-yes") deleteModel(b.dataset.laiModel, b.dataset.laiTask);
     else if (act === "advice-download") adviceDownload(b.dataset.laiModel);
     else if (act === "cancel-pull") Z().safe("local_ai_cancel");
     else if (act === "test-all") testAll();

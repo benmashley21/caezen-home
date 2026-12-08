@@ -217,7 +217,7 @@ def test_a_bar_without_a_number_is_skipped():
 
 def test_missing_settings_file_gives_the_defaults(tmp_path):
     assert load_settings(tmp_path / "settings.json") == DEFAULT_SETTINGS
-    assert DEFAULT_SETTINGS == {"needs_input": True, "taskbar_badge": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "theme": "system", "rail_chats": False, "projects_folder": "", "sync_projects": True, "usage_fetch": True, "auto_update": True}
+    assert DEFAULT_SETTINGS == {"needs_input": True, "taskbar_badge": True, "finished": True, "usage_alerts": "80-95", "git_fetch_every": "15", "reopen_mode": "auto", "reopen_limit": "8", "ask_chat_name": True, "chat_mode": "claude", "chat_model": "claude", "chat_effort": "claude", "theme": "system", "rail_chats": False, "projects_folder": "", "sync_projects": True, "usage_fetch": True, "auto_update": True, "local_ai_mode": "off", "local_ai_engine": "ollama", "local_ai_url": "", "local_ai_model_summarise": "", "local_ai_model_extract": "", "local_ai_model_classify": "", "local_ai_model_draft": "", "local_ai_model_search": ""}
 
 
 def test_settings_round_trip_through_the_file(tmp_path):

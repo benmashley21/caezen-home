@@ -30,6 +30,7 @@ from caezen_app_open_tabs import OpenTabActions
 from caezen_app_projects import ProjectActions
 from caezen_app_relocate import RelocateActions
 from caezen_app_search import SearchActions
+from caezen_app_local_ai import LocalAiActions
 from caezen_app_settings import SettingsActions
 from caezen_app_startup import StartupActions
 from caezen_app_tasks import TaskActions
@@ -93,7 +94,7 @@ def _close_allowed(api: "Api") -> bool:
 
 class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteActions, ProjectActions, UsageActions,
           ChatActions, AgentActions, SkillActions, ParkedActions, TodoActions, AgentWriteActions, AlertActions, TaskActions, RelocateActions, FormatActions,
-          OpenTabActions, SettingsActions, UiStateActions, UpdateActions, SyncActions):
+          OpenTabActions, SettingsActions, LocalAiActions, UiStateActions, UpdateActions, SyncActions):
     def __init__(self, *, snapshot_loader=load_snapshot, projects_loader=load_projects,
                  assign_path=ASSIGN_FILE, spawn=subprocess.Popen, now_ms=_now_ms,
                  store: ProjectStore = None, apps_root: Path = None, folder_picker=None,

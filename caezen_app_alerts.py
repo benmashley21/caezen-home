@@ -6,7 +6,7 @@ import threading
 from pathlib import Path
 
 from caezen_alerts import DEFAULT_SETTINGS, Alerts
-from caezen_settings import STORED, VARIANT_REASON, clean_folder, entry, valid
+from caezen_settings import LOCAL_AI_TEXT, STORED, VARIANT_REASON, clean_folder, clean_model, clean_url, entry, valid
 from caezen_data import DATA_DIR, load_live
 
 log = logging.getLogger("caezen_app")
@@ -37,12 +37,16 @@ class AlertActions:
             return {"ok": False, "message": "Alerts are not running.", "settings": None}
         clean = {}
         for e in STORED:  # a toggle takes only a real bool, a choice only its own values; anything else changes nothing
-            if e["key"] in changes and valid(e, changes[e["key"]]):
+            if e["key"] in changes and (valid(e, changes[e["key"]]) or e["key"] in LOCAL_AI_TEXT):
                 value = changes[e["key"]]
                 if e["type"] == "folder":  # only an existing folder (or "" for automatic) is ever stored
                     value, reason = clean_folder(value)
                     if reason:
                         continue
+                elif e["type"] in ("url", "model"):  # the address check and the name pattern, once, here: every route comes through
+                    value, reason = clean_url(value) if e["type"] == "url" else clean_model(value)
+                    if reason:
+                        return {"ok": False, "message": reason, "settings": None, "key": e["key"]}
                 clean[e["key"]] = value
         if self._variant and any(not entry(k)["variants"] for k in clean):
             return {"ok": False, "message": VARIANT_REASON, "settings": None}

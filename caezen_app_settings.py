@@ -10,7 +10,7 @@ from pathlib import Path
 
 from caezen_data import APP_DIR, DATA_DIR
 import caezen_settings
-from caezen_settings import SYNC_PAUSED_NOTE, VARIANT_REASON, entry, app_version, check, claude_labels, clean_folder, page_layout
+from caezen_settings import LOCAL_AI_TEXT, SYNC_PAUSED_NOTE, VARIANT_REASON, entry, app_version, check, claude_labels, clean_folder, page_layout
 from caezen_win import LOG_PATH
 
 log = logging.getLogger("caezen_app")
@@ -24,7 +24,8 @@ class SettingsActions:
         return self._run(self._settings_page)  # read-only: nothing to share
 
     def set_setting(self, key, value) -> dict:
-        reason = check(key, value)
+        free_text = isinstance(key, str) and key in LOCAL_AI_TEXT  # an address or model name is checked once, by the save itself
+        reason = "" if free_text and isinstance(value, str) else check(key, value)
         if reason:
             return {"ok": False, "message": reason}
         if entry(key)["type"] == "folder":
@@ -32,6 +33,8 @@ class SettingsActions:
         saved = self._guarded(self._save_alert_settings, {key: value})
         if not saved["ok"]:
             return {"ok": False, "message": saved["message"]}
+        if free_text and saved["settings"][key] != value.strip():
+            return {"ok": False, "message": "That value could not be saved."}
         reply = {"ok": True, "message": "Saved", "key": key, "value": saved["settings"][key]}
         if entry(key)["type"] == "folder":
             reply["resolved"] = str(self._apps_root)  # the folder now in effect (the automatic one after Use default)

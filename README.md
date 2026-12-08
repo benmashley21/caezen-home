@@ -122,12 +122,30 @@ model reads them; only a short result (about 2000 characters) goes back into the
 transcripts, a first sort of feedback or emails, draft commit messages and searching your memory notes, and never
 for code, design, debugging or the final wording of anything a client reads.
 
-This is the server only: setting it up is done by hand for now. A Settings section and a setup wizard come later.
+Set it up in **Settings > Local AI** (below); the manual route is further down as a fallback.
+
+**Setup wizard.** Open Settings (the gear, or Ctrl+,), go to **Local AI** and press **Set up...** (**Run setup again**
+later). Each step can be skipped, and you can go back; what you chose is saved as you leave a step:
+
+1. *Where*: this computer, another computer (you type its address; the page warns that Ollama has no login and that
+   plain `http://` is accepted only for private addresses) or off.
+2. *Server*: looks for Ollama, then an OpenAI-compatible server (LM Studio, llama.cpp, vLLM), at that address. On this
+   computer with nothing found, **Install Ollama** runs `winget install Ollama.Ollama` for you, only when you press
+   it (Windows only; elsewhere it points you to ollama.com/download).
+3. *Models*: pick or type a model for each job, or, with Ollama, download one (examples by size are offered, and you
+   can type any name), with progress and Cancel.
+4. *Test*: one tiny question to the model, with its speed and a sample reply.
+5. *Register*: adds the `local-llm` server to Claude Code for you (it says plainly if `claude` can't be run).
+
+It ends on a summary of what was set and what was skipped. **Turn off** switches Local AI off and removes the
+registration. If the server wants an access token, type it into the token box (in the wizard or the section): it goes
+straight to Windows Credential Manager and the page is only ever told whether one is saved. Opening Settings never
+contacts a server or runs `claude`; only the wizard's buttons do.
 
 **Engines.** Ollama, or anything that speaks the OpenAI API (LM Studio, llama.cpp server, vLLM). The address is what
 matters: Ollama listens on port 11434 and LM Studio on 1234 by default.
 
-**Settings.** The server reads `settings.json` in the Caezen Home data folder (per computer):
+**Settings.** The wizard writes these; the server reads `settings.json` in the Caezen Home data folder (per computer):
 
     "local_ai_mode": "this",            // off | this (this computer) | other (another computer, needs local_ai_url)
     "local_ai_engine": "ollama",        // ollama | openai
@@ -141,7 +159,7 @@ Each can be overridden with an environment variable, `CAEZEN_LOCAL_AI_MODE`, `CA
 server needs one, is never kept in `settings.json`: set `CAEZEN_LOCAL_AI_TOKEN`, or store it in Windows Credential
 Manager under the name `CaezenHome/LocalAI`. It is sent as `Authorization: Bearer`.
 
-**Register it with Claude Code** (for every chat of your user), from the repository folder with the venv's Python:
+**Register it by hand** (the wizard does this for you; for every chat of your user), from the repository folder with the venv's Python:
 
     python caezen_local_server.py --register      # also --unregister and --status
 

@@ -130,7 +130,7 @@
     }).join("");
   }
 
-  const sectionRows = (s, d) => (s.name === "About" ? aboutRows(d.about) : s.name === "Shortcuts" ? shortcutRows(d.shortcuts) : s.entries.map((e) => (e.type === "choice" ? choiceRow(e) : e.type === "folder" ? folderRow(e) : switchRow(e))).join(""));
+  const sectionRows = (s, d) => (s.name === "About" ? aboutRows(d.about) : s.name === "Shortcuts" ? shortcutRows(d.shortcuts) : s.name === "Local AI" ? CZ.localai.rows(matches) : s.entries.map((e) => (e.type === "choice" ? choiceRow(e) : e.type === "folder" ? folderRow(e) : switchRow(e))).join(""));
   function visibleCount(s) {
     const html = sectionRows(s, state.data);
     return (html.match(/data-setting-row=/g) || []).length - (html.match(/data-text="[^"]*" hidden/g) || []).length;
@@ -180,6 +180,7 @@
       state.opener = a && a !== document.body ? a : null;
       state.prev = CZ.getView();
       state.data = null;  // read the values afresh each time the page opens
+      CZ.localai.reset();
       state.q = "";
       CZ.setView("settings");
       CZ.render();

@@ -37,7 +37,15 @@
       ok: true, message: "", lead: "opus", ladder: ["fable", "opus", "sonnet", "haiku"],
       roles: { debugger: 1, implementer: 2, scout: 3, "test-runner": 3 }, global, projects,
       plugins: [{ plugin: "sample-plugin", agents: [sampleAgent("reviewer-x", "sonnet", null, null, "A plugin's reviewer.", "Review the diff.")] }],
+      local: sampleLocal(),
     };
+  };
+  // Preview only: Local AI on by default; CAEZEN_SNAPSHOT.agents_local = "off" shows the quiet "off" line, "unchecked" the not-checked state.
+  const sampleLocal = () => {
+    const how = (window.CAEZEN_SNAPSHOT || {}).agents_local || "on";
+    if (how === "off") return { mode: "off", engine: "ollama", address: "", models: {}, registered: null };
+    return { mode: "this", engine: "ollama", address: "http://127.0.0.1:11434", registered: how === "unchecked" ? null : true,
+      models: { summarise: "qwen3:4b", extract: "qwen3:8b", classify: "", draft: "", search: "nomic-embed-text" } };
   };
   const sampleProject = (key) => {
     const all = sampleAll();
@@ -102,6 +110,35 @@
   }
 
   // owner: {} for a global agent, {key} for a project's agent, {plugin} for a plugin's (read-only).
+  const LOCAL_TASKS = ["summarise", "extract", "classify", "draft", "search"];
+  const settingsLink = (text) => `<button class="dimlink" type="button" data-localai-open>${text}</button>`;
+  // The Local (free) row: the last known Local AI state, read-only. Not a Claude subagent rung: Claude hands work to it
+  // through the local-llm tools. Nothing here asks the model server or runs claude.
+  function localBlock(d) {
+    const l = d.local;
+    if (!l) return "";
+    const head = `<section class="sect"><h4>Local (free)</h4><span class="note">Not a Claude subagent: Claude decides when to hand reading to it.</span></section>`;
+    if (l.mode === "off") return `${head}<p class="note">Local AI is off. ${settingsLink("Set it up in Settings")}</p>`;
+    const models = LOCAL_TASKS.map((t) => `<span class="mtype">${esc(t)}: ${(l.models || {})[t] ? esc(l.models[t]) : "not chosen"}</span>`).join(" ");
+    const reg = l.registered === true ? "Registered with Claude Code" : l.registered === false ? "Not registered with Claude Code" : "Registered: not checked";
+    const row = (label, value) => `<tr><td class="note">${label}</td><td>${value}</td></tr>`;
+    return `${head}<table class="ladder local-tier"><tbody>
+      ${row("Local AI", l.mode === "other" ? "On, on another computer" : "On, on this computer")}
+      ${row("Engine", l.engine === "openai" ? "OpenAI-compatible server" : "Ollama")}
+      ${row("Address", esc(l.address || "not set"))}
+      ${row("Models", models)}
+      ${row("Claude Code", reg)}</tbody></table>
+      <p class="note">Claude hands bulky reading to it through the local-llm tools, so it does not use your Claude credits. ${settingsLink("Open Local AI settings")}</p>`;
+  }
+
+  // Settings opens asynchronously: wait for its Local AI link, then press it (it scrolls there and moves focus).
+  function openLocalAiSettings(tries = 0) {
+    if (tries === 0) CZ.settings.open();
+    const nav = document.querySelector('[data-sset-nav="local-ai"]');
+    if (nav) nav.click();
+    else if (tries < 40 && CZ.getView() === "settings") setTimeout(() => openLocalAiSettings(tries + 1), 50);
+  }
+
   function card(a, owner = {}) {
     const open = state.open.has(a.path);
     const model = a.model ? `<span class="mtype">${esc(a.model)}</span>` : `<span class="mtype">inherits lead</span>`;
@@ -156,7 +193,7 @@
     const head = `<header class="ahead"><h2>Agents</h2><span class="note">What Claude Code uses in this setup. Plugin agents are read-only.</span>${ok ? addButton("") : ""}</header>`;
     if (!d) return `<div class="agents-page">${head}<p class="note">Loading agents…</p></div>`;
     if (!ok) return `<div class="agents-page">${head}<p class="err">${esc(d.message || "Couldn't read agents.")}</p></div>`;
-    return `<div class="agents-page">${head}${ladderBlock(d)}${globalBlock(d)}${projectsBlock(d)}${pluginsBlock(d)}</div>`;
+    return `<div class="agents-page">${head}${ladderBlock(d)}${localBlock(d)}${globalBlock(d)}${projectsBlock(d)}${pluginsBlock(d)}</div>`;
   }
 
   // A project's own agents, with the count of global agents that also apply there.
@@ -337,6 +374,7 @@
       CZ.render();
       return;
     }
+    if (e.target.closest("[data-localai-open]")) { openLocalAiSettings(); return; }
     if (e.target.closest("[data-agentplugins]")) { state.plugins = !state.plugins; CZ.render(); return; }
     const opener = e.target.closest("[data-agentopen]");
     if (opener) { CZ.run(api.open(opener.dataset.agentopen)); return; }

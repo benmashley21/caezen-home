@@ -194,6 +194,7 @@
     Object.keys(state.timers).forEach((k) => clearTimeout(state.timers[k]));
     state.timers = {};
     CZ.setView(state.prev && state.prev !== "settings" ? state.prev : "home");
+    if (CZ.agents) CZ.agents.reset();  // Local AI may have changed here; the Agents page reads it afresh
     CZ.render();
     const o = state.opener && state.opener.isConnected && !state.opener.hidden ? state.opener : $("gear");
     state.opener = null;

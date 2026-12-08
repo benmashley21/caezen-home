@@ -4,6 +4,7 @@ usage() only reads the last reading, so the page never waits on the network. The
 and the Refresh button (usage_refresh) are what call the endpoint. model_mix scans the transcripts when asked; the
 bridge runs each call on its own thread, so the page stays responsive while it works.
 """
+import caezen_local_savings as local_savings
 from caezen_alerts import load_settings
 from caezen_app_alerts import SETTINGS_FILE
 from caezen_model_mix import WINDOWS, window_bounds
@@ -26,6 +27,16 @@ class UsageActions:
 
     def model_mix(self, window_key: str) -> dict:
         return self._guarded(self._model_mix, window_key)
+
+    def local_savings(self, window_key: str) -> dict:
+        """The popover's Local AI meter for one window. Reads only the local ledger and settings: no network, no claude."""
+        return self._run(self._local_savings, window_key)
+
+    def _local_savings(self, window_key: str) -> dict:
+        if window_key not in WINDOWS:
+            return {"ok": False, "message": "Unknown usage window.", "show": False}
+        start, end, label = window_bounds(window_key, self._now(), self._usage.snapshot()["windows"])
+        return {**local_savings.meter(start, end, self._lai_config().mode), "label": label}
 
     def _start_usage_polling(self) -> None:
         self._usage.start()

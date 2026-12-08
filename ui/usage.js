@@ -12,7 +12,8 @@
   const WINDOWS = [["today", "Today"], ["session", "Session window"], ["week", "This week"], ["30d", "30 days"]];
   const METRICS = [["share", "Share of allowance (est.)"], ["raw", "Raw tokens"]];
   const FOOTNOTE = "Estimated: each model's tokens weighted by its API price. Anthropic doesn't publish the exact subscription weighting.";
-  const state = { snap: null, win: "session", metric: CZPrefs.get("usage_metric"), mix: null, today: null, mixSeq: 0, lastRequest: 0 };
+  const SAVE_HELP = "A rough estimate, kept low on purpose: the tokens your local model handled, priced as if Claude had read them at its cheapest model. Your subscription isn't billed per token, so treat it as a guide, not a bill.";
+  const state = { snap: null, win: "session", metric: CZPrefs.get("usage_metric"), mix: null, today: null, mixSeq: 0, saveSeq: 0, lastRequest: 0 };
   const FOCUS_REFRESH_MS = 2 * MIN;  // coming back to the window asks the endpoint only if the last request is this old
 
   // The app calls Python; the preview answers with sample numbers.
@@ -41,6 +42,14 @@
       { name: "Haiku 5.5", tokens: 412000, tokens_percent: 10.4, weighted: 0.07, weighted_percent: 4.8, messages: 300, cache_read: 1000000, estimated_price: false },
     ];
     return { ok: true, message: "", window: null, models, total_tokens: models.reduce((n, m) => n + m.tokens, 0), total_weighted: 1.38 };
+  }
+
+  // Preview only: CAEZEN_SNAPSHOT.local_savings = "empty" (Local AI off, no history: the meter is hidden) or "none" (on, no calls yet).
+  function sampleSavings() {
+    const how = (window.CAEZEN_SNAPSHOT || {}).local_savings || "data";
+    if (how === "empty") return { ok: true, show: false, mode: "off", calls: 0, input_tokens: 0, output_tokens: 0, saved_usd: 0 };
+    if (how === "none") return { ok: true, show: true, mode: "this", calls: 0, input_tokens: 0, output_tokens: 0, saved_usd: 0 };
+    return { ok: true, show: true, mode: "this", calls: 42, input_tokens: 1840000, output_tokens: 96000, saved_usd: 0.23 };
   }
 
   const tokens = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1e3 ? `${Math.round(n / 1e3)}k` : String(n));
@@ -205,7 +214,34 @@
       : `${tokens(m.total_tokens)} tokens counted · cache reads: ${tokens(m.models.reduce((n, r) => n + r.cache_read, 0))} (not counted)`;
   }
 
+  // "about $0.23", or "under $0.01" for a small saving. Always an estimate, never an exact figure.
+  const money = (usd) => {
+    const cents = Math.round(usd * 100) / 100;
+    return cents < 0.01 ? "under $0.01" : `about $${cents < 10 ? cents.toFixed(2) : Math.round(cents)}`;
+  };
+
+  function renderSavings(r) {
+    const box = $("usave");
+    if (!box) return;
+    if (!r || !r.ok || !r.show) { box.hidden = true; box.textContent = ""; return; }
+    box.hidden = false;
+    const body = r.calls
+      ? `<span class="umval">saved ${money(r.saved_usd)} (estimate)</span>
+        <span class="umsub">${r.calls} ${r.calls === 1 ? "call" : "calls"} · ${tokens(r.input_tokens)} tokens in · ${tokens(r.output_tokens)} out, handled locally</span>`
+      : `<span class="umsub">No local calls in this window.</span>`;
+    box.innerHTML = `<div class="umrow" title="${esc(SAVE_HELP)}"><span class="mname">Local AI (free)</span>${body}</div>`;
+  }
+
+  async function loadSavings() {
+    const seq = ++state.saveSeq;
+    try {
+      const r = await call("local_savings", [state.win], sampleSavings);
+      if (seq === state.saveSeq) renderSavings(r);
+    } catch (e) { if (seq === state.saveSeq) renderSavings(null); }
+  }
+
   async function loadMix() {
+    loadSavings();
     const seq = ++state.mixSeq;
     $("umodels").innerHTML = `<p class="note">Reading transcripts…</p>`;
     try {
@@ -255,7 +291,7 @@
       WINDOWS.map(([key, text]) => `<button type="button" role="radio" data-uwin="${key}" aria-checked="${state.win === key}">${text}</button>`).join("") +
       `</div><div class="useg" role="radiogroup" aria-label="Measure">` +
       METRICS.map(([key, text]) => `<button type="button" role="radio" data-umetric="${key}" aria-checked="${state.metric === key}">${text}</button>`).join("") +
-      `</div><div class="umodels" id="umodels" aria-live="polite"></div>` +
+      `</div><div class="umodels" id="umodels" aria-live="polite"></div><div class="usave" id="usave" hidden></div>` +
       `<div class="ufoot"><span id="ucache"></span><button class="ubtn-ref" id="urefresh" type="button"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-refresh"/></svg>Refresh</button></div>`;
   }
 

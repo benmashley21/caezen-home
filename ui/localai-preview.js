@@ -43,7 +43,7 @@
     },
     local_ai_install_ollama: () => (opts().windows === false ? { ok: false, message: "Installing from here works on Windows only. Download Ollama from ollama.com/download." }
       : (found = true, start("install", opts().fail ? { ok: false, error: "The install did not finish: preview failure" } : { ok: true, error: "" }))),
-    local_ai_pull: (m) => (MODEL.test((m || "").trim()) ? (installed = [...(installed || opts().installed || ["qwen3:8b"]), m.trim()], start("pull", { ok: true, error: "", model: m.trim() })) : { ok: false, message: "Type the name of the model to download." }),
+    local_ai_pull: (m) => (MODEL.test((m || "").trim()) ? (installed = [...(installed || opts().installed || ["qwen3:8b", "nomic-embed-text:latest"]), m.trim()], start("pull", { ok: true, error: "", model: m.trim() })) : { ok: false, message: "Type the name of the model to download." }),
     local_ai_trial: (t) => start("trial", S.models[t] ? { ok: true, reply: "I am working. <b>(shown as plain text)</b>", seconds: 1.2, input_tokens: 11, output_tokens: 24, tokens_per_second: 20, error: "" } : { ok: false, error: "No model is chosen for this job." }),
     local_ai_check_registration: () => start("check_registration", { ok: true, registered: !!S.registered, current: !!S.registered, error: "" }),
     local_ai_register: () => (opts().claudeMissing ? start("register", { ok: false, changed: false, error: "Claude Code could not be run (claude not found)." }) : (S.registered = true, start("register", { ok: true, changed: true, error: "" }))),

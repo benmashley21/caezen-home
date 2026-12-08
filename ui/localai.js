@@ -167,7 +167,8 @@
     if (!r.ok) return { ok: false, text: r.message || "Couldn't turn it off." };
     if (!r.started) return { ok: true, text: r.message };
     const j = await runJob(async () => ({ ok: true, job: (await safe("local_ai_job")).job.id }));  // the job turn_off started
-    const res = j && j.result;
+    if (!j) return null;  // the user left Settings mid-job: nothing to report
+    const res = j.result;
     if (res && !res.ok) return { ok: false, text: `Local AI is off, but removing it from Claude Code failed: ${res.error}` };
     return { ok: true, text: "Local AI is off and removed from Claude Code." };
   }
@@ -178,7 +179,7 @@
     paint();
     const out = await turnOffCore();
     L.busy = "";
-    say(out.text, !out.ok);
+    if (out) say(out.text, !out.ok);
     await load();
   }
 

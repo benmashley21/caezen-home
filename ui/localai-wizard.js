@@ -14,12 +14,12 @@
   let W = null;
 
   const fresh = (s) => ({ step: "where", mode: s.mode === "off" ? "this" : s.mode, engine: s.engine, url: s.url || "", models: { ...s.models },
-    detect: null, busy: "", msg: "", err: false, at: "", other: {}, engineTouched: false, offNote: "", pull: { name: "", progress: null, note: "" }, trial: null, reg: null, did: {}, installNote: "", triedAuto: false });
+    detect: null, busy: "", msg: "", err: false, at: "", other: {}, engineTouched: false, shown: false, offNote: "", pull: { name: "", progress: null, note: "" }, trial: null, reg: null, did: {}, installNote: "", triedAuto: false });
 
   // at: which field an error is about ("url", "token", "model-<job>"); "" for the line under the step. A new error clears
   // success lines left over from before.
   const say = (msg, err, at) => { W.msg = msg || ""; W.err = !!err; W.at = err ? at || "" : ""; if (err) { W.pull.note = ""; W.installNote = ""; } };
-  const fieldErr = (name) => (W.err && W.at === name ? `<p class="shelp serr" id="lai-err-${name}" role="alert">${esc(W.msg)}</p>` : "");
+  const fieldErr = (name) => (W.err && W.at === name ? (W.shown = true, `<p class="shelp serr" id="lai-err-${name}" role="alert">${esc(W.msg)}</p>`) : "");
   const atFor = (key) => (key === "local_ai_url" ? "url" : key && key.startsWith("local_ai_model_") ? "model-" + key.slice(15) : "");
   const note = (t) => `<p class="shelp">${t}</p>`;
 
@@ -28,7 +28,7 @@
   function whereBody() {
     const radio = (v, label, help) => `<label class="sopt slai-opt"><input type="radio" name="lai-mode" value="${v}" data-lai-in="mode"${W.mode === v ? " checked" : ""}> <span><b>${label}</b><br><span class="shelp">${help}</span></span></label>`;
     const other = W.mode === "other" ? `<div class="slai-other"><label for="lai-url">Address of the other computer</label>
-      <input id="lai-url" data-lai-in="url" type="text" spellcheck="false" autocomplete="off" placeholder="http://100.64.0.5:11434" value="${esc(W.url)}" aria-describedby="lai-warn"${W.err && W.at === "url" ? ' aria-invalid="true"' : ""}>
+      <input id="lai-url" data-lai-in="url" type="text" spellcheck="false" autocomplete="off" placeholder="http://100.64.0.5:11434" value="${esc(W.url)}" aria-describedby="lai-warn${W.err && W.at === "url" ? " lai-err-url" : ""}"${W.err && W.at === "url" ? ' aria-invalid="true"' : ""}>
       ${fieldErr("url")}
       <p class="slai-warn" id="lai-warn" role="note"><b>Ollama has no login.</b> Anyone who can reach that address can use the model, and your files are sent there to be read. Only point this at a computer on your own network, or on a private network such as Tailscale. Plain <code>http://</code> is accepted only for private addresses; anything else must start with <code>https://</code>.</p>
       ${Z().tokenBlock("wizard")}${fieldErr("token")}</div>` : "";
@@ -69,7 +69,7 @@
         ...installed.map((m) => `<option value="${esc(m)}"${cur === m && !other ? " selected" : ""}>${esc(m)}</option>`),
         `<option value="__other"${other ? " selected" : ""}>Other name…</option>`].join("");
       return `<div class="slai-pick"><label for="lai-m-${t}">${label}</label><select id="lai-m-${t}" data-lai-in="msel-${t}">${opts}</select>
-        ${other ? `<input id="lai-mt-${t}" data-lai-in="model-${t}" type="text" spellcheck="false" autocomplete="off" aria-label="${label}: model name" placeholder="model name" value="${esc(cur)}"${W.err && W.at === "model-" + t ? ' aria-invalid="true"' : ""}>` : ""}
+        ${other ? `<input id="lai-mt-${t}" data-lai-in="model-${t}" type="text" spellcheck="false" autocomplete="off" aria-label="Model name for ${label}" placeholder="model name" value="${esc(cur)}"${W.err && W.at === "model-" + t ? ` aria-invalid="true" aria-describedby="lai-err-model-${t}"` : ""}>` : ""}
         ${fieldErr("model-" + t)}</div>`;
     }).join("");
     return `${head}<div class="slai-picks">${pickers}</div>${pullBlock()}`;
@@ -129,18 +129,22 @@
     const last = W.step === "summary";
     const b = !!W.busy && W.busy !== "pull";
     const stuck = W.step === "test" && !chatTasks().length;  // nothing to test: Skip, or go back and choose a model
+    W.shown = false;
+    const body = BODY[W.step]();  // draws any field error on this step and sets W.shown
+    const own = !(W.err && W.at && !W.shown);  // an error for a field this step doesn't show goes in the line below instead
     const nav = `<div class="sbtns slai-nav">${i > 0 && !last ? `<button class="btn sm" type="button" data-lai-act="back"${b ? " disabled" : ""}>Back</button>` : ""}
       ${!last ? `<button class="btn sm" type="button" data-lai-act="skip"${b ? " disabled" : ""}>Skip</button><button class="btn sm primary" type="button" data-lai-act="next"${b || stuck ? " disabled" : ""}>${W.step === "register" ? "Finish" : "Next"}</button>` : `<button class="btn sm primary" type="button" data-lai-act="done">Done</button>`}
       ${!last ? `<button class="btn sm" type="button" data-lai-act="close">Close setup</button>` : ""}</div>`;
     return `<section class="slai-wiz" aria-labelledby="lai-step-h"><p class="slai-count">${last ? "Summary" : `Step ${i + 1} of ${STEPS.length - 1}`}</p>
-      <h4 id="lai-step-h" tabindex="-1">${TITLES[W.step]}</h4>${BODY[W.step]()}
-      <p class="slai-msg${W.err ? " serr" : ""}" role="${W.err ? "alert" : "status"}">${W.at ? "" : esc(W.msg)}</p>${nav}</section>`;
+      <h4 id="lai-step-h" tabindex="-1">${TITLES[W.step]}</h4>${body}
+      <p class="slai-msg${W.err ? " serr" : ""}" role="${W.err && (!W.at || !own) ? "alert" : "status"}">${W.at && own ? "" : esc(W.msg)}</p>${nav}</section>`;
   }
 
   // ----- moving between steps -----
 
   function go(step) {
     W.step = step;
+    if (step === "where") W.engineTouched = false;  // choosing Where again lets a later auto-detect switch the engine
     say("");
     Z().paint();
     const h = $("lai-step-h");
@@ -173,6 +177,7 @@
       if (W.mode === "off") {
         const out = await Z().turnOffCore();
         W.busy = "";
+        if (!out) return Z().paint();  // the user left Settings mid-job
         if (!out.ok) { say(out.text, true); return Z().paint(); }
         W.did.Where = "set"; W.offNote = out.text;
         await Z().load();
@@ -314,7 +319,7 @@
   $("main").addEventListener("change", (e) => {
     const k = e.target.dataset && e.target.dataset.laiIn;
     if (!W || !k) return;
-    if (k === "mode") { W.mode = e.target.value; W.detect = null; W.triedAuto = false; say(""); Z().paint(); }
+    if (k === "mode") { W.mode = e.target.value; W.engineTouched = false; W.detect = null; W.triedAuto = false; say(""); Z().paint(); }
     else if (k === "engine") { W.engine = e.target.value; W.engineTouched = true; save({ local_ai_engine: W.engine }).then(() => detect()); }
     else if (k.startsWith("msel-")) {
       const t = k.slice(5);

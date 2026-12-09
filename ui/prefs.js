@@ -5,7 +5,7 @@
    (CAEZEN_SNAPSHOT.theme, CAEZEN_SNAPSHOT.ui_state) and localStorage is the fallback.
    Not kept here: the per-terminal rail-open state (term.js RAIL_KEY) is per session on purpose. */
 (() => {
-  const LS = { collapsed: "caezen.railCollapsed", usage_metric: "caezen.usageMetric" };
+  const LS = { collapsed: "caezen.railCollapsed", usage_metric: "caezen.usageMetric", people_layout: "caezen.peopleLayout", people_open: "caezen.peopleOpen" };
   const isApp = () => !!(window.pywebview && window.pywebview.api);
   const snap = () => window.CAEZEN_SNAPSHOT || null;
   const state = {};
@@ -18,19 +18,21 @@
   const shaped = {
     collapsed: (v) => (Array.isArray(v) && v.every((k) => typeof k === "string") ? v : undefined),
     usage_metric: (v) => (v === "raw" || v === "share" ? v : undefined),
+    people_layout: (v) => (v === "companies" || v === "orgchart" || v === "cards" ? v : undefined),
+    people_open: (v) => (Array.isArray(v) && v.every((k) => typeof k === "string") ? v : undefined),  // "+id" opened, "-id" closed
     rail_chats: (v) => (typeof v === "boolean" ? v : undefined),  // a setting (caezen_settings), read with the theme
   };
-  const DEFAULT = { collapsed: [], usage_metric: "share", rail_chats: false };
+  const DEFAULT = { collapsed: [], usage_metric: "share", people_layout: "companies", people_open: [], rail_chats: false };
 
   function fromStorage(key) {
     if (!LS[key]) return undefined;
     try {
       const raw = localStorage.getItem(LS[key]);
-      return raw == null ? undefined : shaped[key](key === "collapsed" ? JSON.parse(raw) : raw);
+      return raw == null ? undefined : shaped[key](key === "collapsed" || key === "people_open" ? JSON.parse(raw) : raw);
     } catch (e) { return undefined; }
   }
   function toStorage(key, value) {
-    try { localStorage.setItem(LS[key], key === "collapsed" ? JSON.stringify(value) : value); } catch (e) { /* in memory only */ }
+    try { localStorage.setItem(LS[key], key === "collapsed" || key === "people_open" ? JSON.stringify(value) : value); } catch (e) { /* in memory only */ }
   }
   const get = (key) => {
     const v = key in state ? shaped[key](state[key]) : fromStorage(key);

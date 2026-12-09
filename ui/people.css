@@ -1,0 +1,113 @@
+/* The People page (people.js). Shares the Agents page's layout and the To-do tree's rows (.trow, .ptrow, .ptbody, .chev). */
+.people-page { max-width: none }
+.pp-top { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap }
+.pp-tools { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+.pp-find { margin-left: 0; width: 320px; flex: 0 1 320px }
+.pp-layout { flex-wrap: nowrap }
+.pp-chips { display: flex; gap: 6px; flex-wrap: wrap }
+.pp-chip[aria-pressed="true"] { background: var(--sel); border-color: var(--accent); font-weight: 600 }
+.pp-chip .num { color: var(--ink-3); font-size: 11px }
+.pp-msg { margin: 0; min-height: 1.2em }
+.pp-msg:empty { display: none }
+.pp-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start }
+.pp-cols.has-panel { grid-template-columns: minmax(0, 1fr) minmax(300px, 400px) }
+.pp-mainc { min-width: 0 }
+mark { background: color-mix(in srgb, var(--amber) 35%, transparent); color: inherit; border-radius: 2px }
+
+/* Companies tree */
+.pp-crow .ritem { gap: 8px }
+.pp-crow .chev { flex: none; width: 12px; transition: transform .12s }
+.pp-lead { color: var(--ink-3); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 40% }
+.pp-edit, .pp-crow > .btn { opacity: 0; flex: none }
+.pp-crow:hover .btn, .pp-crow:focus-within .btn { opacity: 1 }
+.pp-pbody { gap: 2px }
+.pp-prow { min-width: 0 }
+.pp-person { all: unset; box-sizing: border-box; cursor: pointer; display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 10px; width: 100%; padding: 4px 8px; border-radius: 5px; min-width: 0 }
+.pp-person:hover { background: var(--hover) }
+.pp-person:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.pp-person[aria-current="true"] { background: var(--sel) }
+.pp-name { font-weight: 600; overflow-wrap: anywhere }
+.pp-role { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere }
+.pp-tags { display: inline-flex; gap: 4px; flex-wrap: wrap }
+.pp-tag { white-space: nowrap }
+
+/* Org chart: nested lists joined by lines drawn from each item's own box */
+.pp-orgbar { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 8px }
+.pp-orgsel { display: inline-flex; align-items: center; gap: 6px; color: var(--ink-2); font-size: 13px }
+.pp-orgsel select { max-width: 260px; height: 28px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px }
+.pp-zoom { display: inline-flex; gap: 4px; margin-left: auto }
+.pp-orgwrap { overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); padding: 16px; max-height: calc(100vh - 260px); min-height: 160px }
+.pp-org, .pp-org ul { list-style: none; margin: 0; padding: 0; display: flex; justify-content: center; position: relative }
+.pp-org ul { padding-top: 20px }
+.pp-org li { position: relative; display: flex; flex-direction: column; align-items: center; padding: 20px 6px 0 }
+.pp-org li::before, .pp-org li::after { content: ""; position: absolute; top: 0; right: 50%; width: 50%; height: 20px; border-top: 1px solid var(--ink-3) }
+.pp-org li::after { right: auto; left: 50%; border-left: 1px solid var(--ink-3) }
+.pp-org li:only-child { padding-top: 0 }
+.pp-org li:only-child::before, .pp-org li:only-child::after { display: none }
+.pp-org li:first-child::before, .pp-org li:last-child::after { border: 0 none }
+.pp-org li:last-child::before { border-right: 1px solid var(--ink-3); border-radius: 0 5px 0 0 }
+.pp-org li:first-child::after { border-radius: 5px 0 0 0 }
+.pp-org ul::before { content: ""; position: absolute; top: 0; left: 50%; height: 20px; border-left: 1px solid var(--ink-3) }
+.pp-nodebox { display: flex; align-items: center; gap: 2px }
+.pp-box { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; align-items: center; gap: 1px; min-width: 110px; max-width: 180px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); text-align: center }
+.pp-box:hover { border-color: var(--accent) }
+.pp-box:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.pp-box.pp-dim { opacity: .45 }
+.pp-box.pp-hit { border-color: var(--amber) }
+.pp-bname { font-weight: 600; font-size: 13px; overflow-wrap: anywhere }
+.pp-brole { color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere }
+.pp-cobox { border-style: dashed; cursor: default }
+.pp-cobox.pp-sub { cursor: pointer; flex-direction: column }
+.pp-cobox .chev { color: var(--ink-3) }
+.pp-tg { all: unset; box-sizing: border-box; cursor: pointer; display: inline-flex; align-items: center; gap: 2px; padding: 2px 4px; border-radius: 4px; color: var(--ink-3); font-size: 11px }
+.pp-tg:hover { background: var(--hover); color: var(--ink) }
+.pp-tg:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.pp-tg .chev { width: 12px; transition: transform .12s }
+
+/* Cards */
+.pp-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 10px }
+.pp-card { all: unset; box-sizing: border-box; cursor: pointer; display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); min-width: 0 }
+.pp-card:hover { background: var(--hover) }
+.pp-card:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.pp-cname { font-weight: 600; overflow-wrap: anywhere }
+.pp-crole { color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere }
+.pp-cco { color: var(--ink-3); font-size: 12px }
+.pp-cmail { color: var(--ink-2); font-size: 12px; overflow-wrap: anywhere }
+.pp-cdesc { color: var(--ink-2); font-size: 12.5px; margin-top: 4px; overflow-wrap: anywhere }
+
+/* Detail panel and forms */
+.pp-panel { position: sticky; top: 0; max-height: calc(100vh - 110px); overflow-y: auto; padding: 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); min-width: 0 }
+.pp-x { all: unset; box-sizing: border-box; cursor: pointer; position: absolute; top: 8px; right: 8px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 4px; color: var(--ink-3) }
+.pp-x:hover { background: var(--hover); color: var(--ink) }
+.pp-x:focus-visible { outline: 2px solid var(--accent) }
+.pp-panel { position: relative }
+.pp-ptitle { font-size: 17px; margin: 0 28px 4px 0; overflow-wrap: anywhere }
+.pp-desc { margin: 0 0 8px; color: var(--ink-2) }
+.pp-subh { font: 600 12px var(--f-ui); color: var(--ink-3); margin: 14px 0 4px; text-transform: uppercase; letter-spacing: .02em }
+.pp-place { display: grid; grid-template-columns: auto 1fr; gap: 2px 12px; margin: 0 0 10px; font-size: 13px }
+.pp-place dt { color: var(--ink-3) }
+.pp-place dd { margin: 0; overflow-wrap: anywhere }
+.pp-note { border-top: 1px solid var(--line); margin-top: 6px }
+.pp-by { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 0 }
+.pp-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 14px }
+.pp-confirm { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--red); font-size: 13px }
+.pp-f { display: flex; flex-direction: column; gap: 3px; margin: 0 0 10px; min-width: 0 }
+.pp-fl { font-size: 12px; font-weight: 600; color: var(--ink-2) }
+.pp-panel input[type="text"], .pp-panel input[type="search"], .pp-panel textarea, .pp-panel select { width: 100%; min-width: 0; padding: 5px 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface); color: var(--ink); font: inherit; font-size: 13px }
+.pp-panel textarea { resize: vertical; font-family: var(--f-mono); font-size: 12.5px }
+.pp-panel input:focus-visible, .pp-panel textarea:focus-visible, .pp-panel select:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px }
+.pp-fs { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 6px; padding: 8px 10px 0; min-width: 0 }
+.pp-fs legend { font-size: 12px; font-weight: 600; color: var(--ink-2); padding: 0 4px }
+.pp-pick { display: flex; flex-direction: column; gap: 4px }
+.pp-contact dd .btn { margin-left: 4px }
+.pp-also { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 4px; margin-bottom: 4px; align-items: center }
+
+@media (max-width: 900px) {
+  .pp-cols.has-panel { grid-template-columns: minmax(0, 1fr) }
+  .pp-panel { position: fixed; top: 52px; right: 8px; bottom: 36px; width: min(420px, calc(100vw - 16px)); max-height: none; z-index: 30; box-shadow: 0 12px 32px rgba(0, 0, 0, .25) }
+  .pp-find { width: 100%; flex-basis: 100% }
+  .pp-edit, .pp-crow > .btn { opacity: 1 }
+}
+.pp-treebar { display: flex; justify-content: flex-end; margin-bottom: 4px }
+.pp-all { display: inline-flex; gap: 6px; margin-left: auto }
+.pp-orgbar .pp-all { margin-left: 0 }

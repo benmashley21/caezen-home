@@ -9,7 +9,7 @@
 
   // data: the last people_list answer; q: the search text; group: "" (all), a top-level company id or NONE;
   // toggles: company id -> true/false where the person chose; panel: what the detail panel shows (people-detail.js).
-  const S = { data: null, loading: false, seq: 0, q: "", group: "", layout: "companies", toggles: {}, orgCompany: "", orgClosed: new Set(),
+  const S = { data: null, loading: false, seq: 0, q: "", group: "", layout: "companies", toggles: {}, qToggles: {}, orgCompany: "", orgClosed: new Set(),
     orgOpenCo: new Set(), zoom: 1, panel: null, notes: new Map(), msg: "", stamp: "" };
 
   const tokens = (q) => String(q || "").toLowerCase().split(/\s+/).filter(Boolean);

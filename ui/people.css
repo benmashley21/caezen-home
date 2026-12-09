@@ -108,3 +108,6 @@ mark { background: color-mix(in srgb, var(--amber) 35%, transparent); color: inh
   .pp-find { width: 100%; flex-basis: 100% }
   .pp-edit, .pp-crow > .btn { opacity: 1 }
 }
+.pp-treebar { display: flex; justify-content: flex-end; margin-bottom: 4px }
+.pp-all { display: inline-flex; gap: 6px; margin-left: auto }
+.pp-orgbar .pp-all { margin-left: 0 }

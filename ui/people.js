@@ -46,7 +46,27 @@
   // ----- drawing -----
 
   const chev = (open) => `<span class="chev" aria-hidden="true" style="transform:rotate(${open ? 90 : 0}deg)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><use href="#i-chev"/></svg></span>`;
-  const isOpen = (id, depth, searching) => (Object.prototype.hasOwnProperty.call(S.toggles, id) ? !!S.toggles[id] : searching || depth === 0);
+  // While searching, branches open to show matches; folding one then lasts only for that search (S.qToggles).
+  const has = (o, id) => Object.prototype.hasOwnProperty.call(o, id);
+  const isOpen = (id, depth, searching) => (searching ? (has(S.qToggles, id) ? !!S.qToggles[id] : true) : has(S.toggles, id) ? !!S.toggles[id] : depth === 0);
+  const allBar = () => `<span class="pp-all" role="group" aria-label="Open or close every branch"><button class="btn sm ghost" type="button" data-pp-act="expand-all">Expand all</button><button class="btn sm ghost" type="button" data-pp-act="collapse-all">Collapse all</button></span>`;
+  P.allBar = allBar;
+
+  // Expand all / Collapse all: the tree's company branches (and "Not placed yet"), or the org chart's sub-companies and folds.
+  function setAll(open) {
+    const ix = P.ix();
+    if (S.layout === "orgchart") {
+      S.orgClosed.clear();
+      S.orgOpenCo.clear();
+      if (open) ix.byId.forEach((_, id) => S.orgOpenCo.add(id));
+      else ix.person.forEach((_, slug) => S.orgClosed.add(`p:${slug}`));
+    } else {
+      const target = S.q.trim() ? S.qToggles : S.toggles;
+      [...ix.byId.keys(), P.NONE].forEach((id) => { target[id] = open; });
+      if (target === S.toggles) saveOpen();
+    }
+    draw();
+  }
   const current = (slug) => !!(S.panel && S.panel.kind === "person" && S.panel.slug === slug);
 
   function personRow(ix, p, c, toks) {
@@ -83,7 +103,7 @@
     const none = !showNone ? "" : `<div class="trow ptrow pp-crow" style="--d:0"><button class="ritem" type="button" data-pp-toggle="${P.NONE}" data-pp-key="t:${P.NONE}" data-pp-nav aria-expanded="${noneOpen}" style="--c:var(--ink-3)">${chev(noneOpen)}<span class="dot"></span><span class="nm">Not placed yet</span><span class="ct">${un.length}</span></button></div>`
       + (noneOpen ? `<div class="ptbody pp-pbody" style="--d:1">${un.map((p) => personRow(ix, p, null, toks)).join("")}</div>` : "");
     const html = rows(roots, 0, new Set()) + none;
-    return `<div class="parked-tree pp-tree" aria-label="Companies and people">${html || `<p class="note">${filtering ? "Nobody matches." : "No companies or people yet."}</p>`}</div>`;
+    return `${html ? `<div class="pp-treebar">${allBar()}</div>` : ""}<div class="parked-tree pp-tree" aria-label="Companies and people">${html || `<p class="note">${filtering ? "Nobody matches." : "No companies or people yet."}</p>`}</div>`;
   }
 
   function chipsHtml(ix) {
@@ -180,7 +200,13 @@
     const el = e.target.closest("[data-pp-toggle],[data-pp-act],[data-pp-chip],[data-pp-org],[data-pp-zoom]");
     if (!el || !el.closest("#pp")) return;
     const d = el.dataset;
-    if (d.ppToggle !== undefined) { S.toggles[d.ppToggle] = el.getAttribute("aria-expanded") !== "true"; saveOpen(); draw(); return; }
+    if (d.ppToggle !== undefined) {
+      const open = el.getAttribute("aria-expanded") !== "true";
+      if (S.q.trim()) S.qToggles[d.ppToggle] = open; else { S.toggles[d.ppToggle] = open; saveOpen(); }
+      draw();
+      return;
+    }
+    if (d.ppAct === "expand-all" || d.ppAct === "collapse-all") { setAll(d.ppAct === "expand-all"); return; }
     if (d.ppChip !== undefined) { S.group = d.ppChip; if (S.group && S.group !== P.NONE) S.orgCompany = ""; draw(); return; }
     if (d.ppOrg) { const set = d.ppOrg[0] === "p" ? S.orgClosed : S.orgOpenCo, k = d.ppOrg[0] === "p" ? d.ppOrg : d.ppOrg.slice(2); if (set.has(k)) set.delete(k); else set.add(k); draw(); return; }
     if (d.ppZoom) { P.org.zoom(d.ppZoom); return; }
@@ -190,7 +216,7 @@
   main.addEventListener("input", (e) => {
     const t = e.target;
     if (!t.closest || !t.closest("#pp")) return;
-    if (t.id === "pp-q") { S.q = t.value; if (S.data) { const ix = P.ix(); $("pp-count").textContent = countText(ix); $("pp-main").innerHTML = (S.data.problem ? `<p class="err" role="alert">${esc(S.data.problem)}</p>` : "") + mainHtml(ix); } return; }
+    if (t.id === "pp-q") { S.q = t.value; S.qToggles = {}; if (S.data) { const ix = P.ix(); $("pp-count").textContent = countText(ix); $("pp-main").innerHTML = (S.data.problem ? `<p class="err" role="alert">${esc(S.data.problem)}</p>` : "") + mainHtml(ix); } return; }
     P.detail.input(t);
   });
   main.addEventListener("change", (e) => {

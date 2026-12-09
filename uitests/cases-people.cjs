@@ -283,6 +283,28 @@ const cases = [
     await page.keyboard.press("ArrowDown");
     ok(await page.evaluate(() => document.activeElement.classList.contains("pp-person")), "Down moves to the first person");
   } },
+  { name: "people page: Expand all and Collapse all open and close every branch, in the tree, a search and the org chart", async run({ page }) {
+    await open(page);
+    const states = () => page.$$eval("#pp [data-pp-toggle]", (bs) => bs.map((b) => b.getAttribute("aria-expanded")));
+    await page.click('#pp [data-pp-act="collapse-all"]');
+    ok((await states()).every((s) => s === "false"), "every company closed");
+    same((await people(page)).length, 0, "no people rows while all closed");
+    await page.click('#pp [data-pp-act="expand-all"]');
+    const all = await states();
+    ok(all.length > 3 && all.every((s) => s === "true"), `every company open, sub-companies included: ${all}`);
+    await page.click('#pp [data-pp-act="collapse-all"]');
+    await page.fill("#pp-q", "Iris");
+    ok((await people(page)).includes("Iris Vale"), "a search still opens the branches with matches after Collapse all");
+    await page.click('#pp [data-pp-act="collapse-all"]');
+    same((await people(page)).length, 0, "Collapse all works during a search");
+    await page.fill("#pp-q", "");
+    await layout(page, "orgchart");
+    await page.waitForSelector("#pp .pp-org .pp-box");
+    await page.click('#pp [data-pp-act="collapse-all"]');
+    same(await page.$$eval("#pp .pp-tg", (bs) => bs.filter((b) => b.getAttribute("aria-expanded") === "true").length), 0, "every org chart branch folded");
+    await page.click('#pp [data-pp-act="expand-all"]');
+    same(await page.$$eval('#pp .pp-tg[aria-expanded="false"], #pp .pp-sub[aria-expanded="false"]', (bs) => bs.length), 0, "every org chart branch and sub-company open");
+  } },
   { name: "people page: at 800px wide the panel overlays and nothing runs off the page", async run({ page }) {
     await page.setViewportSize({ width: 800, height: 700 });
     await open(page);

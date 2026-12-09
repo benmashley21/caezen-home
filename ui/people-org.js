@@ -48,7 +48,7 @@
     const empty = !tree.kids.length && tree.kind === "company" ? `<p class="note">Nobody is placed in ${esc(P.companyName(ix, id))} yet.</p>` : "";
     return `<div class="pp-orgbar"><label class="pp-orgsel">Company <select data-pp-orgco aria-label="Company to draw">${options}</select></label>
       <span class="pp-zoom" role="group" aria-label="Zoom"><button class="btn sm" type="button" data-pp-zoom="out" aria-label="Zoom out">−</button><button class="btn sm" type="button" data-pp-zoom="fit">Fit</button>
-      <button class="btn sm" type="button" data-pp-zoom="in" aria-label="Zoom in">+</button></span></div>
+      <button class="btn sm" type="button" data-pp-zoom="in" aria-label="Zoom in">+</button></span>${P.allBar ? P.allBar() : ""}</div>
       <div class="pp-orgwrap" tabindex="0" aria-label="Org chart of ${esc(P.companyName(ix, id))}"><div class="pp-org-scale" style="zoom:${S.zoom}"><ul class="pp-org">${node(ix, tree, vis, toks)}</ul></div></div>${empty}`;
   }
 

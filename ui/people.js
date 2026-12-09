@@ -83,7 +83,7 @@
     const none = !showNone ? "" : `<div class="trow ptrow pp-crow" style="--d:0"><button class="ritem" type="button" data-pp-toggle="${P.NONE}" data-pp-key="t:${P.NONE}" data-pp-nav aria-expanded="${noneOpen}" style="--c:var(--ink-3)">${chev(noneOpen)}<span class="dot"></span><span class="nm">Not placed yet</span><span class="ct">${un.length}</span></button></div>`
       + (noneOpen ? `<div class="ptbody pp-pbody" style="--d:1">${un.map((p) => personRow(ix, p, null, toks)).join("")}</div>` : "");
     const html = rows(roots, 0, new Set()) + none;
-    return `<div class="parked-tree pp-tree" role="tree" aria-label="Companies and people">${html || `<p class="note">${filtering ? "Nobody matches." : "No companies or people yet."}</p>`}</div>`;
+    return `<div class="parked-tree pp-tree" aria-label="Companies and people">${html || `<p class="note">${filtering ? "Nobody matches." : "No companies or people yet."}</p>`}</div>`;
   }
 
   function chipsHtml(ix) {
@@ -120,16 +120,31 @@
   function keepFocus(fn) {
     const a = document.activeElement, key = a && a.dataset ? a.dataset.ppKey : "";
     fn();
-    if (key) { const again = [...document.querySelectorAll("[data-pp-key]")].find((x) => x.dataset.ppKey === key); if (again && again !== document.activeElement) again.focus(); }
+    const inPanel = document.activeElement && document.activeElement.closest && document.activeElement.closest("#pp-panel");
+    if (key && !inPanel) { const again = [...document.querySelectorAll("[data-pp-key]")].find((x) => x.dataset.ppKey === key); if (again && again !== document.activeElement) again.focus(); }
   }
-  function drawPanel() {
+  let lastKey = "";
+  // A selector that finds the same control again after the panel is redrawn.
+  const same = (el) => (el.classList.contains("pp-ptitle") ? ".pp-ptitle" : el.classList.contains("err") ? ".err"
+    : el.tagName.toLowerCase() + ["ppf", "ppi", "kind", "ppAct", "i"].filter((k) => el.dataset[k] !== undefined).map((k) => `[data-${k.replace(/[A-Z]/g, (c) => "-" + c.toLowerCase())}="${CSS.escape(el.dataset[k])}"]`).join(""));
+  // Redraws the panel. focus is a selector for the control to keep the keyboard on (the last match); without one, focus
+  // moves into the panel only when it has just opened or changed to another person or mode.
+  function drawPanel(focus) {
     const s = slot();
     if (!s) return;
-    const had = s.querySelector("#pp-panel"), top = had ? had.scrollTop : 0;
+    const had = s.querySelector("#pp-panel"), top = had ? had.scrollTop : 0, pn = S.panel;
+    const a = document.activeElement, held = had && a && had.contains(a) ? same(a) : "";  // a control in the panel that has focus now
     s.innerHTML = P.detail.html();
-    $("pp-cols").classList.toggle("has-panel", !!S.panel);
+    $("pp-cols").classList.toggle("has-panel", !!pn);
     const now = s.querySelector("#pp-panel");
     if (now && had) now.scrollTop = top;
+    const key = pn ? `${pn.kind}|${pn.mode || ""}|${pn.slug || pn.id || ""}` : "";
+    let target = null;
+    if (now && focus) target = [...now.querySelectorAll(focus)].pop() || null;
+    else if (now && held && key === lastKey) target = now.querySelector(held);
+    else if (now && key !== lastKey) target = pn.mode === "view" ? now.querySelector(".pp-ptitle") : now.querySelector("[data-ppf]");
+    lastKey = key;
+    if (target) { if (!target.matches("input, select, textarea, button, a")) target.tabIndex = -1; target.focus(); }
   }
   function draw() {
     if (!$("pp")) { if (CZ.getView() === "people") CZ.render(); return; }

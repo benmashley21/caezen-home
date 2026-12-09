@@ -7,11 +7,14 @@ in the companies and in who-reports-to-whom), then writes atomically (a temp fil
 an empty structure. A file that cannot be read is also treated as empty, but the original is copied to structure.json.bak
 (or .bak2, ...) before anything is written over it, so nothing is lost silently.
 """
+import copy
 import json
 import os
 import re
+import secrets
 import shutil
 import threading
+import unicodedata
 from pathlib import Path
 
 import caezen_data
@@ -22,8 +25,61 @@ NAME_MAX, ROLE_MAX, ABOUT_MAX, ALSO_MAX = 120, 120, 500, 10
 LOCK = threading.RLock()
 
 
+# Names Windows will not let a file have; a person called Con would otherwise become con.md
+RESERVED = {"memory", "con", "prn", "aux", "nul", *(f"com{n}" for n in range(1, 10)), *(f"lpt{n}" for n in range(1, 10))}
+
+
 class PeopleError(Exception):
     """A change was refused before anything was written; the message is user-facing."""
+
+
+class ConflictError(PeopleError):
+    """The note changed on disk since the page read it."""
+
+
+class PartialError(PeopleError):
+    """The main change was made but a follow-up was not; the message says which. slug is the note's name."""
+
+    def __init__(self, message, slug=""):
+        super().__init__(message)
+        self.slug = slug
+
+
+def slugify(text, cap=60) -> str:
+    """Lower-case letters, digits and single hyphens; common accents are folded (José -> jose). "" if nothing is left."""
+    plain = unicodedata.normalize("NFKD", str(text or "")).encode("ascii", "ignore").decode()
+    return re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")[:cap].strip("-")
+
+
+def write_bytes(path: Path, data: bytes) -> None:
+    """Atomic write through a temp file no other writer shares (its name has this process and a random part)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{secrets.token_hex(4)}.tmp")
+    try:
+        tmp.write_bytes(data)
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def snapshot(path=None):
+    """The file's bytes, or None when there is none (to put back after a failed multi-step change)."""
+    try:
+        return Path(path or structure_path()).read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def restore(path, data) -> None:
+    path = Path(path or structure_path())
+    if data is None:
+        path.unlink(missing_ok=True)
+    else:
+        write_bytes(path, data)
 
 
 def structure_path() -> Path:
@@ -37,7 +93,7 @@ def empty() -> dict:
 
 def check_id(value, what="name") -> str:
     text = str(value or "")
-    if not ID.match(text):
+    if not ID.fullmatch(text):
         raise PeopleError(f"A {what} id is lowercase letters, digits and hyphens, starting with a letter or digit, at most 80 characters.")
     return text
 
@@ -48,7 +104,7 @@ def _text(value, cap) -> str:
 
 def _ref(value):
     text = str(value or "").strip()
-    return text if ID.match(text) else None
+    return text if ID.fullmatch(text) else None
 
 
 def _also(value) -> list:
@@ -98,8 +154,10 @@ def load(path=None) -> tuple:
         raw = path.read_text(encoding="utf-8-sig")
     except FileNotFoundError:
         return empty(), "missing"
-    except OSError:
+    except UnicodeDecodeError:
         return empty(), "corrupt"
+    except OSError:  # a lock or permission problem is not a damaged file: never write over it
+        raise PeopleError("Couldn't read the structure file just now. Try again in a moment.")
     try:
         data = json.loads(raw)
     except ValueError:
@@ -133,9 +191,7 @@ def _write(path: Path, struct: dict, issue: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     if issue in ("corrupt", "partial"):
         _backup(path)
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(struct, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
-    os.replace(tmp, path)
+    write_bytes(path, (json.dumps(struct, indent=2, ensure_ascii=False) + "\n").encode("utf-8"))
 
 
 def _change(path, edit) -> dict:
@@ -143,8 +199,10 @@ def _change(path, edit) -> dict:
     path = Path(path or structure_path())
     with LOCK:
         struct, issue = load(path)
+        before = copy.deepcopy(struct)
         edit(struct)
-        _write(path, struct, issue)
+        if struct != before:  # nothing to change: leave the file (even a damaged one) exactly as it is
+            _write(path, struct, issue)
     return struct
 
 
@@ -178,9 +236,9 @@ def set_placement(slug, company, role, reports_to, also, path=None) -> dict:
                 raise PeopleError("That company isn't there any more. Refresh and try again.")
         if boss and slug in _up("slug", s["people"], boss, "reports_to"):
             raise PeopleError("That would make a loop: they already report, directly or not, to this person.")
+        old = next((p for p in s["people"] if p["slug"] == slug), {})
         s["people"] = [p for p in s["people"] if p["slug"] != slug]
         if company or role or boss or extra:
-            old = next((p for p in s["people"] if p["slug"] == slug), {})
             s["people"].append({**old, "slug": slug, "company": company, "role": role, "reports_to": boss, "also": extra})
     return _change(path, edit)
 
@@ -200,7 +258,7 @@ def save_company(fields, path=None) -> tuple:
 
     def edit(s):
         ids = {c["id"] for c in s["companies"]}
-        cid = given or _unique(re.sub(r"[^a-z0-9]+", "-", name.lower()).strip("-")[:70] or "company", ids)
+        cid = given or _unique(slugify(name, 70) or "company", ids)
         if parent and parent not in ids:
             raise PeopleError("That parent company isn't there any more. Refresh and try again.")
         if parent and (parent == cid or cid in _up("id", s["companies"], parent, "parent")):

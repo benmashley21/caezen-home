@@ -40,7 +40,7 @@
   // Email and phone as mailto:/tel: links with their label and a Copy button; only plain-looking values become links.
   function contacts(c) {
     const item = (kind, x) => {
-      const href = kind === "Email" ? (/^[^\s"<>]+$/.test(x.value) ? `mailto:${encodeURI(x.value)}` : "") : `tel:${x.value.replace(/[^0-9+]/g, "")}`;
+      const href = kind === "Email" ? (/^[^\s"<>]+$/.test(x.value) ? `mailto:${encodeURI(x.value.split("?")[0])}` : "") : `tel:${x.value.replace(/\(0\)/g, "").replace(/[^0-9+]/g, "")}`;
       return `<dt>${kind}</dt><dd>${href ? `<a class="mlink" href="${esc(href)}">${esc(x.value)}</a>` : esc(x.value)}${x.label ? ` <span class="note">(${esc(x.label)})</span>` : ""}
         <button class="btn sm ghost" type="button" data-pp-act="copy" data-text="${esc(x.value)}" aria-label="Copy ${kind.toLowerCase()} ${esc(x.value)}">Copy</button></dd>`;
     };
@@ -55,14 +55,17 @@
     const slugs = S.data.people.map((o) => o.slug);
     const body = !got ? `<p class="note">Loading the note…</p>` : got.error ? `<p class="err">${esc(got.error)}</p>`
       : `<div class="mdetail pp-note">${got.note.body.trim() ? CZ.memory.md(got.note.body, (s) => slugs.indexOf(s)).replace(/data-memlink="(\d+)"/g, (_, i) => `data-pp-act="open-person" data-slug="${esc(slugs[+i])}"`) : `<p class="note">This note is empty.</p>`}</div>`;
+    const ro = (got && got.note && got.note.readonly) || p.readonly || "";
     const by = (got && got.backlinks) || (S.data.backlinks[pn.slug] || []);
     return `<h3 class="pp-ptitle">${esc(p.name)}</h3>${p.description ? `<p class="pp-desc">${esc(p.description)}</p>` : ""}${placement(ix, p)}${contacts({ emails: (got && got.note ? got.note.emails : p.emails) || [], phones: (got && got.note ? got.note.phones : p.phones) || [] })}${body}
       <h4 class="pp-subh">Mentioned by</h4>${by.length ? `<p class="pp-by">${by.map(link).join(" ")}</p>` : `<p class="note">No other notes link here.</p>`}
-      <div class="pp-actions"><button class="btn sm" type="button" data-pp-act="edit">Edit</button></div>`;
+      ${ro ? `<p class="note" role="note">${esc(ro)}</p>` : ""}
+      <div class="pp-actions"><button class="btn sm" type="button" data-pp-act="edit"${ro ? " disabled" : ""}>Edit</button></div>`;
   }
 
   // ----- the person form -----
 
+  const errBlock = (pn) => (pn.err ? `<p class="err" role="alert" tabindex="-1">${esc(pn.err)}${pn.conflict ? ` <button class="btn sm" type="button" data-pp-act="reload-note">Reload</button>` : ""}</p>` : "");
   const alsoRow = (ix, a, i) => `<div class="pp-also"><select data-ppf="also-company" data-ppi="${i}" aria-label="Extra role ${i + 1} company">${coOptions(ix, a.company, new Set(), "Choose a company")}</select>
     <input type="text" data-ppf="also-role" data-ppi="${i}" value="${esc(a.role)}" placeholder="Role" aria-label="Extra role ${i + 1} title">
     <button class="btn sm ghost" type="button" data-pp-act="also-del" data-i="${i}" aria-label="Remove extra role ${i + 1}">Remove</button></div>`;
@@ -90,7 +93,7 @@
         <div class="pp-f"><span class="pp-fl">Reports to</span>${picker("reports_to", "Reports to", d.reports_to, pn.slug)}</div>
         <div class="pp-f"><span class="pp-fl">Extra roles</span>${d.also.map((a, i) => alsoRow(ix, a, i)).join("")}
           <button class="btn sm" type="button" data-pp-act="also-add"${d.also.length >= 10 ? " disabled" : ""}>Add another role</button></div></fieldset>
-      ${pn.err ? `<p class="err" role="alert">${esc(pn.err)}</p>` : ""}
+      ${errBlock(pn)}
       <div class="pp-actions"><button class="btn sm primary" type="button" data-pp-act="save"${pn.busy ? " disabled" : ""}>Save</button>
         <button class="btn sm" type="button" data-pp-act="cancel">Cancel</button>${del}</div>`;
   }
@@ -107,7 +110,7 @@
       ${row("Sits inside", `<select data-ppf="cparent">${coOptions(ix, d.parent, adding ? new Set() : P.below(ix, pn.id), "Nothing (top level)")}</select>`)}
       <div class="pp-f"><span class="pp-fl">Lead</span>${picker("clead", "Lead", d.lead, "")}</div>
       ${row("About", field("cabout", d.about, 'maxlength="500"'))}
-      ${pn.err ? `<p class="err" role="alert">${esc(pn.err)}</p>` : ""}
+      ${errBlock(pn)}
       <div class="pp-actions"><button class="btn sm primary" type="button" data-pp-act="company-save"${pn.busy ? " disabled" : ""}>Save</button>
         <button class="btn sm" type="button" data-pp-act="cancel">Cancel</button>${del}</div>`;
   }
@@ -145,7 +148,9 @@
     const pn = S.panel;
     await loadNote(pn.slug);
     if (!S.panel || S.panel !== pn) return;
-    S.panel = { ...pn, mode: "edit", title: draftOf(pn.slug).name, draft: draftOf(pn.slug), confirm: false, err: "", busy: false };
+    const got = S.notes.get(pn.slug);
+    if (got && got.note && got.note.readonly) { pn.err = got.note.readonly; P.drawPanel(); return; }
+    S.panel = { ...pn, mode: "edit", title: draftOf(pn.slug).name, draft: draftOf(pn.slug), version: got && got.note ? got.note.version : "", confirm: false, err: "", conflict: false, busy: false };
     P.drawPanel();
   }
   const addPerson = () => { S.panel = { kind: "person", slug: "", mode: "new", title: "", confirm: false, err: "", busy: false,
@@ -161,15 +166,19 @@
     pn.busy = true; pn.err = ""; P.drawPanel();
     try { await fn(); } catch (e) { pn.err = `Couldn't save: ${e && e.message ? e.message : e}`; }
     pn.busy = false;
-    if (S.panel === pn) P.drawPanel();
+    if (S.panel === pn) P.drawPanel(pn.err ? ".err" : undefined);
   }
 
   async function savePerson() {
     const pn = S.panel, d = pn.draft;
     await submit(pn, async () => {
       if (!d.name.trim()) { pn.err = "A person needs a name."; return; }
-      const r = await P.call("people_save_note", pn.slug, d.name, d.description, d.body, d.emails, d.phones);
-      if (!r.ok) { pn.err = r.message; return; }
+      const r = await P.call("people_save_note", pn.slug, d.name, d.description, d.body, d.emails, d.phones, pn.version || "");
+      if (!r.ok) {
+        pn.err = r.message; pn.conflict = !!r.conflict;
+        if (r.saved && r.slug) { pn.slug = r.slug; pn.mode = "edit"; pn.title = d.name; pn.version = ""; await P.reload(); }  // the note is on disk; only the index lagged
+        return;
+      }
       const r2 = await P.call("people_set_placement", r.slug, d.company, d.role, d.reports_to, d.also.filter((a) => a.company));
       S.notes.delete(r.slug);
       await P.reload();
@@ -181,8 +190,8 @@
   async function deletePerson() {
     const pn = S.panel;
     await submit(pn, async () => {
-      const r = await P.call("people_delete_note", pn.slug);
-      if (!r.ok) { pn.err = r.message; pn.confirm = false; return; }
+      const r = await P.call("people_delete_note", pn.slug, pn.version || "");
+      if (!r.ok) { pn.err = r.message; pn.confirm = false; pn.conflict = !!r.conflict; return; }
       S.notes.delete(pn.slug); S.panel = null; S.msg = `Deleted ${pn.title}`;
       await P.reload();
     });
@@ -206,18 +215,30 @@
     });
   }
 
+  async function reloadNote() {
+    const pn = S.panel;
+    S.notes.delete(pn.slug);
+    await P.reload();
+    await loadNote(pn.slug);
+    const got = S.notes.get(pn.slug);
+    if (S.panel !== pn || !got || !got.note) return;
+    Object.assign(pn, { draft: draftOf(pn.slug), version: got.note.version, err: "", conflict: false, confirm: false });
+    P.drawPanel(".pp-ptitle");
+  }
+
   const ACTS = {
     "open-person": (el) => openPerson(el.dataset.slug),
     close: () => { S.panel = null; P.draw(); },
     edit, "add-person": addPerson, "add-company": () => editCompany(""), "edit-company": (el) => editCompany(el.dataset.id),
     cancel: () => { const pn = S.panel; if (pn.kind === "person" && pn.slug) { S.panel = { kind: "person", slug: pn.slug, mode: "view" }; P.drawPanel(); } else { S.panel = null; P.draw(); } },
-    save: savePerson, delete: () => { S.panel.confirm = true; P.drawPanel(); }, "delete-no": () => { S.panel.confirm = false; P.drawPanel(); }, "delete-yes": deletePerson,
-    "company-save": saveCompany, "company-delete": () => { S.panel.confirm = true; P.drawPanel(); }, "company-delete-yes": deleteCompany,
-    "contact-add": (el) => { S.panel.draft[el.dataset.kind].push({ value: "", label: "" }); P.drawPanel(); },
-    "contact-del": (el) => { S.panel.draft[el.dataset.kind].splice(+el.dataset.i, 1); P.drawPanel(); },
+    save: savePerson, delete: () => { S.panel.confirm = true; P.drawPanel('[data-pp-act="delete-no"]'); }, "delete-no": () => { S.panel.confirm = false; P.drawPanel('[data-pp-act="delete"],[data-pp-act="company-delete"]'); }, "delete-yes": deletePerson,
+    "reload-note": reloadNote,
+    "company-save": saveCompany, "company-delete": () => { S.panel.confirm = true; P.drawPanel('[data-pp-act="delete-no"]'); }, "company-delete-yes": deleteCompany,
+    "contact-add": (el) => { S.panel.draft[el.dataset.kind].push({ value: "", label: "" }); P.drawPanel(`[data-ppf="c-value"][data-kind="${el.dataset.kind}"]`); },
+    "contact-del": (el) => { S.panel.draft[el.dataset.kind].splice(+el.dataset.i, 1); P.drawPanel(`[data-pp-act="contact-add"][data-kind="${el.dataset.kind}"]`); },
     copy: (el) => { try { navigator.clipboard.writeText(el.dataset.text).then(() => CZ.toast("Copied"), () => CZ.toast("Couldn't copy")); } catch (e) { CZ.toast("Couldn't copy"); } },
-    "also-add": () => { S.panel.draft.also.push({ company: "", role: "" }); P.drawPanel(); },
-    "also-del": (el) => { S.panel.draft.also.splice(+el.dataset.i, 1); P.drawPanel(); },
+    "also-add": () => { S.panel.draft.also.push({ company: "", role: "" }); P.drawPanel('[data-ppf="also-company"]'); },
+    "also-del": (el) => { S.panel.draft.also.splice(+el.dataset.i, 1); P.drawPanel('[data-pp-act="also-add"]'); },
   };
   const act = (name, el) => { if (ACTS[name]) { ACTS[name](el); return true; } return false; };
 

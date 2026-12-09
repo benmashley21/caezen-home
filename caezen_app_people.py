@@ -6,7 +6,7 @@ seconds and reloads when it changes, so edits made by Claude or another window s
 import caezen_people_notes as notes
 import caezen_people_structure as structure
 from caezen_app_util import _fail, _ok
-from caezen_people_structure import PeopleError
+from caezen_people_structure import ConflictError, PartialError, PeopleError
 
 
 def _search_text(person: dict, place: dict, companies: dict) -> str:
@@ -22,11 +22,11 @@ class PeopleActions:
     def people_get(self, slug: str) -> dict:
         return self._run(self._people_refused, self._people_get, str(slug or ""))
 
-    def people_save_note(self, slug: str, name: str, description: str, body: str, emails=None, phones=None) -> dict:
-        return self._run(self._people_refused, self._people_save_note, str(slug or ""), name, description, body, emails, phones)
+    def people_save_note(self, slug: str, name: str, description: str, body: str, emails=None, phones=None, version: str = "") -> dict:
+        return self._run(self._people_refused, self._people_save_note, str(slug or ""), name, description, body, emails, phones, str(version or ""))
 
-    def people_delete_note(self, slug: str) -> dict:
-        return self._run(self._people_refused, self._people_delete_note, str(slug or ""))
+    def people_delete_note(self, slug: str, version: str = "") -> dict:
+        return self._run(self._people_refused, self._people_delete_note, str(slug or ""), str(version or ""))
 
     def people_set_placement(self, slug: str, company, role, reports_to, also) -> dict:
         return self._run(self._people_refused, self._people_set_placement, str(slug or ""), company, role, reports_to, also)
@@ -45,6 +45,10 @@ class PeopleActions:
     def _people_refused(self, fn, *args) -> dict:
         try:
             return fn(*args)
+        except ConflictError as exc:
+            return {**_fail(str(exc)), "conflict": True}
+        except PartialError as exc:
+            return {**_fail(str(exc)), "saved": True, "slug": exc.slug}
         except PeopleError as exc:
             return _fail(str(exc))
         except OSError as exc:
@@ -60,7 +64,7 @@ class PeopleActions:
         for n in found:
             place = placed.get(n["slug"])
             people.append({"slug": n["slug"], "name": n["name"], "description": n["description"], "type": n["type"], "mtime": n["mtime"],
-                           "emails": n["emails"], "phones": n["phones"], "placement": ({k: place[k] for k in ("company", "role", "reports_to", "also")} if place else None),
+                           "emails": n["emails"], "phones": n["phones"], "readonly": n["readonly"], "placement": ({k: place[k] for k in ("company", "role", "reports_to", "also")} if place else None),
                            "company_note": note_of.get(n["slug"], ""), "search": _search_text(n, place or {}, companies)})
         problem = {"corrupt": "The structure file couldn't be read, so it is shown empty. Saving keeps a .bak copy first.",
                    "partial": "Some entries in the structure file were repaired or ignored. Saving keeps a .bak copy first."}.get(issue, "")
@@ -71,13 +75,12 @@ class PeopleActions:
         note = notes.get_note(slug)
         return {"ok": True, "message": "", "note": note, "backlinks": notes.backlinks(notes.list_notes()).get(slug, [])}
 
-    def _people_save_note(self, slug, name, description, body, emails=None, phones=None) -> dict:
-        saved = notes.save_note(slug, name, description, body, emails=emails, phones=phones)
+    def _people_save_note(self, slug, name, description, body, emails=None, phones=None, version="") -> dict:
+        saved = notes.save_note(slug, name, description, body, emails=emails, phones=phones, version=version)
         return {**_ok(f"Saved {saved}"), "slug": saved}
 
-    def _people_delete_note(self, slug) -> dict:
-        notes.delete_note(slug)
-        structure.forget_person(slug)
+    def _people_delete_note(self, slug, version="") -> dict:
+        notes.delete_note(slug, version=version)  # the note, its index line and its placement go together
         return _ok("Deleted")
 
     def _people_set_placement(self, slug, company, role, reports_to, also) -> dict:

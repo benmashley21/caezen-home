@@ -35,7 +35,7 @@
       "mae-wells": note("Mae Wells", "Counter lead", "Front of house."),
       "dan-gray": note("Dan Gray", "Delivery driver", "Also drives for [[omar-reed]]."),
       "zed-holt": note("Zed Holt", "Adviser, not placed yet", "Occasional adviser to [[nora-quill]]."),
-      "uma-pike": note("Uma Pike", "New contact", "Met at a trade fair."),
+      "uma-pike": note("Uma Pike", "New contact", "Met at a trade fair. Text that tries to be markup stays text: <img src=x onerror=\"window.__xss=1\"> and [[x\" onmouseover=\"window.__xss=2]] and [a](javascript:window.__xss=3)."),
     },
   });
   // Invented contact details for a few people (example.com addresses, Ofcom drama-range numbers).
@@ -48,6 +48,7 @@
   const withContacts = (d) => { Object.entries(CONTACTS).forEach(([slug, [e, p]]) => { d.notes[slug].emails = e.map(([value, label]) => ({ value, label })); d.notes[slug].phones = p.map(([value, label]) => ({ value, label })); }); return d; };
   let db = withContacts(seed());
 
+  const CHANGED = "This note changed elsewhere — reload to see the new version.";
   const ok = (more) => ({ ok: true, message: "", ...more });
   const fail = (message) => ({ ok: false, message });
   const links = () => {
@@ -79,10 +80,11 @@
     },
     people_get(slug) {
       const n = db.notes[slug];
-      return n ? ok({ note: { slug, name: n.name, description: n.description, type: "reference", body: n.body, emails: n.emails || [], phones: n.phones || [], mtime: 0 }, backlinks: links()[slug] || [] })
+      return n ? ok({ note: { slug, name: n.name, description: n.description, type: "reference", body: n.body, emails: n.emails || [], phones: n.phones || [], mtime: 0, version: String(n.v || 0), readonly: "" }, backlinks: links()[slug] || [] })
         : fail("That person's note isn't there any more. Refresh and try again.");
     },
-    people_save_note(slug, name, description, body, emails, phones) {
+    people_save_note(slug, name, description, body, emails, phones, version) {
+      if (slug && version && db.notes[slug] && String(db.notes[slug].v || 0) !== String(version)) return { ok: false, message: CHANGED, conflict: true };
       const check = (list, kind) => {
         const out = [];
         for (const it of list || []) {
@@ -104,11 +106,12 @@
       else if (!db.notes[at]) return fail("That person's note isn't there any more, so nothing was saved.");
       const old = db.notes[at] || {};
       db.notes[at] = { name, description: String(description || "").trim() || `Note about ${name}`, body: String(body || ""),
-        emails: e ? e.list : old.emails || [], phones: ph ? ph.list : old.phones || [] };
+        emails: e ? e.list : old.emails || [], phones: ph ? ph.list : old.phones || [], v: (old.v || 0) + 1 };
       bump();
       return ok({ message: `Saved ${at}`, slug: at });
     },
-    people_delete_note(slug) {
+    people_delete_note(slug, version) {
+      if (version && db.notes[slug] && String(db.notes[slug].v || 0) !== String(version)) return { ok: false, message: CHANGED, conflict: true };
       if (!db.notes[slug]) return fail("That person's note isn't there any more, so nothing was changed.");
       delete db.notes[slug];
       db.people = db.people.filter((p) => p.slug !== slug);

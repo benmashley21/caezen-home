@@ -33,21 +33,29 @@ def _lines(text) -> list:
     return str(text or "").replace("\r\n", "\n").split("\n")
 
 
+def _item(line):
+    """(kind, value, label) for a line that is a well-formed Email or Phone item, else None. A line whose value would
+    not pass the checks (two addresses, "ext 2") is not an item: it is kept as an extra line, untouched."""
+    m = ITEM.match(line)
+    if not m:
+        return None
+    kind, value, label = m.group(1).lower(), m.group(2), ""
+    lm = LABEL.match(value)
+    if lm:
+        value, label = lm.group(1).strip(), lm.group(2).strip()
+    ok = EMAIL.match(value) if kind == "email" else PHONE.match(value)
+    return (kind, value, label) if ok and len(label) <= LABEL_MAX else None
+
+
 def parse(body) -> tuple:
     """(emails, phones), each a list of {value, label}."""
     lines = _lines(body)
     span = _span(lines)
     out = {"email": [], "phone": []}
     for line in lines[span[0] + 1:span[1]] if span else []:
-        m = ITEM.match(line)
-        if not m:
-            continue
-        value, label = m.group(2), ""
-        lm = LABEL.match(value)
-        if lm:
-            value, label = lm.group(1).strip(), lm.group(2).strip()
-        if value:
-            out[m.group(1).lower()].append({"value": value, "label": label})
+        it = _item(line)
+        if it:
+            out[it[0]].append({"value": it[1], "label": it[2]})
     return out["email"], out["phone"]
 
 
@@ -67,7 +75,7 @@ def strip(body) -> str:
 def _extras(body) -> list:
     lines = _lines(body)
     span = _span(lines)
-    return [x for x in (lines[span[0] + 1:span[1]] if span else []) if x.strip() and not ITEM.match(x)]
+    return [x for x in (lines[span[0] + 1:span[1]] if span else []) if x.strip() and not _item(x)]
 
 
 def clean(items, kind) -> list:
@@ -106,13 +114,7 @@ def apply(new_body, existing_body, emails, phones) -> str:
     if not emails and not phones and not extras:
         return new_body
     lines = _lines(new_body) if new_body else []
-    old = _span(_lines(existing_body))
-    if old is not None:
-        at = min(old[0], len(lines))
-    else:
-        at = next((i for i, x in enumerate(lines) if x.strip()), len(lines))
-        while at < len(lines) and lines[at].strip():
-            at += 1
+    at = _where(lines, _lines(existing_body))
     block = _section(emails, phones, extras)
     before, after = lines[:at], lines[at:]
     if before and before[-1].strip():
@@ -120,3 +122,28 @@ def apply(new_body, existing_body, emails, phones) -> str:
     if after and after[0].strip():
         block = block + [""]
     return "\n".join(before + block + after).strip("\n")
+
+
+def _block_end(lines, i) -> int:
+    """The index just past the block of text that line i is in."""
+    while i < len(lines) and lines[i].strip():
+        i += 1
+    return i
+
+
+def _where(lines, old_lines) -> int:
+    """Where the section goes in lines: tied to the text around it in the old body, not to a line number, so lines
+    added or removed above it do not move it. Before the heading that followed it; else after the block that came before
+    it; else (it was first, or its neighbours are gone) at the top if it was first, else after the first block."""
+    span = _span(old_lines)
+    first = next((i for i, x in enumerate(lines) if x.strip()), len(lines))
+    if span is None:
+        return _block_end(lines, first)
+    if span[1] < len(old_lines) and ANY_HEAD.match(old_lines[span[1]]) and old_lines[span[1]] in lines:
+        return lines.index(old_lines[span[1]])
+    prior = [x for x in old_lines[:span[0]] if x.strip()]
+    if not prior:
+        return 0
+    if prior[-1] in lines:
+        return _block_end(lines, len(lines) - 1 - lines[::-1].index(prior[-1]))
+    return _block_end(lines, first)

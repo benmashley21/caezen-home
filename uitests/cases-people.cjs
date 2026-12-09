@@ -229,6 +229,49 @@ const cases = [
     await page.waitForSelector("#pp-panel .pp-place");
     ok(await page.locator("#pp-panel .pp-contact").count() === 0, "removing every row removes the block");
   } },
+  { name: "people page: a note that changed elsewhere refuses the save, keeps what was typed and offers Reload", async run({ page }) {
+    await open(page);
+    await person(page, "Iris Vale").click();
+    await page.waitForSelector("#pp-panel .pp-note");
+    await page.click('#pp-panel [data-pp-act="edit"]');
+    await page.waitForSelector('#pp-panel [data-ppf="description"]');
+    await page.evaluate(() => CZPeoplePreview.call("people_save_note", "iris-vale", "Iris Vale", "Changed in another window", "Elsewhere text"));
+    await page.fill('#pp-panel [data-ppf="description"]', "My unsaved edit");
+    await page.click('#pp-panel [data-pp-act="save"]');
+    await page.waitForSelector("#pp-panel .err");
+    ok((await page.textContent("#pp-panel .err")).includes("changed elsewhere"), "the conflict message");
+    same(await page.inputValue('#pp-panel [data-ppf="description"]'), "My unsaved edit", "the typed text is still there");
+    await page.click('#pp-panel [data-pp-act="reload-note"]');
+    await page.waitForFunction(() => document.querySelector('#pp-panel [data-ppf="description"]').value === "Changed in another window");
+    ok(await page.locator("#pp-panel .err").count() === 0, "the message clears after reloading");
+    await page.click('#pp-panel [data-pp-act="save"]');
+    await page.waitForSelector("#pp-panel .pp-place");
+  } },
+  { name: "people page: note text that looks like markup or script stays inert text", async run({ page }) {
+    await open(page);
+    await person(page, "Uma Pike").click();
+    await page.waitForSelector("#pp-panel .pp-note");
+    ok((await page.textContent("#pp-panel .pp-note")).includes("<img src=x"), "the tag is shown as text");
+    same(await page.locator("#pp-panel .pp-note img, #pp-panel .pp-note a, #pp-panel [onmouseover], #pp-panel [onerror]").count(), 0, "no live element came out of the note");
+    same(await page.evaluate(() => window.__xss), undefined, "nothing ran");
+  } },
+  { name: "people page: focus goes into the panel when it opens and stays on a sensible control after Add and Remove", async run({ page }) {
+    await open(page);
+    await person(page, "Mae Wells").click();
+    await page.waitForSelector("#pp-panel .pp-note");
+    ok(await page.evaluate(() => document.activeElement.classList.contains("pp-ptitle")), "focus on the panel's title");
+    await page.click('#pp-panel [data-pp-act="edit"]');
+    ok(await page.evaluate(() => document.activeElement.dataset.ppf === "name"), "focus on the first field when editing");
+    await page.click('#pp-panel [data-pp-act="contact-add"][data-kind="emails"]');
+    ok(await page.evaluate(() => document.activeElement.dataset.ppf === "c-value" && document.activeElement.dataset.kind === "emails"), "focus on the new row");
+    await page.click('#pp-panel [data-pp-act="contact-del"][data-kind="emails"][data-i="0"]');
+    ok(await page.evaluate(() => document.activeElement.dataset.ppAct === "contact-add"), "focus on Add email after Remove");
+    await page.click('#pp-panel [data-pp-act="contact-add"][data-kind="emails"]');
+    await page.fill('#pp-panel [data-ppf="c-value"]', "broken");
+    await page.click('#pp-panel [data-pp-act="save"]');
+    await page.waitForSelector("#pp-panel .err");
+    ok(await page.evaluate(() => document.activeElement.classList.contains("err")), "focus on the error after a refused save");
+  } },
   { name: "people page: arrow keys walk the tree and Right/Left open and close a company", async run({ page }) {
     await open(page);
     await page.focus('#pp [data-pp-toggle="harbor-group"]');

@@ -159,6 +159,15 @@ how many local calls ran, the tokens handled locally, and an estimated saving. T
 cheapest Claude model's list price, so it is deliberately low and is a guide, not a bill. The meter is hidden when
 Local AI is off and nothing was ever logged. Both only read what is already on disk.
 
+**Sharing with other computers.** With Local AI set to **This computer**, the switch **Let other computers use this
+one** (off by default) shares this computer's model server on port 11435, for as long as Caezen Home is running. On
+the other computer choose **Another computer** and type one of the addresses shown (each has a Copy button). There is
+no password yet: any device on your home network or Tailscale can use your models. Only using a model is passed on
+(chat, generate, embeddings, the model list); downloading, deleting or creating models is refused, as are callers
+outside private networks and requests from web pages. Windows needs a firewall rule for this: the section has an
+**Allow through Windows Firewall** button (Windows asks permission) and a **Remove firewall rule** button. With
+sharing on, Caezen Home also starts Ollama at launch if it is installed but not running.
+
 **Engines.** Ollama, or anything that speaks the OpenAI API (LM Studio, llama.cpp server, vLLM). The address is what
 matters: Ollama listens on port 11434 and LM Studio on 1234 by default.
 

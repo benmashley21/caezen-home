@@ -84,6 +84,7 @@
       ${s.problem && !onSummary ? `<p class="shelp swhy" id="lai-problem">${esc(s.problem)}</p>` : ""}
       <div class="sbtns slai-btns"><button class="btn sm" type="button" data-lai-act="setup"${off}>${on ? "Run setup again" : "Set up…"}</button>
         ${on || s.registered ? `<button class="btn sm" type="button" data-lai-act="turn-off"${off}>Turn off</button>` : ""}</div>
+      ${!wizOn && CZ.localaiShare ? CZ.localaiShare.html(s) : ""}
       ${wantsToken(s.mode, s.engine) && !wizOn ? tokenBlock("section") : ""}
       <p class="shelp slai-status${L.statusErr ? " serr" : ""}" role="status" aria-live="polite">${esc(L.status)}</p>`;
   }
@@ -123,7 +124,7 @@
     const text = "local ai model server ollama lm studio openai token setup wizard claude code register download models embeddings";
     return `<div class="srow slai" data-setting-row="local-ai" data-text="${esc(text)}"${matches(text) ? "" : " hidden"}><div class="stext" id="lai-root">${inner()}</div></div>`;
   }
-  const reset = () => { L.state = null; L.wiz = null; L.status = ""; L.busy = ""; };
+  const reset = () => { if (CZ.localaiShare) CZ.localaiShare.reset(); L.state = null; L.wiz = null; L.status = ""; L.busy = ""; };
 
   // ----- the section's own buttons -----
 

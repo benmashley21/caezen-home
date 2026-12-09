@@ -148,6 +148,7 @@ const CZ = (() => {
       (archivedOpen ? `<div class="rail-foot-list">${treeRows(archived, (c) => c.hidden) || `<p class="note rail-note">Nothing archived.</p>`}</div>` : "") +
       `<button class="ritem rail-arch" type="button" data-view="archived" aria-current="${view === "archived"}"><span class="dot"></span><span class="nm">Archived chats</span><span class="ct">${data.chats.filter((c) => c.archived).length}</span></button>` +
       `<button class="ritem" type="button" data-view="agents" aria-current="${view === "agents"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Agents</span></button>` +
+      `<button class="ritem" type="button" data-view="people" aria-current="${view === "people"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">People</span></button>` +
       `<button class="ritem" type="button" data-view="skills" aria-current="${view === "skills"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Skills</span></button>` +
       `<button class="ritem" type="button" data-view="parked" aria-current="${view === "parked"}" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">To-do</span></button>` +
       `<button class="ritem" type="button" data-openurl="${CLOUD_URL}" title="Opens ${CLOUD_URL.replace("https://", "")} in your browser" style="--c:var(--ink-3)"><span class="dot"></span><span class="nm">Cloud chats</span><span class="ct" aria-hidden="true">${ic("external")}</span><span class="sr">(opens in your browser)</span></button>` +
@@ -305,7 +306,7 @@ const CZ = (() => {
   }
 
   // The project the user is looking at: a project key, "home", or the project of the open terminal tab.
-  const currentProjectKey = () => (view.startsWith("term:") ? (CZ.term.projectOf(view.slice(5)) || "home") : CZ.chats.onArchived(view) || view === "agents" || view === "skills" || view === "parked" || view === "settings" ? "home" : view);
+  const currentProjectKey = () => (view.startsWith("term:") ? (CZ.term.projectOf(view.slice(5)) || "home") : CZ.chats.onArchived(view) || view === "agents" || view === "people" || view === "skills" || view === "parked" || view === "settings" ? "home" : view);
   const openChat = (c) => CZ.term.open("chat", c.id, { title: c.title, color: proj(c.project).color, projectKey: c.project, focusExisting: true });  // an open chat shows its tab: never a second claude on one session
   // Starts a new chat in an in-app tab; CZNewChat asks for its name first (or skips the question when that is off).
   const openNew = (p) => CZNewChat.start(p, (name, options) => CZ.term.open("new", p.key, { title: name || p.name, name, options, color: p.color, projectKey: p.key }));
@@ -330,6 +331,7 @@ const CZ = (() => {
       if (view === "home") renderHome();
       else if (CZ.chats.onArchived(view)) $("main").innerHTML = CZ.chats.archivedPage();
       else if (view === "agents") $("main").innerHTML = CZ.agents.page();
+      else if (view === "people") $("main").innerHTML = CZ.people.page();
       else if (view === "skills") $("main").innerHTML = CZ.skills.page();
       else if (view === "parked") $("main").innerHTML = CZ.parked.page();
       else if (view === "settings") $("main").innerHTML = CZ.settings.page();
@@ -384,6 +386,7 @@ const CZ = (() => {
       const dest = b.dataset.view === "home" ? CZ.lastPage.target(b, view) : b.dataset.view;
       if (dest !== view) projTab = "chats";
       if (dest === "parked" && view !== "parked") CZ.parked.enter();
+      if (dest === "people" && view !== "people") CZ.people.enter();
       view = dest; render(); $("main").scrollTop = 0; return;
     }
     if (b.dataset.open) { const c = data.chats.find((x) => x.id === b.dataset.open); if (c) openChat(c); return; }
@@ -420,7 +423,7 @@ const CZ = (() => {
   // instead of polling the data for something to appear.
   let loadedOnce; const dataLoaded = new Promise((r) => { loadedOnce = r; });
   async function load(isRefresh) {
-    if (isRefresh) { CZ.memory.reset(); CZ.agents.reset(); CZ.skills.reset(); CZ.parked.reset(); CZ.parkedProject.reset(); CZ.todo.reset(); gitPage.key = null; }
+    if (isRefresh) { CZ.memory.reset(); CZ.agents.reset(); CZ.skills.reset(); CZ.parked.reset(); CZ.people.reset(); CZ.parkedProject.reset(); CZ.todo.reset(); gitPage.key = null; }
     try {
       const d = await (isRefresh ? api.refresh() : api.get());
       if (d) { data = d; if (!data.now) data.now = Date.now(); }

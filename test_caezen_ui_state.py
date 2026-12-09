@@ -15,7 +15,7 @@ def make_api(tmp_path):
 
 def test_a_fresh_store_gives_the_defaults(tmp_path):
     api = make_api(tmp_path)
-    assert api.ui_state() == {"ok": True, "message": "", "state": {"collapsed": [], "usage_metric": "share"}}
+    assert api.ui_state() == {"ok": True, "message": "", "state": {"collapsed": [], "usage_metric": "share", "people_layout": "companies", "people_open": []}}
 
 
 def test_set_ui_state_round_trips_through_the_file(tmp_path):
@@ -23,7 +23,7 @@ def test_set_ui_state_round_trips_through_the_file(tmp_path):
     assert api.set_ui_state("collapsed", ["zeta-works", "mid-site"])["ok"] is True
     assert api.set_ui_state("usage_metric", "raw")["ok"] is True
     again = UiState(tmp_path / "ui-state.json").read()  # a new process reads the same file
-    assert again == {"collapsed": ["zeta-works", "mid-site"], "usage_metric": "raw"}
+    assert again == {"collapsed": ["zeta-works", "mid-site"], "usage_metric": "raw", "people_layout": "companies", "people_open": []}
     assert api.ui_state()["state"] == again
 
 
@@ -36,7 +36,7 @@ def test_unknown_keys_and_bad_values_are_refused_and_change_nothing(tmp_path):
     for key, value in bad:
         r = api.set_ui_state(key, value)
         assert r["ok"] is False and r["message"], (key, value)
-    assert api.ui_state()["state"] == {"collapsed": [], "usage_metric": "raw"}
+    assert api.ui_state()["state"] == {"collapsed": [], "usage_metric": "raw", "people_layout": "companies", "people_open": []}
 
 
 def test_collapsed_is_deduplicated_and_keeps_order(tmp_path):
@@ -82,9 +82,9 @@ def test_the_window_colours_match_the_page_background_so_the_first_paint_does_no
 def test_a_damaged_or_hand_edited_file_falls_back_per_key(tmp_path):
     path = tmp_path / "ui-state.json"
     path.write_text("{not json", encoding="utf-8")
-    assert UiState(path).read() == {"collapsed": [], "usage_metric": "share"}
+    assert UiState(path).read() == {"collapsed": [], "usage_metric": "share", "people_layout": "companies", "people_open": []}
     path.write_text(json.dumps({"collapsed": ["ok", 5], "usage_metric": "raw", "extra": 1}), encoding="utf-8")
-    assert UiState(path).read() == {"collapsed": [], "usage_metric": "raw"}
+    assert UiState(path).read() == {"collapsed": [], "usage_metric": "raw", "people_layout": "companies", "people_open": []}
 
 
 def test_keys_a_newer_build_wrote_are_kept_when_saving(tmp_path):
@@ -133,3 +133,13 @@ def test_the_window_starts_in_the_chosen_theme_so_the_first_paint_matches():
     assert caezen_win.ui_uri("file:///x/index.html", "light").endswith("?theme=light")
     assert caezen_win.ui_uri("file:///x/index.html", "system") == "file:///x/index.html"
     assert caezen_win.ui_uri("file:///x/index.html", "bogus") == "file:///x/index.html"
+
+
+def test_the_people_page_choices_are_remembered_and_checked(tmp_path):
+    api = make_api(tmp_path)
+    assert api.set_ui_state("people_layout", "orgchart")["ok"] is True
+    assert api.set_ui_state("people_open", ["+acme-group", "-acme-works"])["ok"] is True
+    assert api.set_ui_state("people_layout", "grid")["ok"] is False
+    assert api.set_ui_state("people_open", "acme")["ok"] is False
+    state = api.ui_state()["state"]
+    assert state["people_layout"] == "orgchart" and state["people_open"] == ["+acme-group", "-acme-works"]

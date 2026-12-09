@@ -26,8 +26,17 @@ def _metric(value):
     return value if isinstance(value, str) and value in METRICS else None
 
 
+LAYOUTS = ("companies", "orgchart", "cards")
+
+
+def _layout(value):
+    return value if isinstance(value, str) and value in LAYOUTS else None
+
+
 # key -> (cleaner returning the value or None when invalid, default)
-FIELDS = {"collapsed": (_collapsed, []), "usage_metric": (_metric, "share")}
+# people_open: the People page's explicit toggles, "+id" opened and "-id" closed (the tree's defaults apply to the rest)
+FIELDS = {"collapsed": (_collapsed, []), "usage_metric": (_metric, "share"), "people_layout": (_layout, "companies"),
+          "people_open": (_collapsed, [])}
 
 
 def path_for(data_dir: Path, variant: str = "") -> Path:

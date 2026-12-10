@@ -93,8 +93,10 @@ def main(argv: list = None) -> int:
     api.warm_version()  # git describe for the Settings page, off the UI thread
     api._start_alerts(_no_toast if variant.is_variant else ToastNotifier(ICON_PATH).show,  # 30 s job poll, usage toasts
                       badge=_no_badge if variant.is_variant else set_badge)  # the taskbar dot while a chat needs you
-    # a smoke run opens off-screen and never steals focus; a real window opens maximised (1200 x 800 when restored)
-    where = {"x": OFFSCREEN[0], "y": OFFSCREEN[1], "focus": False} if smoke else {"maximized": True}
+    # a smoke run opens off-screen and never steals focus; the main window opens maximised (1200 x 800 when restored);
+    # a variant stays 1200 x 800 so it can sit beside the main window
+    where = ({"x": OFFSCREEN[0], "y": OFFSCREEN[1], "focus": False} if smoke
+             else {} if variant.is_variant else {"maximized": True})
     theme = api._alert_settings().get("theme", "system")  # applied by ui/theme.js before the first paint
     window = webview.create_window(
         variant.title, ui_uri(UI_PATH.as_uri(), theme), js_api=api,

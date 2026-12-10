@@ -13,7 +13,8 @@ import caezen_move_git as gitfix
 import caezen_move_history as history
 from caezen_chats import safe_id
 from caezen_data import Job
-from caezen_move_paths import clean, long_path, norm_key, same_or_under, suffix_under
+from caezen_move_home import Placement, add_riders, place_children
+from caezen_move_paths import clean, long_path, norm_key, same_or_under
 from caezen_projects import ProjectError, clean_folder_name
 from caezen_sync_scope import SHARE_FIRST, sharing_changes
 from caezen_tree import TreeError, check_parent, children_of
@@ -33,6 +34,7 @@ class Plan:
     steps: list = field(default_factory=list)
     stoppable: list = field(default_factory=list)      # {session, id, title} for each running chat that could be stopped
     running_blockers: list = field(default_factory=list)  # the blocker messages that come from running chats
+    gather: bool = False   # the project itself stays and only its sub-projects' folders move
 
 
 def _path(row: dict) -> str:
@@ -56,15 +58,8 @@ def _count(n: int, word: str, plural: str = None) -> str:
 
 
 def _group_folder(byk: dict, key: str, apps_root) -> str:
-    """The folder a folder-less group gets: inside its nearest folder ancestor, or else in the Projects folder."""
-    base, up, seen = str(apps_root), _parent(byk[key]), set()
-    while up and up in byk and up not in seen:
-        seen.add(up)
-        if _path(byk[up]):
-            base = _path(byk[up])
-            break
-        up = _parent(byk[up])
-    return ntpath.join(base, clean_folder_name(_name(byk[key])))
+    """The folder a folder-less group gets: inside its nearest ancestor folder that is not in a repository, or else in the Projects folder."""
+    return ntpath.join(Placement(byk, apps_root).home(_parent(byk[key])), clean_folder_name(_name(byk[key])))
 
 
 def build_plan(rows: list, key: str, new_parent: str, roots) -> Plan:
@@ -98,60 +93,79 @@ def build_plan(rows: list, key: str, new_parent: str, roots) -> Plan:
 def _folder_moves(plan: Plan, rows: list, byk: dict, roots) -> None:
     row = byk[plan.key]
     old = _path(row)
-    old_parent = byk.get(_parent(row))
+    pl = Placement(byk, roots.apps_root)
+    pl.parents[plan.key] = plan.new_parent  # judged from where it is going
     anchor = None
     try:
-        if plan.new_parent:
-            target = byk[plan.new_parent]
-            base = _path(target)
-            if not base and old:  # a folder-less group gets a folder the moment a folder moves into it
-                base = _group_folder(byk, plan.new_parent, roots.apps_root)
-                plan.creates.append((plan.new_parent, base))
-                kids = [k for k in children_of({r["key"]: _parent(r) for r in rows}).get(plan.new_parent, [])
-                        if _path(byk[k])]
-                if kids:
-                    plan.warnings.append(f"{_name(target)} now has a folder, and its existing sub-projects keep their own folders.")
-            if old and base:
-                anchor = ntpath.join(base, ntpath.basename(old))
-        elif old and old_parent and _path(old_parent) and same_or_under(old, _path(old_parent)):
-            anchor = ntpath.join(str(roots.apps_root), ntpath.basename(old))  # out of its old parent: the Projects folder
+        anchor = _anchor(plan, rows, byk, roots, pl)
     except ProjectError as exc:
         plan.blockers.append(str(exc))
         return
-    if not anchor or norm_key(anchor) == norm_key(old):
-        return
-    plan.renames.append((old, anchor))
-    plan.updates.append((plan.key, old, anchor))
-    new_paths = {plan.key: anchor}
-    kids_of = children_of({r["key"]: _parent(r) for r in rows})
-    queue = [plan.key]
-    while queue:
-        current = queue.pop(0)
-        for child in kids_of.get(current, []):
-            queue.append(child)
-            child_row = byk[child]
-            fd = _path(child_row)
-            if not fd:
-                continue  # a folder-less group has nothing of its own to move
-            if same_or_under(fd, old):  # inside the moved folder: it moves with it
-                new = clean(anchor) + suffix_under(fd, old)
-                new_paths[child] = new
-                plan.updates.append((child, fd, new))
-                continue
-            parent_folder = new_paths.get(current) or _path(byk[current])
-            if not parent_folder:
-                plan.warnings.append(f"{_name(child_row)} keeps its folder: {_name(byk[current])} has no folder to move it into.")
-                continue
-            new = ntpath.join(parent_folder, ntpath.basename(fd))
-            new_paths[child] = new
-            if norm_key(new) != norm_key(fd):
-                plan.renames.append((fd, new))
-                plan.updates.append((child, fd, new))
+    moved = []
+    if anchor and norm_key(anchor) != norm_key(old):
+        plan.renames.append((old, anchor))
+        plan.updates.append((plan.key, old, anchor))
+        pl.carry(plan.key, old, anchor, old)
+        moved.append((old, anchor))
+    if old:  # a group has no folder of its own, so there is nothing to carry or gather yet
+        place_children(plan, pl, plan.key, moved)
+    add_riders(plan, byk)
+    subs = [_name(byk[k]) for k, o, _ in plan.updates
+            if k != plan.key and any(norm_key(o) == norm_key(ro) for ro, _ in plan.renames)]
+    if subs:
+        plan.warnings.append(f"Also moves {_count(len(subs), 'sub-project folder')} into place: {', '.join(subs)}.")
+
+
+def _anchor(plan: Plan, rows: list, byk: dict, roots, pl: Placement):
+    """The folder the moved project's own folder ends up in, or None when it has no folder or none to move to."""
+    row = byk[plan.key]
+    old = _path(row)
+    old_parent = byk.get(_parent(row))
+    if plan.new_parent:
+        target = byk[plan.new_parent]
+        base = _path(target)
+        if not base and old:  # a folder-less group gets a folder the moment a folder moves into it
+            base = _group_folder(byk, plan.new_parent, roots.apps_root)
+            plan.creates.append((plan.new_parent, base))
+            kids = [k for k in children_of({r["key"]: _parent(r) for r in rows}).get(plan.new_parent, [])
+                    if _path(byk[k])]
+            if kids:
+                plan.warnings.append(f"{_name(target)} now has a folder, and its existing sub-projects keep their own folders.")
+        elif base and old:
+            home = pl.home(plan.new_parent)
+            if norm_key(home) != norm_key(base):
+                plan.warnings.append(f"{_name(target)} is a Git repository (or sits inside one), so {_name(row)} goes in {home} "
+                                     "instead: a project inside a repository shows up there as untracked files.")
+                base = home
+        return ntpath.join(base, ntpath.basename(old)) if old and base else None
+    if old and old_parent and _path(old_parent) and same_or_under(old, _path(old_parent)):
+        return ntpath.join(str(roots.apps_root), ntpath.basename(old))  # out of its old parent: the Projects folder
+    return None
+
+
+def build_gather_plan(rows: list, key: str, roots) -> Plan:
+    """What gathering key's sub-projects would do: key stays, and each descendant out of place moves into its home."""
+    byk = {r["key"]: r for r in rows}
+    if key not in byk:
+        raise ProjectError("Couldn't find that project. Try Refresh.")
+    plan = Plan(key=key, new_parent=_parent(byk[key]), gather=True)
+    pl = Placement(byk, roots.apps_root)
+    place_children(plan, pl, key, [], skip_missing=True)
+    add_riders(plan, byk)
+    if not plan.blockers:
+        _check_folders(plan, byk, roots)
+    _steps(plan, byk, roots)
+    return plan
 
 
 def _check_folders(plan: Plan, byk: dict, roots) -> None:
     # a folder can land inside a group folder or a folder that this same move creates or renames
     planned = {norm_key(new) for _, new in plan.creates} | {norm_key(new) for _, new in plan.renames}
+    seen = set()
+    for _, new in [*plan.creates, *plan.renames]:
+        if norm_key(new) in seen:
+            plan.blockers.append(f"Two folders would both become {new}, so nothing was moved")
+        seen.add(norm_key(new))
     for old, new in plan.renames:
         if not os.path.isdir(long_path(old)):
             plan.blockers.append(f"Folder not found: {old}")

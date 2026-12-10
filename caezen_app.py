@@ -66,6 +66,7 @@ from caezen_startup import Startup
 from caezen_ui_state import UiState, path_for
 from caezen_tasks import GROUP_MESSAGE
 from caezen_term import TermManager
+from caezen_move_home import with_placement
 from caezen_tree import tree_fields
 from caezen_usage import UsageMonitor
 from caezen_usage_feed import default_feed
@@ -231,8 +232,8 @@ class Api(GitActions, HealthActions, SearchActions, StartupActions, MemoryWriteA
         chats = chat_rows(snap.chats, projects, overrides, state, snap.jobs)
         live = {sid: {"id": s.short_id, "status": s.status} for sid, s in snap.live.items()}
         memory = {p.key: self._memory_stats(p) for p in projects}
-        tree = tree_fields(projects, Counter(c["project"] for c in chats if not c["archived"]),
-                           {key: m["memory_count"] for key, m in memory.items()})
+        tree = with_placement(tree_fields(projects, Counter(c["project"] for c in chats if not c["archived"]),
+                                          {key: m["memory_count"] for key, m in memory.items()}), projects, apps_root)
         return {
             "projects": [{**_project_json(p), **memory[p.key], **tree[p.key], "git": self._git_facts(p),
                           "health": self._health_facts(p), "agent_count": self._agent_count(p),

@@ -279,9 +279,10 @@ def test_the_api_plans_and_applies_through_the_bridge(world):
               home_dir=world["home"])
     plan = api.plan_move("ai", "work1")
     assert plan["ok"] and [s["kind"] for s in plan["steps"]][:1] == ["tree"]
+    assert any("Git repository" in w for w in plan["warnings"])  # work1 is a repo, so AlphaApp's folder does not go inside it
     done = api.apply_move("ai", "work1")
     assert done["ok"], done.get("message")
-    assert (world["old"] / "AlphaApp").is_dir()
+    assert world["ai"].is_dir() and not (world["old"] / "AlphaApp").exists()
     assert done["data"]["projects"]
 
 

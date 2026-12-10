@@ -8,6 +8,7 @@ profiles and last projects.json. Each step adds an undo; a failure runs the undo
 import copy
 import json
 import logging
+import ntpath
 import os
 import shutil
 from pathlib import Path
@@ -15,7 +16,7 @@ from pathlib import Path
 import caezen_move_config as config
 import caezen_move_git as gitfix
 import caezen_move_history as history
-from caezen_move_plan import build_plan
+from caezen_move_plan import build_gather_plan, build_plan
 from caezen_move_paths import Undo, as_renames, long_path, rename_retrying
 from caezen_move_roots import MoveRoots, default_roots
 from caezen_projects import ProjectError
@@ -43,9 +44,9 @@ class MoveStuck(RuntimeError):
 class Journal:
     """The backup folder for one move: copies of what will change, a manifest of every step, and a final move log."""
 
-    def __init__(self, folder: Path, key: str, new_parent: str):
+    def __init__(self, folder: Path, key: str, new_parent: str, gather: bool = False):
         self.folder = Path(folder)
-        self.record = {"key": key, "new_parent": new_parent, "status": RUNNING, "backups": [], "steps": []}
+        self.record = {"key": key, "new_parent": new_parent, "gather": gather, "status": RUNNING, "backups": [], "steps": []}
 
     def start(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=False)
@@ -91,14 +92,38 @@ def _result(ok: bool, message: str, backup: str = "", warnings=(), steps=()) -> 
     return {"ok": ok, "message": message, "backup": backup, "warnings": list(warnings), "steps": list(steps)}
 
 
+def _plan_result(plan) -> dict:
+    stop_only = bool(plan.stoppable) and all(b in plan.running_blockers for b in plan.blockers)
+    result = {"ok": not plan.blockers, "steps": plan.steps, "warnings": plan.warnings, "blockers": plan.blockers,
+              "stoppable": plan.stoppable, "stop_only": stop_only}
+    if plan.gather:
+        result["targets"] = _targets(plan)
+    return result
+
+
+def _targets(plan) -> list:
+    """The folders a gather moves things into, for the dialog and the message. Empty for a move."""
+    if not plan.gather:
+        return []
+    found = []
+    for _, new in plan.renames:
+        if ntpath.dirname(new) not in found:
+            found.append(ntpath.dirname(new))
+    return found
+
+
 def plan_move(key: str, new_parent: str, roots: MoveRoots = None, rows: list = None) -> dict:
     """What moving key inside new_parent would do. rows replaces projects.json (used to plan an unsaved group)."""
     roots = roots or default_roots()
     rows = load_rows(roots.projects_file) if rows is None else rows
-    plan = build_plan(rows, key, (new_parent or "").strip(), roots)
-    stop_only = bool(plan.stoppable) and all(b in plan.running_blockers for b in plan.blockers)
-    return {"ok": not plan.blockers, "steps": plan.steps, "warnings": plan.warnings, "blockers": plan.blockers,
-            "stoppable": plan.stoppable, "stop_only": stop_only}
+    return _plan_result(build_plan(rows, key, (new_parent or "").strip(), roots))
+
+
+def plan_gather(key: str, roots: MoveRoots = None, rows: list = None) -> dict:
+    """What moving key's sub-project folders inside its own folder (or its nearest non-repository ancestor's) would do."""
+    roots = roots or default_roots()
+    rows = load_rows(roots.projects_file) if rows is None else rows
+    return _plan_result(build_gather_plan(rows, key, roots))
 
 
 def apply_move(key: str, new_parent: str, roots: MoveRoots) -> dict:
@@ -106,13 +131,27 @@ def apply_move(key: str, new_parent: str, roots: MoveRoots) -> dict:
     rows = load_rows(roots.projects_file)
     plan = build_plan(rows, key, new_parent, roots)
     name = next(r.get("name", key) for r in rows if r["key"] == key)
+    target = next((r.get("name", r["key"]) for r in rows if r["key"] == new_parent), "")
+    where = f"inside {target}" if target else "to the top level"
+    return _apply(plan, rows, roots, key, new_parent, f"Moved {name} {where}")
+
+
+def apply_gather(key: str, roots: MoveRoots) -> dict:
+    rows = load_rows(roots.projects_file)
+    plan = build_gather_plan(rows, key, roots)
+    name = next(r.get("name", key) for r in rows if r["key"] == key)
+    return _apply(plan, rows, roots, key, plan.new_parent, f"Moved the sub-project folders of {name} into {', '.join(_targets(plan))}")
+
+
+def _apply(plan, rows: list, roots: MoveRoots, key: str, new_parent: str, message: str) -> dict:
     if plan.blockers:
         return _result(False, "Nothing was moved: " + "; ".join(plan.blockers), warnings=plan.warnings, steps=plan.steps)
     if not plan.steps:  # the parent is already this one: no folder, chat, config or projects.json line would change
         return _result(True, ALREADY_THERE, warnings=plan.warnings)
 
     stamp = roots.clock().strftime("%Y%m%d-%H%M%S")
-    journal = Journal(_free_folder(Path(roots.backup_root), f"{stamp}-move-{key}"), key, new_parent)
+    journal = Journal(_free_folder(Path(roots.backup_root), f"{stamp}-{'gather' if plan.gather else 'move'}-{key}"),
+                      key, new_parent, plan.gather)
     undo = Undo()
     warnings = list(plan.warnings)
     try:
@@ -135,9 +174,6 @@ def apply_move(key: str, new_parent: str, roots: MoveRoots) -> dict:
         return _result(False, _failure_message(exc, done, problems, journal.folder),
                        backup=folder, warnings=warnings, steps=plan.steps)
 
-    target = next((r.get("name", r["key"]) for r in rows if r["key"] == new_parent), "")
-    where = f"inside {target}" if target else "to the top level"
-    message = f"Moved {name} {where}"
     journal.finish("done", {"message": message, "warnings": warnings})
     return _result(True, message, backup=str(journal.folder), warnings=warnings, steps=plan.steps)
 
@@ -156,7 +192,7 @@ def interrupted_moves(backup_root) -> list:
         if isinstance(record, dict) and record.get("status") == RUNNING:
             steps = [s for s in record.get("steps", []) if isinstance(s, dict)]
             found.append({"folder": str(folder), "key": str(record.get("key") or ""),
-                          "new_parent": str(record.get("new_parent") or ""), "steps": steps})
+                          "new_parent": str(record.get("new_parent") or ""), "gather": bool(record.get("gather")), "steps": steps})
     return found
 
 
@@ -248,6 +284,8 @@ def rows_after(rows: list, plan) -> list:
         byk[key]["path"] = new
     for key, new in plan.creates:
         byk[key]["path"] = new
+    if plan.gather:  # the project stays where it is in the tree
+        return updated
     row = byk[plan.key]
     if plan.new_parent:
         row["parent"] = plan.new_parent

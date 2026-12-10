@@ -25,6 +25,7 @@ const CZMenus = (() => {
       items.push({ label: "Add sub-project…", run: () => CZ.projects.openAdd({ parent: p.key }) });
       items.push({ label: "Archive", run: () => CZ.projects.setArchived(p.key, true) });
     }
+    if (p.path && p.gather_count > 0) items.push({ label: "Move sub-project folders inside", run: () => CZ.gatherProject(p.key) });
     if (p.archived) items.push({ label: "Unarchive", run: () => CZ.projects.setArchived(p.key, false) });
     showOptions(anchor, p.name, items);
   };

@@ -8,13 +8,12 @@
   const fail = (message) => ({ ok: false, message });
 
   // In preview there is no folder to move, so the dialog says so and Move stays off.
+  // parent is null when gathering: the project stays put and its sub-project folders move inside it.
   const api = {
-    plan: (key, parent) => CZ.isApp()
-      ? window.pywebview.api.plan_move(key, parent)
-      : Promise.resolve(fail("Moving folders needs the app window.")),
-    apply: (key, parent, stopChats) => CZ.isApp()
-      ? window.pywebview.api.apply_move(key, parent, stopChats)
-      : Promise.resolve(fail("Moving folders needs the app window.")),
+    plan: (key, parent) => !CZ.isApp() ? Promise.resolve(fail("Moving folders needs the app window."))
+      : parent === null ? window.pywebview.api.plan_gather(key) : window.pywebview.api.plan_move(key, parent),
+    apply: (key, parent, stopChats) => !CZ.isApp() ? Promise.resolve(fail("Moving folders needs the app window."))
+      : parent === null ? window.pywebview.api.apply_gather(key, stopChats) : window.pywebview.api.apply_move(key, parent, stopChats),
   };
 
   let current = null; // {key, parent, resolve, done} while the dialog is open
@@ -38,6 +37,10 @@
 
   function showPlan(plan) {
     if (current) current.plan = plan;
+    if (current && current.parent === null && (plan.targets || []).length) {  // say where the folders will go
+      const name = nameOf(current.key);
+      $("mv-intro").textContent = `Move the folders of ${name}'s sub-projects into ${plan.targets.join(", ")}. ${name} stays where it is. Nothing changes until you press Move.`;
+    }
     const stoppable = plan.stoppable || [];
     const offer = stoppable.length > 0 && !!plan.stop_only;
     const stop = offer && stopping();
@@ -107,13 +110,15 @@
 
   // Opens the confirmation for moving key inside parent ("" for top level). Resolves {ok, message} when the move
   // happened, or {ok: false} when it was cancelled.
-  CZ.moveProject = (key, parent) => new Promise((resolve) => {
+  const open = (key, parent) => new Promise((resolve) => {
     if (current) current.resolve({ ok: false });
     current = { key, parent, resolve, done: false };
     const name = nameOf(key);
-    $("mv-intro").textContent = parent
-      ? `Put ${name} inside ${nameOf(parent)}. Nothing changes until you press Move.`
-      : `Move ${name} to the top level. Nothing changes until you press Move.`;
+    $("mv-intro").textContent = parent === null
+      ? `Move the folders of ${name}'s sub-projects to where they belong under ${name}. ${name} stays where it is. Nothing changes until you press Move.`
+      : parent
+        ? `Put ${name} inside ${nameOf(parent)}. Nothing changes until you press Move.`
+        : `Move ${name} to the top level. Nothing changes until you press Move.`;
     $("mv-steps").innerHTML = "";
     $("mv-blockers").hidden = true;
     $("mv-warnings").hidden = true;
@@ -126,12 +131,14 @@
     if (!dlg.open) dlg.showModal();
     replan();
   });
+  CZ.moveProject = open;
+  CZ.gatherProject = (key) => open(key, null);
 
   // ----- an interrupted move from an earlier run: a banner until the user dismisses it -----
 
   function interruptedText(m) {
     const steps = (m.steps || []).map((s) => s.detail).filter(Boolean);
-    return `Caezen Home stopped part-way through moving ${nameOf(m.key)}, and nothing was put back automatically. ` +
+    return `Caezen Home stopped part-way through ${m.gather ? "gathering the sub-project folders of" : "moving"} ${nameOf(m.key)}, and nothing was put back automatically. ` +
       `Your originals are in ${m.folder}. Open manifest.json there: it lists each step in order` +
       (steps.length ? ` (${steps.join("; ")})` : "") +
       `. Check the folders it names, move any that were moved back by hand, then press Dismiss.`;

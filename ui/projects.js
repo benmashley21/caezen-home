@@ -178,14 +178,16 @@
     updatePreview();
   }
 
-  // A group with a folder starts in its parent's folder (Apps at top level) until the user picks a location.
-  function groupLocation() {
+  // A new folder starts in the chosen parent's folder (the Projects folder at top level) until the user picks a
+  // location. The app works out where a parent's sub-projects belong (child_home): its own folder, or the nearest
+  // one above it that is not inside a Git repository.
+  function parentLocation() {
     const parent = CZ.getData().projects.find((p) => p.key === $("pf-parent").value);
-    return parent && parent.path ? parent.path : defaultLocation();
+    return parent ? parent.child_home || parent.path || defaultLocation() : defaultLocation();
   }
 
   function syncLocation() {
-    if (!locTouched) $("pf-loc").value = mode === "group-folder" ? groupLocation() : defaultLocation();
+    if (!locTouched) $("pf-loc").value = parentLocation();
     updatePreview();
   }
 

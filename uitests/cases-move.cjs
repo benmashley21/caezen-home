@@ -143,4 +143,36 @@ module.exports = [
     same(await page.locator("#main .grp-h").count(), 0, "headings on a project without sub-projects");
     same(await page.locator("#main .rows [data-openrow]").count(), 3, "Mid Site rows");
   } },
+  { name: "add project: the new folder's location follows the chosen parent's child_home until a location is picked", async run({ page }) {
+    await page.evaluate(() => {
+      const by = (k) => CZ.getData().projects.find((p) => p.key === k);
+      by("zeta-works").child_home = "C:\\Fixture\\Home";  // as the app reports it for a parent that sits in a repository
+      by("alpha-group").child_home = "C:\\Fixture\\alpha";
+      CZ.projects.openAdd({});
+    });
+    await page.waitForSelector("#pdlg[open]");
+    same(await page.inputValue("#pf-loc"), "D:\\Work\\Projects", "no parent: the Projects folder");
+    await page.selectOption("#pf-parent", "zeta-works");
+    same(await page.inputValue("#pf-loc"), "C:\\Fixture\\Home", "create mode follows the parent's child_home, not its own folder");
+    await page.selectOption("#pf-parent", "alpha-group");
+    same(await page.inputValue("#pf-loc"), "C:\\Fixture\\alpha", "and changes with the parent");
+    await page.fill("#pf-loc", "C:\\Picked");
+    await page.selectOption("#pf-parent", "zeta-works");
+    same(await page.inputValue("#pf-loc"), "C:\\Picked", "a location the user typed stays");
+    await page.click("#pf-cancel");
+    await page.evaluate(() => CZ.projects.openAdd({ parent: "zeta-works" }));
+    await page.waitForSelector("#pdlg[open]");
+    same(await page.inputValue("#pf-loc"), "C:\\Fixture\\Home", "Add sub-project starts in the parent's home");
+    await page.click("#pf-cancel");
+  } },
+  { name: "project menu: 'Move sub-project folders inside' shows only for a project with folders out of place", async run({ page }) {
+    await page.evaluate(() => { CZ.getData().projects.find((p) => p.key === "zeta-works").gather_count = 2; CZ.render(); });
+    await page.click('#rail [data-view="zeta-works"]');
+    await page.click('[data-projactions="zeta-works"]');
+    ok((await menu(page)).items.includes("Move sub-project folders inside"), "item missing when gather_count is 2");
+    await page.keyboard.press("Escape");
+    await page.click('#rail [data-view="mid-site"]');
+    await page.click('[data-projactions="mid-site"]');
+    ok(!(await menu(page)).items.includes("Move sub-project folders inside"), "item shown with nothing out of place");
+  } },
 ];

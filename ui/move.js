@@ -8,13 +8,12 @@
   const fail = (message) => ({ ok: false, message });
 
   // In preview there is no folder to move, so the dialog says so and Move stays off.
+  // parent is null when gathering: the project stays put and its sub-project folders move inside it.
   const api = {
-    plan: (key, parent) => CZ.isApp()
-      ? window.pywebview.api.plan_move(key, parent)
-      : Promise.resolve(fail("Moving folders needs the app window.")),
-    apply: (key, parent, stopChats) => CZ.isApp()
-      ? window.pywebview.api.apply_move(key, parent, stopChats)
-      : Promise.resolve(fail("Moving folders needs the app window.")),
+    plan: (key, parent) => !CZ.isApp() ? Promise.resolve(fail("Moving folders needs the app window."))
+      : parent === null ? window.pywebview.api.plan_gather(key) : window.pywebview.api.plan_move(key, parent),
+    apply: (key, parent, stopChats) => !CZ.isApp() ? Promise.resolve(fail("Moving folders needs the app window."))
+      : parent === null ? window.pywebview.api.apply_gather(key, stopChats) : window.pywebview.api.apply_move(key, parent, stopChats),
   };
 
   let current = null; // {key, parent, resolve, done} while the dialog is open
@@ -107,13 +106,15 @@
 
   // Opens the confirmation for moving key inside parent ("" for top level). Resolves {ok, message} when the move
   // happened, or {ok: false} when it was cancelled.
-  CZ.moveProject = (key, parent) => new Promise((resolve) => {
+  const open = (key, parent) => new Promise((resolve) => {
     if (current) current.resolve({ ok: false });
     current = { key, parent, resolve, done: false };
     const name = nameOf(key);
-    $("mv-intro").textContent = parent
-      ? `Put ${name} inside ${nameOf(parent)}. Nothing changes until you press Move.`
-      : `Move ${name} to the top level. Nothing changes until you press Move.`;
+    $("mv-intro").textContent = parent === null
+      ? `Move the folders of ${name}'s sub-projects to where they belong under ${name}. ${name} stays where it is. Nothing changes until you press Move.`
+      : parent
+        ? `Put ${name} inside ${nameOf(parent)}. Nothing changes until you press Move.`
+        : `Move ${name} to the top level. Nothing changes until you press Move.`;
     $("mv-steps").innerHTML = "";
     $("mv-blockers").hidden = true;
     $("mv-warnings").hidden = true;
@@ -126,6 +127,8 @@
     if (!dlg.open) dlg.showModal();
     replan();
   });
+  CZ.moveProject = open;
+  CZ.gatherProject = (key) => open(key, null);
 
   // ----- an interrupted move from an earlier run: a banner until the user dismisses it -----
 

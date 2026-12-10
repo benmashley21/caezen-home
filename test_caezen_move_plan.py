@@ -141,13 +141,13 @@ def test_subtree_move_rewrites_inside_children_and_moves_outside_children(short_
     assert _steps(result, "project_paths")[0]["detail"] == "Update 2 sub-project paths"
 
 
-def test_child_whose_parent_has_no_folder_stays_put_with_a_warning(short_tmp, apps):
+def test_child_of_a_folderless_group_goes_into_the_nearest_folder_above_it(short_tmp, apps):
     rows = [_misc(short_tmp), _row("grp", "GRP"), _row("zeta", "ZETA", str(apps / "ZETA")),
             _row("loose", "Loose group", parent="zeta"),
             _row("ai", "AlphaApp", str(apps / "AlphaApp"), parent="loose")]
     result = plan_move("zeta", "grp", _roots(short_tmp, rows))
-    assert _moves(result) == [(str(apps / "ZETA"), str(apps / "GRP" / "ZETA"))]
-    assert any("AlphaApp keeps its folder" in w for w in result["warnings"])
+    assert _moves(result) == [(str(apps / "ZETA"), str(apps / "GRP" / "ZETA")),
+                              (str(apps / "AlphaApp"), str(apps / "GRP" / "ZETA" / "AlphaApp"))]
 
 
 def test_misc_cannot_move(short_tmp, apps):

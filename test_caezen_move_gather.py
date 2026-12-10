@@ -1,0 +1,274 @@
+"""Tests for gathering sub-project folders: plan_gather / apply_gather, the placement rule, and the move rule for repos.
+
+Plans run on a temp home with a git runner that lists no worktrees. The apply tests use a real git repo with a real
+worktree. A folder counts as a repository here when it holds a .git, so most tests just make an empty .git folder.
+"""
+import json
+import os
+import shutil
+import subprocess
+from datetime import datetime
+from pathlib import Path
+
+import pytest
+
+from caezen_move import apply_gather, plan_gather, plan_move
+from caezen_move_home import in_git_repo, placement_facts
+from caezen_move_roots import MoveRoots
+
+
+def _row(key, name, path="", parent="", misc=False):
+    row = {"key": key, "name": name, "path": path, "color": "#0062cc", "keywords": [], "archived": False}
+    if parent:
+        row["parent"] = parent
+    if misc:
+        row["misc"] = True
+    return row
+
+
+def _no_git(args, cwd):
+    return subprocess.CompletedProcess(["git", *args], 0, stdout="", stderr="")
+
+
+def _real_git(args, cwd):
+    return subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=True, check=False)
+
+
+def _roots(tmp: Path, rows: list, running=lambda: [], git=_no_git) -> MoveRoots:
+    data = tmp / "data"
+    data.mkdir(parents=True, exist_ok=True)
+    (data / "projects.json").write_text(json.dumps(rows, indent=2), encoding="utf-8")
+    home = tmp / "home"
+    (tmp / "claude").mkdir(exist_ok=True)
+    return MoveRoots(
+        projects_file=data / "projects.json", apps_root=home / "Apps", claude_projects=tmp / "claude" / "projects",
+        memory_projects=tmp / "claude" / "memory.json", claude_config=home / ".claude.json",
+        jobs_dir=tmp / "claude" / "jobs", wt_settings=tmp / "wt" / "settings.json",
+        backup_root=data / "backups", home=home, running=running, git=git,
+        rename=os.rename, sleep=lambda s: None, clock=lambda: datetime(2026, 11, 17, 12, 0, 0),
+    )
+
+
+@pytest.fixture
+def apps(short_tmp):
+    root = short_tmp / "home" / "Apps"
+    root.mkdir(parents=True)
+    return root
+
+
+def _dirs(apps, *names):
+    for name in names:
+        (apps / name).mkdir(parents=True, exist_ok=True)
+
+
+def _repo(folder: Path):
+    (folder / ".git").mkdir(parents=True)
+
+
+def _moves(result):
+    return [(s["from"], s["to"]) for s in result["steps"] if s["kind"] == "move_folder"]
+
+
+def test_sub_projects_beside_their_parent_are_gathered_into_its_folder(short_tmp, apps):
+    _dirs(apps, "Parent", "Alpha", "Beta")
+    rows = [_row("p", "Parent", str(apps / "Parent")), _row("a", "Alpha", str(apps / "Alpha"), parent="p"),
+            _row("b", "Beta", str(apps / "Beta"), parent="p")]
+    result = plan_gather("p", _roots(short_tmp, rows))
+    assert result["ok"], result["blockers"]
+    assert _moves(result) == [(str(apps / "Alpha"), str(apps / "Parent" / "Alpha")),
+                              (str(apps / "Beta"), str(apps / "Parent" / "Beta"))]
+    assert not any(s["kind"] == "tree" for s in result["steps"])  # the project itself stays where it is in the tree
+
+
+def test_nested_descendants_follow_their_parent_into_its_new_folder(short_tmp, apps):
+    _dirs(apps, "Parent", "Alpha", "Gamma")
+    rows = [_row("p", "Parent", str(apps / "Parent")), _row("a", "Alpha", str(apps / "Alpha"), parent="p"),
+            _row("g", "Gamma", str(apps / "Gamma"), parent="a")]
+    result = plan_gather("p", _roots(short_tmp, rows))
+    assert _moves(result) == [(str(apps / "Alpha"), str(apps / "Parent" / "Alpha")),
+                              (str(apps / "Gamma"), str(apps / "Parent" / "Alpha" / "Gamma"))]
+
+
+def test_a_descendant_inside_a_folder_that_moves_goes_with_it(short_tmp, apps):
+    _dirs(apps, "Parent", "Alpha/Inner")
+    rows = [_row("p", "Parent", str(apps / "Parent")), _row("a", "Alpha", str(apps / "Alpha"), parent="p"),
+            _row("i", "Inner", str(apps / "Alpha" / "Inner"), parent="a")]
+    result = plan_gather("p", _roots(short_tmp, rows))
+    assert _moves(result) == [(str(apps / "Alpha"), str(apps / "Parent" / "Alpha"))]
+    assert result["steps"][-1]["detail"] == "Update 2 sub-project paths"
+
+
+def test_a_child_already_inside_the_parent_folder_is_left_alone(short_tmp, apps):
+    _dirs(apps, "Parent/Alpha", "Parent/deeper/Beta")
+    rows = [_row("p", "Parent", str(apps / "Parent")), _row("a", "Alpha", str(apps / "Parent" / "Alpha"), parent="p"),
+            _row("b", "Beta", str(apps / "Parent" / "deeper" / "Beta"), parent="p")]
+    result = plan_gather("p", _roots(short_tmp, rows))
+    assert result["ok"] and result["steps"] == []
+
+
+def test_nothing_out_of_place_is_a_no_op_that_changes_nothing(short_tmp, apps):
+    _dirs(apps, "Parent", "Parent/Alpha")
+    rows = [_row("p", "Parent", str(apps / "Parent")), _row("a", "Alpha", str(apps / "Parent" / "Alpha"), parent="p")]
+    roots = _roots(short_tmp, rows)
+    before = roots.projects_file.read_text(encoding="utf-8")
+    result = apply_gather("p", roots)
+    assert result["ok"] and result["message"] == "Already there — nothing to move"
+    assert roots.projects_file.read_text(encoding="utf-8") == before and not roots.backup_root.exists()
+
+
+def test_a_parent_that_is_a_repository_sends_children_to_the_group_folder_above_it(short_tmp, apps):
+    _dirs(apps, "Group/Parent", "Alpha")
+    _repo(apps / "Group" / "Parent")
+    rows = [_row("g", "Group", str(apps / "Group")), _row("p", "Parent", str(apps / "Group" / "Parent"), parent="g"),
+            _row("a", "Alpha", str(apps / "Alpha"), parent="p")]
+    result = plan_gather("p", _roots(short_tmp, rows))
+    assert _moves(result) == [(str(apps / "Alpha"), str(apps / "Group" / "Alpha"))]
+
+
+def test_a_child_inside_a_folder_that_sits_in_a_repository_counts_as_in_a_repository(short_tmp, apps):
+    _dirs(apps, "Group/Mid/Parent", "Alpha")
+    _repo(apps / "Group" / "Mid")
+    rows = [_row("g", "Group", str(apps / "Group")), _row("p", "Parent", str(apps / "Group" / "Mid" / "Parent"), parent="g"),
+            _row("a", "Alpha", str(apps / "Alpha"), parent="p")]
+    result = plan_gather("p", _roots(short_tmp, rows))
+    assert _moves(result) == [(str(apps / "Alpha"), str(apps / "Group" / "Alpha"))]
+
+
+def test_a_top_level_repository_sends_children_to_the_projects_folder(short_tmp, apps):
+    _dirs(apps, "Parent", "Elsewhere/Alpha")
+    _repo(apps / "Parent")
+    rows = [_row("p", "Parent", str(apps / "Parent")), _row("a", "Alpha", str(short_tmp / "Elsewhere" / "Alpha"), parent="p")]
+    result = plan_gather("p", _roots(short_tmp, rows))
+    assert _moves(result) == [(str(short_tmp / "Elsewhere" / "Alpha"), str(apps / "Alpha"))]
+
+
+def test_a_group_with_no_folder_in_the_chain_is_skipped(short_tmp, apps):
+    _dirs(apps, "Parent", "Alpha")
+    rows = [_row("p", "Parent", str(apps / "Parent")), _row("loose", "Loose", parent="p"),
+            _row("a", "Alpha", str(apps / "Alpha"), parent="loose")]
+    result = plan_gather("p", _roots(short_tmp, rows))
+    assert _moves(result) == [(str(apps / "Alpha"), str(apps / "Parent" / "Alpha"))]
+
+
+def test_a_folder_already_at_the_target_name_blocks_instead_of_merging(short_tmp, apps):
+    _dirs(apps, "Parent/Alpha", "Alpha")
+    rows = [_row("p", "Parent", str(apps / "Parent")), _row("a", "Alpha", str(apps / "Alpha"), parent="p")]
+    result = plan_gather("p", _roots(short_tmp, rows))
+    assert result["ok"] is False
+    assert any("already exists" in b and str(apps / "Parent" / "Alpha") in b for b in result["blockers"])
+
+
+def test_a_running_chat_in_a_folder_to_move_blocks_gathering(short_tmp, apps):
+    _dirs(apps, "Parent", "Alpha")
+    running = lambda: [{"cwd": str(apps / "Alpha"), "status": "busy", "state": "working"}]
+    rows = [_row("p", "Parent", str(apps / "Parent")), _row("a", "Alpha", str(apps / "Alpha"), parent="p")]
+    result = plan_gather("p", _roots(short_tmp, rows, running))
+    assert result["blockers"] == ["Alpha is running there — stop it first"]
+
+
+def test_moving_into_a_repository_project_puts_the_folder_in_the_nearest_non_repository_ancestor(short_tmp, apps):
+    _dirs(apps, "Group/Repo", "Alpha")
+    _repo(apps / "Group" / "Repo")
+    rows = [_row("g", "Group", str(apps / "Group")), _row("r", "Repo", str(apps / "Group" / "Repo"), parent="g"),
+            _row("a", "Alpha", str(apps / "Alpha"))]
+    result = plan_move("a", "r", _roots(short_tmp, rows))
+    assert result["ok"], result["blockers"]
+    assert _moves(result) == [(str(apps / "Alpha"), str(apps / "Group" / "Alpha"))]
+    assert any("Repo is a Git repository" in w for w in result["warnings"])
+
+
+def test_moving_into_a_group_under_a_repository_makes_the_group_folder_outside_it(short_tmp, apps):
+    _dirs(apps, "Group/Repo", "Alpha")
+    _repo(apps / "Group" / "Repo")
+    rows = [_row("g", "Group", str(apps / "Group")), _row("r", "Repo", str(apps / "Group" / "Repo"), parent="g"),
+            _row("sub", "Sub", parent="r"), _row("a", "Alpha", str(apps / "Alpha"))]
+    result = plan_move("a", "sub", _roots(short_tmp, rows))
+    assert [s["to"] for s in result["steps"] if s["kind"] == "create_folder"] == [str(apps / "Group" / "Sub")]
+    assert _moves(result) == [(str(apps / "Alpha"), str(apps / "Group" / "Sub" / "Alpha"))]
+
+
+def test_moving_a_project_gathers_its_own_sub_projects_even_when_its_folder_stays(short_tmp, apps):
+    _dirs(apps, "Group", "Alpha", "Beta")
+    rows = [_row("g", "Group", str(apps / "Group")), _row("a", "Alpha", str(apps / "Alpha")),
+            _row("b", "Beta", str(apps / "Beta"), parent="a")]
+    result = plan_move("a", "g", _roots(short_tmp, rows))
+    assert _moves(result) == [(str(apps / "Alpha"), str(apps / "Group" / "Alpha")),
+                              (str(apps / "Beta"), str(apps / "Group" / "Alpha" / "Beta"))]
+
+
+def test_placement_facts_give_each_project_its_child_home_and_out_of_place_count(short_tmp, apps):
+    _dirs(apps, "Group/Repo", "Alpha")
+    _repo(apps / "Group" / "Repo")
+    rows = [_row("g", "Group", str(apps / "Group")), _row("r", "Repo", str(apps / "Group" / "Repo"), parent="g"),
+            _row("a", "Alpha", str(apps / "Alpha"), parent="r"), _row("loose", "Loose", parent="r")]
+    facts = placement_facts(rows, apps)
+    assert facts["g"] == {"child_home": str(apps / "Group"), "gather_count": 1}  # Alpha is two levels down, outside Group
+    assert facts["r"] == {"child_home": str(apps / "Group"), "gather_count": 1}
+    assert facts["a"] == {"child_home": str(apps / "Alpha"), "gather_count": 0}
+    assert facts["loose"] == {"child_home": str(apps / "Group"), "gather_count": 0}  # a group's home is its parent's
+
+
+def test_in_git_repo_sees_a_git_file_and_stops_above_the_moved_folder(short_tmp):
+    inner = short_tmp / "outer" / "inner"
+    inner.mkdir(parents=True)
+    (short_tmp / "outer" / ".git").write_text("gitdir: elsewhere", encoding="utf-8")
+    assert in_git_repo(str(inner))
+    assert not in_git_repo(str(inner), str(short_tmp / "outer"))
+    assert not in_git_repo(str(short_tmp / "nowhere"))
+
+
+# ----- applying -----
+
+
+def _git(cwd, *args):
+    return subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=t@example.com", *args],
+                          cwd=str(cwd), capture_output=True, text=True, check=True)
+
+
+@pytest.mark.skipif(shutil.which("git") is None, reason="git is needed for the worktree check")
+def test_gathering_moves_a_repository_with_its_worktree_and_leaves_the_tree_as_it_was(short_tmp, apps):
+    _dirs(apps, "Parent", "Other")
+    repo = apps / "Alpha"
+    repo.mkdir()
+    _git(repo, "init", "-q")
+    _git(repo, "commit", "-q", "--allow-empty", "-m", "init")
+    worktree = repo / ".claude" / "worktrees" / "x"
+    worktree.parent.mkdir(parents=True)
+    _git(repo, "worktree", "add", "-q", "-b", "wt-x", str(worktree))
+    rows = [_row("o", "Other", str(apps / "Other")), _row("p", "Parent", str(apps / "Parent")),
+            _row("a", "Alpha", str(repo), parent="p"), _row("b", "Beta", str(apps / "Other" / "Beta"), parent="o")]
+    roots = _roots(short_tmp, rows, git=_real_git)
+    result = apply_gather("p", roots)
+    assert result["ok"], result["message"]
+    new = apps / "Parent" / "Alpha"
+    assert new.is_dir() and not repo.exists()
+    listed = _git(new, "worktree", "list", "--porcelain").stdout.replace("/", "\\").lower()
+    assert str(new / ".claude" / "worktrees" / "x").lower() in listed
+    after = json.loads(roots.projects_file.read_text(encoding="utf-8"))
+    assert [r["key"] for r in after] == ["o", "p", "a", "b"]  # the order is untouched
+    byk = {r["key"]: r for r in after}
+    assert byk["a"]["path"] == str(new) and byk["a"]["parent"] == "p"
+    assert byk["b"]["path"] == str(apps / "Other" / "Beta")
+    assert result["backup"] and Path(result["backup"], "manifest.json").is_file()
+
+
+def test_the_bridge_plans_and_applies_a_gather(short_tmp, apps):
+    from caezen_app import Api
+    from caezen_data import Snapshot, load_projects
+    from caezen_projects import ProjectStore
+
+    _dirs(apps, "Parent", "Alpha")
+    (short_tmp / "home" / "Misc").mkdir()
+    rows = [_row("p", "Parent", str(apps / "Parent")), _row("a", "Alpha", str(apps / "Alpha"), parent="p"),
+            _row("misc", "Misc", str(short_tmp / "home" / "Misc"), misc=True)]
+    roots = _roots(short_tmp, rows)
+    api = Api(store=ProjectStore(roots.projects_file), move_roots=roots,
+              projects_loader=lambda: load_projects(roots.projects_file), snapshot_loader=Snapshot,
+              home_dir=short_tmp / "home")
+    assert api.plan_gather("p")["ok"]
+    assert {p["key"]: p["gather_count"] for p in api.get_data()["projects"]}["p"] == 1
+    done = api.apply_gather("p")
+    assert done["ok"], done["message"]
+    assert (apps / "Parent" / "Alpha").is_dir() and not (apps / "Alpha").exists()
+    assert {p["key"]: p["gather_count"] for p in done["data"]["projects"]}["p"] == 0
+    assert api.apply_gather("p")["message"] == "Already there — nothing to move"

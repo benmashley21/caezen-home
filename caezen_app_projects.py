@@ -9,7 +9,7 @@ from pathlib import Path
 
 from caezen_data import PROJECTS_FILE
 from caezen_memory_register import register_memory, register_missing
-from caezen_move import apply_move, dismiss_interrupted, interrupted_moves, plan_move
+from caezen_move import apply_gather, apply_move, dismiss_interrupted, interrupted_moves, plan_gather, plan_move
 from caezen_move_roots import default_roots
 from caezen_move_stop import stop_and_wait
 from caezen_projects import ProjectError, ProjectStore, ensure_trusted, is_git_repo, is_trusted
@@ -58,6 +58,12 @@ class ProjectActions:
     def apply_move(self, key: str, new_parent: str = "", stop_chats: bool = False) -> dict:
         return self._guarded(self._apply_move, key, new_parent, bool(stop_chats))
 
+    def plan_gather(self, key: str) -> dict:
+        return self._guarded(lambda: plan_gather(key, self._move_roots()))
+
+    def apply_gather(self, key: str, stop_chats: bool = False) -> dict:
+        return self._guarded(self._apply_move, key, None, bool(stop_chats))
+
     def move_in_flight(self) -> bool:
         """True while a project move runs. The window does not close, and the move dialog does not cancel, meanwhile."""
         return self._moving
@@ -70,13 +76,14 @@ class ProjectActions:
         return self._guarded(self._dismiss_interrupted_move, folder)
 
     def _apply_move(self, key, new_parent, stop_chats=False) -> dict:
+        """new_parent None gathers key's sub-project folders instead of moving key."""
         with self._lock:
             self._require_store()
             self._moving = True
             try:
                 if stop_chats:
                     self._stop_chats_for_move(key, new_parent)
-                result = apply_move(key, new_parent, self._move_roots())
+                result = apply_gather(key, self._move_roots()) if new_parent is None else apply_move(key, new_parent, self._move_roots())
             finally:
                 self._moving = False
             self._reload_projects()
@@ -88,7 +95,7 @@ class ProjectActions:
         """Stops the running chats in the way, if they are the only thing in the way. Anything else is left for
         apply_move to refuse, so no chat is stopped for a move that could not happen anyway."""
         roots = self._move_roots()
-        plan = plan_move(key, new_parent, roots)
+        plan = plan_gather(key, roots) if new_parent is None else plan_move(key, new_parent, roots)
         if not plan["stoppable"] or not plan["stop_only"]:
             return
         stop_and_wait(plan["stoppable"], self._claude_run, self._claude_or_fail(), roots, self._close_chat_terminals)

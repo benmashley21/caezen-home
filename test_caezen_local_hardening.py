@@ -11,6 +11,7 @@ import pytest
 import caezen_local_config as cfg
 import caezen_local_draft as draft
 import caezen_local_engine as engine
+import caezen_local_pacing as pacing
 import caezen_local_register as register
 import caezen_local_search as search
 import caezen_local_tasks as tasks
@@ -203,8 +204,8 @@ def test_unavailable_answers_are_not_marked(env):
 def test_summarise_over_its_time_budget_stops(env, monkeypatch):
     root, data = env
     (root / "a.txt").write_text("text")
-    monkeypatch.setattr(tasks, "TIME_BUDGET", -1)
-    monkeypatch.setattr(tasks, "check_time", lambda *a: None)  # the up-front estimate would refuse first; test the backstop
+    monkeypatch.setattr(pacing, "TIME_BUDGET", -1)
+    monkeypatch.setattr(pacing, "check_time", lambda *a: None)  # the up-front estimate would refuse first; test the backstop
     with FakeEngine() as fake, pytest.raises(tasks.TaskError, match="took too long"):
         tasks.summarise(runtime(fake, [root], data), str(root / "a.txt"))
 

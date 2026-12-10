@@ -8,6 +8,7 @@ import pytest
 import caezen_local_collapse as collapse
 import caezen_local_config as cfg
 import caezen_local_ledger as ledger
+import caezen_local_pacing as pacing
 import caezen_local_tasks as tasks
 from caezen_local_engine import EngineError
 from caezen_local_guard import Guard
@@ -220,25 +221,25 @@ def test_default_speed_applies_without_history(env):
     root, data = env
     client = FakeClient()
     with pytest.raises(tasks.Unavailable, match=r"about 8 minutes on the local model \(small\) \(speed not measured yet; a smaller job first will measure it\)"):
-        tasks.check_time(runtime(client, root, data), "summarise", 90000)  # 30k tokens at 60/s = 500 s
-    tasks.check_time(runtime(client, root, data), "summarise", 50000)  # 16.7k tokens at 60/s: 278 s, fits
+        pacing.check_time(runtime(client, root, data), "summarise", 90000)  # 30k tokens at 60/s = 500 s
+    pacing.check_time(runtime(client, root, data), "summarise", 50000)  # 16.7k tokens at 60/s: 278 s, fits
 
 
 def test_estimate_uses_the_ledger_speed_and_says_minute_in_the_singular(env):
     root, data = env
     client = FakeClient()
     log_rows(data, rows=[(5000, 50000, True)])  # 100 tokens/s: 80 KB is 267 s, fits
-    tasks.check_time(runtime(client, root, data), "summarise", 80000)
+    pacing.check_time(runtime(client, root, data), "summarise", 80000)
     with pytest.raises(tasks.Unavailable) as err:
-        tasks.check_time(runtime(client, root, data), "summarise", 95000)  # 317 s: 5 minutes, speed was measured
+        pacing.check_time(runtime(client, root, data), "summarise", 95000)  # 317 s: 5 minutes, speed was measured
     assert "about 5 minutes" in str(err.value) and "not measured" not in str(err.value)
 
 
 def test_refusal_says_1_minute_in_the_singular(env, monkeypatch):
     root, data = env
-    monkeypatch.setattr(tasks, "TIME_BUDGET", 20)
+    monkeypatch.setattr(pacing, "TIME_BUDGET", 20)
     with pytest.raises(tasks.Unavailable, match=r"about 1 minute on the local model"):
-        tasks.check_time(runtime(FakeClient(), root, data), "summarise", 5400)  # 30 s
+        pacing.check_time(runtime(FakeClient(), root, data), "summarise", 5400)  # 30 s
 
 
 
@@ -348,8 +349,8 @@ def test_summarise_returns_what_it_has_when_time_runs_out(env, clock):
 def test_summarise_with_nothing_done_still_errors(env, clock, monkeypatch):
     root, data = env
     (root / "a.log").write_text("x " * 100)
-    monkeypatch.setattr(tasks, "check_time", lambda *a, **k: None)
-    monkeypatch.setattr(tasks, "TIME_BUDGET", -1)
+    monkeypatch.setattr(pacing, "check_time", lambda *a, **k: None)
+    monkeypatch.setattr(pacing, "TIME_BUDGET", -1)
     with pytest.raises(tasks.TaskError, match="took too long"):
         tasks.summarise(runtime(FakeClient(), root, data), str(root / "a.log"))
 
@@ -363,7 +364,7 @@ def test_classify_returns_partial_counts_when_time_runs_out(env, clock):
         return json.dumps({"labels": ["a"] * sum(1 for l in user.splitlines() if l[:1].isdigit())})
 
     out = tasks.classify(runtime(FakeClient(reply), root, data), str(root / "f.txt"), "a, b")
-    assert out.splitlines()[0] == "Sorted 40 items: a=40. (sorted 40 of 100 items; stopped: time budget)"
+    assert out.splitlines()[0] == "Sorted 40 of 100 items (stopped: time budget): a=40."
 
 
 # ---- the ledger records the host
@@ -390,4 +391,100 @@ def test_call_writes_the_host_from_the_config_without_a_token_or_port(env):
 
 
 def test_time_budget_is_five_minutes():
-    assert tasks.TIME_BUDGET == 300
+    assert pacing.TIME_BUDGET == 300
+
+
+# ---- review round 3
+
+def test_collapse_lists_the_values_of_a_blanked_slot_with_counts():
+    counts = ((200, 400), (201, 20), (204, 20), (301, 20), (304, 20), (404, 5), (500, 2))
+    text = "\n".join(f"GET /api/items {code} ok" for code, n in counts for _ in range(n))
+    assert collapse.collapse_repeats(text) == ("GET /api/items 200 ok (×487; numbers vary: 200×400, 201×20, 204×20, "
+                                               "301×20, 304×20, 404×5, 500×2)")
+
+
+def test_collapse_does_not_list_more_than_20_values_and_bounds_the_length():
+    text = "\n".join(f"worker {i} done" for i in range(40))
+    assert collapse.collapse_repeats(text) == "worker 0 done (×40; numbers vary)"
+    twenty = "\n".join(f"code {c} seen" for c in range(1000, 1020) for _ in range(2))
+    out = collapse.collapse_repeats(twenty)
+    assert out.startswith("code 1000 seen (×40; numbers vary: 1000×2") and len(out) < 260
+
+
+def test_collapse_strips_trailing_spaces_before_the_count():
+    assert collapse.collapse_repeats("retrying   \n" * 10) == "retrying (×10)"
+
+
+def test_extract_is_refused_when_one_part_cannot_fit_with_the_pacing_margin(env):
+    root, data = env
+    (root / "inv.txt").write_text(invoice(3))
+    log_rows(data, rows=[(1500, 100000, True)])  # 15 tokens/s: a 12 KB part is 267 s, 320 s with the 1.2 margin
+    client = FakeClient()
+    out = tasks.call("local_extract", "extract", lambda rt: tasks.extract(rt, str(root / "inv.txt"), ["a"]),
+                     make=lambda t: runtime(client, root, data))
+    assert out.startswith("unavailable: this would take about") and client.asked == []
+    assert not ledger.read_lines(data)[-1]["ok"]
+
+
+def test_extract_that_read_nothing_is_unavailable_not_all_null(env, clock, monkeypatch):
+    root, data = env
+    (root / "inv.txt").write_text(invoice(2))
+    monkeypatch.setattr(pacing, "check_time", lambda *a, **k: None)
+    monkeypatch.setattr(pacing, "TIME_BUDGET", 1)
+    client = FakeClient()
+    with pytest.raises(tasks.Unavailable, match="would take too long"):
+        tasks.extract(runtime(client, root, data), str(root / "inv.txt"), ["a"])
+    assert client.asked == []
+
+
+def test_more_placeholders_count_as_missing():
+    assert all(tasks._missing_value(v) for v in ("Not found", " not mentioned ", "NOT AVAILABLE", "not provided", "n/a"))
+    assert not tasks._missing_value(0) and not tasks._missing_value("0")
+
+
+def test_the_pacer_uses_the_larger_of_the_last_call_and_the_size_estimate(env, clock):
+    root, data = env
+    pacer = pacing.Pacer(runtime(FakeClient(), root, data), "summarise")
+    pacer.last = 1.0  # a quick last call, but the next prompt is big: 60000 chars = 20000 tokens = 333 s at 60/s
+    assert not pacer.allow(60000) and pacer.allow(6000)
+
+
+def big_log(root):
+    (root / "big.log").write_text("\n".join(f"event {chr(97 + i % 26)}{chr(97 + i // 26)} " + "x" * 50 for i in range(600)))
+
+
+def test_summarise_keeps_the_last_whole_round_when_round_two_cannot_start(env, clock):
+    root, data = env
+    big_log(root)
+
+    def reply(user):
+        clock[0] += 80
+        return "S" * 7000  # three summaries that do not pack into one part: a second round is needed
+
+    out = tasks.summarise(runtime(FakeClient(reply), root, data), str(root / "big.log"))
+    assert "(not combined: time budget)" in out and "stopped: time budget; read" not in out
+    assert out.startswith("S" * 100)
+
+
+def test_summarise_says_how_many_part_summaries_it_shows_when_capped(env, clock):
+    root, data = env
+    big_log(root)
+
+    def reply(user):
+        clock[0] += 100
+        return "P" * 900
+
+    out = tasks.summarise(runtime(FakeClient(reply), root, data), str(root / "big.log"))
+    assert "(stopped: time budget; read 2 of 3 parts)" in out and "(showing the first 1 of 2 part summaries)" in out
+
+
+def test_summarise_labels_a_run_out_at_the_final_combine(env, clock):
+    root, data = env
+    big_log(root)
+
+    def reply(user):
+        clock[0] += 80
+        return "short summary"
+
+    out = tasks.summarise(runtime(FakeClient(reply), root, data), str(root / "big.log"))
+    assert out.startswith("short summary\nshort summary") and out.count("(not combined: time budget)") == 1

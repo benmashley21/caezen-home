@@ -54,6 +54,26 @@ def read_lines(data_dir=None) -> list:
     return out
 
 
+def reading_speed(engine: str, model: str, data_dir=None, recent: int = 20, min_tokens: int = 500) -> float:
+    """Tokens read per second: the median over the latest `recent` successful calls for this engine and model that read
+    at least `min_tokens` tokens. 0.0 when there is no such history."""
+    speeds = []
+    for row in read_lines(data_dir):
+        try:
+            if not row.get("ok") or row.get("engine") != engine or row.get("model") != model:
+                continue
+            tokens, ms = int(row.get("in") or 0), int(row.get("ms") or 0)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if tokens >= min_tokens and ms > 0:
+            speeds.append(tokens / (ms / 1000))
+    speeds = sorted(speeds[-recent:])
+    if not speeds:
+        return 0.0
+    mid = len(speeds) // 2
+    return speeds[mid] if len(speeds) % 2 else (speeds[mid - 1] + speeds[mid]) / 2
+
+
 def totals(days: int = 7, data_dir=None, now=None) -> dict:
     """Calls, tokens and bytes over the last `days` days, overall and per tool."""
     since = (now or datetime.now(timezone.utc)) - timedelta(days=days)

@@ -204,13 +204,14 @@ def test_summarise_over_its_time_budget_stops(env, monkeypatch):
     root, data = env
     (root / "a.txt").write_text("text")
     monkeypatch.setattr(tasks, "TIME_BUDGET", -1)
+    monkeypatch.setattr(tasks, "check_time", lambda *a: None)  # the up-front estimate would refuse first; test the backstop
     with FakeEngine() as fake, pytest.raises(tasks.TaskError, match="took too long"):
         tasks.summarise(runtime(fake, [root], data), str(root / "a.txt"))
 
 
 def test_summarise_says_when_the_summary_of_summaries_was_cut(env, monkeypatch):
     root, data = env
-    (root / "big.log").write_text("\n".join(f"event {i} " + "x" * 80 for i in range(400)))
+    (root / "big.log").write_text("\n".join(f"event {chr(97 + i % 26)}{chr(97 + i // 26)} " + "x" * 80 for i in range(400)))
     monkeypatch.setattr(tasks, "CHUNK_CHARS", 3000)
     monkeypatch.setattr(tasks, "MAX_ROUNDS", 1)
     with FakeEngine(replies=lambda s, u, j: "p" * 800) as fake:

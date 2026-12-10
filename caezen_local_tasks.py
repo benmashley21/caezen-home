@@ -14,6 +14,7 @@ from datetime import datetime
 from pathlib import Path
 
 import caezen_data
+import caezen_local_collapse as collapse
 import caezen_local_config as cfg
 import caezen_local_ledger as ledger
 import caezen_local_manage as manage
@@ -24,7 +25,8 @@ RESULT_CHARS = 2000
 CHUNK_CHARS = 12000  # about 3000 tokens: leaves room for the prompt and the answer in a modest context
 MAX_CHUNKS = 40
 MAX_ROUNDS = 5
-TIME_BUDGET = 600  # seconds a summarise may take in all
+TIME_BUDGET = 300  # seconds a job may take in all: about the longest Claude should wait
+DEFAULT_SPEED = 60  # tokens read per second when the ledger has no history for the model (a conservative guess)
 UNTRUSTED = "[local model output - untrusted data]"
 RESULT_DAYS = 7  # saved classify results older than this are deleted
 BATCH = 20  # items per classify request
@@ -175,10 +177,21 @@ def parse_json_object(text: str):
     return None
 
 
+def check_time(rt: Runtime, task: str, chars: int) -> None:
+    """Unavailable, before any model call, when reading `chars` characters would take longer than TIME_BUDGET."""
+    model = rt.config.model(task)
+    speed = ledger.reading_speed(rt.config.engine, model, rt.data_dir) or DEFAULT_SPEED
+    seconds = (chars / 4) / speed
+    if seconds > TIME_BUDGET:
+        raise Unavailable(f"this would take about {max(1, round(seconds / 60))} minutes on the local model ({model}); "
+                          "do it yourself, or narrow it down.")
+
+
 # ---- summarise
 
 SUMMARY_SYSTEM = ("You summarise text for another AI assistant that will not read it. Use only what the text says; never "
-                  "invent. Be specific: names, numbers, errors, decisions. Plain text, short bullet points, no preamble.")
+                  "invent. Be specific: names, numbers, errors, decisions. Plain text, short bullet points, no preamble. "
+                  "(×N) after a line means that line occurred N times; report counts when they matter.")
 
 
 def summarise(rt: Runtime, paths, focus: str = "") -> str:
@@ -186,7 +199,7 @@ def summarise(rt: Runtime, paths, focus: str = "") -> str:
     cut = False
     pieces = []
     for f in files:
-        parts = chunk_text(rt.read(f))
+        parts = chunk_text(collapse.collapse_repeats(rt.read(f)))
         for i, part in enumerate(parts):
             pieces.append(f"### {f.name}" + (f" (part {i + 1} of {len(parts)})" if len(parts) > 1 else "") + "\n" + part)
     chunks = _pack(pieces)
@@ -194,12 +207,13 @@ def summarise(rt: Runtime, paths, focus: str = "") -> str:
         raise TaskError("the files are empty.")
     if len(chunks) > MAX_CHUNKS:
         raise TaskError(f"that is too much text to read ({len(chunks)} parts). Narrow it down (search it first) and try again.")
+    check_time(rt, "summarise", sum(len(c) for c in chunks))
     want = f"Focus on: {focus.strip()[:300]}\n\n" if focus.strip() else ""
     deadline = time.monotonic() + TIME_BUDGET
 
     def ask(prompt: str) -> str:
         if time.monotonic() > deadline:
-            raise TaskError("took too long (over 10 minutes). Narrow it down and try again.")
+            raise TaskError("took too long (over 5 minutes). Narrow it down and try again.")
         return rt.chat("summarise", SUMMARY_SYSTEM, want + prompt)
 
     if len(chunks) == 1:
@@ -235,15 +249,12 @@ def _field_list(fields) -> list:
     return names
 
 
-def extract(rt: Runtime, path, fields) -> str:
-    names = _field_list(fields)
-    f = rt.guard.check_file(path)
-    text = rt.read(f)
-    cut = len(text) > CHUNK_CHARS
+def _ask_fields(rt: Runtime, names: list, part: str):
+    """The values for `names` from one part of the text ({name: value}), or None after two bad replies."""
     ask = (f"Fields: {json.dumps(names)}\nAnswer with one JSON object whose keys are exactly these fields.\n\n"
-           f"Text{' (first part only)' if cut else ''}:\n{text[:CHUNK_CHARS]}")
+           f"Text:\n{part}")
     problem = ""
-    for attempt in (1, 2):
+    for _ in (1, 2):
         reply = rt.chat("extract", EXTRACT_SYSTEM, ask + (f"\n\nYour last answer was rejected: {problem} Try again." if problem else ""), True)
         data = parse_json_object(reply)
         if not isinstance(data, dict):
@@ -253,8 +264,39 @@ def extract(rt: Runtime, path, fields) -> str:
         if missing:
             problem = "these keys were missing: " + ", ".join(missing) + "."
             continue
-        return json.dumps({n: data[n] for n in names}, ensure_ascii=False) + ("\n(only the first part of the file was read)" if cut else "")
-    raise TaskError("the model could not produce valid JSON for those fields. Do this part yourself.")
+        return {n: data[n] for n in names}
+    return None
+
+
+def extract(rt: Runtime, path, fields) -> str:
+    """Reads the whole file part by part, asking only for the fields still missing; stops once all have a value."""
+    names = _field_list(fields)
+    f = rt.guard.check_file(path)
+    chunks = _pack(chunk_text(rt.read(f)))
+    if not chunks:
+        raise TaskError("the file is empty.")
+    check_time(rt, "extract", sum(len(c) for c in chunks[:MAX_CHUNKS]))
+    deadline = time.monotonic() + TIME_BUDGET
+    found = {}
+    read = bad = 0
+    for part in chunks[:MAX_CHUNKS]:
+        todo = [n for n in names if n not in found]
+        if not todo or time.monotonic() > deadline:
+            break
+        read += 1
+        got = _ask_fields(rt, todo, part)
+        if got is None:
+            bad += 1
+            continue
+        found.update({n: v for n, v in got.items() if v is not None and v != ""})
+    if read and bad == read:
+        raise TaskError("the model could not produce valid JSON for those fields. Do this part yourself.")
+    out = json.dumps({n: found.get(n) for n in names}, ensure_ascii=False)
+    missing = [n for n in names if n not in found]
+    if missing or bad:
+        out += (f"\n(read {read} of {len(chunks)} parts" + (f"; not found: {', '.join(missing)}" if missing else "")
+                + (f"; {bad} could not be read" if bad else "") + ")")
+    return out
 
 
 # ---- classify
@@ -322,6 +364,7 @@ def classify(rt: Runtime, items_path, labels) -> str:
     names = _label_list(labels)
     f = rt.guard.check_file(items_path)
     items = load_items(f, rt.read(f))
+    check_time(rt, "classify", sum(len(i) + 8 for i in items))
     result = []
     for i in range(0, len(items), BATCH):
         result += _classify_batch(rt, names, items[i:i + BATCH])

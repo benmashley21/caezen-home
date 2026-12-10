@@ -24,6 +24,11 @@ def runtime(fake, root, data, models=MODELS):
     return tasks.Runtime(config, fake.client(), Guard([root]), data)
 
 
+def word(i: int) -> str:
+    """A digit-free, distinct token per number, so test lines do not collapse as repeats."""
+    return "".join(chr(97 + (i // 26 ** k) % 26) for k in range(3))
+
+
 def test_chunk_text_respects_size_and_keeps_every_line():
     text = "\n".join(f"line {i}" for i in range(1000))
     chunks = tasks.chunk_text(text, 500)
@@ -44,7 +49,7 @@ def test_summarise_small_file_is_one_call(env):
 
 def test_summarise_big_input_maps_then_reduces(env):
     root, data = env
-    (root / "big.log").write_text("\n".join(f"event {i} " + "x" * 80 for i in range(1000)))  # about 90 KB: several chunks
+    (root / "big.log").write_text("\n".join(f"event {word(i)} " + "x" * 50 for i in range(1000)))  # about 62 KB: several chunks
     seen = []
 
     def reply(system, user, json_mode):
@@ -56,7 +61,7 @@ def test_summarise_big_input_maps_then_reduces(env):
         out = tasks.summarise(rt, str(root / "big.log"))
     assert out == "combined result"
     assert len(seen) >= 4 and all(len(u) < tasks.CHUNK_CHARS + 2000 for u in seen)
-    assert rt.input_tokens == 11 * len(seen) and rt.bytes_read > 80000
+    assert rt.input_tokens == 11 * len(seen) and rt.bytes_read > 60000
 
 
 def test_summarise_too_much_text_is_refused(env, monkeypatch):

@@ -19,6 +19,8 @@ def test_server_lists_the_six_tools_and_instructions():
     assert {t.name for t in tools} == TOOLS
     assert "do the work yourself" in server.INSTRUCTIONS and "paths" in server.INSTRUCTIONS
     assert "code, design, debugging" in server.INSTRUCTIONS
+    assert "FIRST" in server.INSTRUCTIONS and "over about 10 KB" in server.INSTRUCTIONS and "local_draft" in server.INSTRUCTIONS
+    assert all(t.description.startswith("Use instead of") for t in tools if t.name != "local_status")
 
 
 def test_tools_answer_unavailable_when_off(monkeypatch):

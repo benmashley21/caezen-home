@@ -49,7 +49,7 @@ def test_summarise_small_file_is_one_call(env):
 
 def test_summarise_big_input_maps_then_reduces(env):
     root, data = env
-    (root / "big.log").write_text("\n".join(f"event {word(i)} " + "x" * 50 for i in range(1000)))  # about 62 KB: several chunks
+    (root / "big.log").write_text("\n".join(f"event {word(i)} " + "x" * 50 for i in range(600)))  # about 37 KB: several chunks
     seen = []
 
     def reply(system, user, json_mode):
@@ -61,7 +61,7 @@ def test_summarise_big_input_maps_then_reduces(env):
         out = tasks.summarise(rt, str(root / "big.log"))
     assert out == "combined result"
     assert len(seen) >= 4 and all(len(u) < tasks.CHUNK_CHARS + 2000 for u in seen)
-    assert rt.input_tokens == 11 * len(seen) and rt.bytes_read > 60000
+    assert rt.input_tokens == 11 * len(seen) and rt.bytes_read > 35000
 
 
 def test_summarise_too_much_text_is_refused(env, monkeypatch):

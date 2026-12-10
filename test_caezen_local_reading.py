@@ -9,6 +9,7 @@ import caezen_local_collapse as collapse
 import caezen_local_config as cfg
 import caezen_local_ledger as ledger
 import caezen_local_tasks as tasks
+from caezen_local_engine import EngineError
 from caezen_local_guard import Guard
 
 MODELS = (("summarise", "small"), ("extract", "small"), ("classify", "small"), ("draft", "small"), ("search", "embed"))
@@ -61,9 +62,32 @@ def noisy_log():
 def test_collapse_counts_are_exact_and_keep_first_seen_order():
     out = collapse.collapse_repeats(noisy_log()).splitlines()
     assert len(out) == 3
-    assert out[0].endswith("(×41)") and "db timeout after 100ms" in out[0]
-    assert out[1].endswith("(×17)") and "retry 0 for job" in out[1]
+    assert out[0].endswith("(×41; numbers vary)") and "db timeout after 100ms" in out[0]
+    assert out[1].endswith("(×17; numbers vary)") and "retry 0 for job" in out[1]
     assert out[2].endswith("(×6)")
+
+
+def test_collapse_keeps_status_codes_apart_with_exact_counts():
+    lines = [f"GET /api/x 200 {ms + 3}ms" for ms in range(50)] + [f"GET /api/x 500 {ms * 7}ms" for ms in range(3)] \
+        + [f"GET /api/x 404 {ms + 90}ms" for ms in range(2)]
+    out = collapse.collapse_repeats("\n".join(lines)).splitlines()
+    assert out == ["GET /api/x 200 3ms (×50; numbers vary)", "GET /api/x 500 0ms (×3; numbers vary)",
+                   "GET /api/x 404 90ms (×2; numbers vary)"]
+
+
+def test_collapse_keeps_ports_apart_and_merges_many_durations():
+    lines = ["connect to db port 5432 failed after %dms" % (10 + i) for i in range(12)]
+    lines += ["connect to db port 6379 failed after %dms" % (10 + i) for i in range(8)]
+    out = collapse.collapse_repeats("\n".join(lines)).splitlines()
+    assert out == ["connect to db port 5432 failed after 10ms (×12; numbers vary)",
+                   "connect to db port 6379 failed after 10ms (×8; numbers vary)"]
+    many = "\n".join("request took %d ms" % (i * 3 + 1) for i in range(30))
+    assert collapse.collapse_repeats(many) == "request took 1 ms (×30; numbers vary)"
+
+
+def test_collapse_handles_crlf_lines():
+    out = collapse.collapse_repeats("\r\n".join(["job 7 finished ok"] * 10))
+    assert out == "job 7 finished ok (×10)"
 
 
 def test_collapse_shows_a_single_occurrence_without_a_count():
@@ -91,8 +115,8 @@ def test_summarise_sends_the_collapsed_text(env):
     client = FakeClient(lambda user: "- summary")
     assert tasks.summarise(runtime(client, root, data), str(root / "a.log")) == "- summary"
     assert len(client.asked) == 1
-    assert "(×41)" in client.asked[0] and "(×17)" in client.asked[0] and client.asked[0].count("\n") < 8
-    assert "occurred N times" in tasks.SUMMARY_SYSTEM
+    assert "(×41;" in client.asked[0] and "(×17;" in client.asked[0] and client.asked[0].count("\n") < 8
+    assert "numbers vary" in tasks.SUMMARY_SYSTEM
 
 
 def test_classify_does_not_collapse_items(env):
@@ -195,16 +219,27 @@ def test_reading_speed_only_uses_the_latest_twenty(env):
 def test_default_speed_applies_without_history(env):
     root, data = env
     client = FakeClient()
-    with pytest.raises(tasks.Unavailable, match=r"about 6 minutes on the local model \(small\)"):  # 90 KB: 22.5k tokens at 60/s = 375 s
-        tasks.check_time(runtime(client, root, data), "summarise", 90000)
-    tasks.check_time(runtime(client, root, data), "summarise", 70000)  # 17.5k tokens at 60/s: 292 s, fits
+    with pytest.raises(tasks.Unavailable, match=r"about 8 minutes on the local model \(small\) \(speed not measured yet; a smaller job first will measure it\)"):
+        tasks.check_time(runtime(client, root, data), "summarise", 90000)  # 30k tokens at 60/s = 500 s
+    tasks.check_time(runtime(client, root, data), "summarise", 50000)  # 16.7k tokens at 60/s: 278 s, fits
 
 
-def test_estimate_uses_the_ledger_speed(env):
+def test_estimate_uses_the_ledger_speed_and_says_minute_in_the_singular(env):
     root, data = env
     client = FakeClient()
-    log_rows(data, rows=[(5000, 50000, True)])  # 100 tokens/s: 98 KB is 245 s, fits
-    tasks.check_time(runtime(client, root, data), "summarise", 98000)
+    log_rows(data, rows=[(5000, 50000, True)])  # 100 tokens/s: 80 KB is 267 s, fits
+    tasks.check_time(runtime(client, root, data), "summarise", 80000)
+    with pytest.raises(tasks.Unavailable) as err:
+        tasks.check_time(runtime(client, root, data), "summarise", 95000)  # 317 s: 5 minutes, speed was measured
+    assert "about 5 minutes" in str(err.value) and "not measured" not in str(err.value)
+
+
+def test_refusal_says_1_minute_in_the_singular(env, monkeypatch):
+    root, data = env
+    monkeypatch.setattr(tasks, "TIME_BUDGET", 20)
+    with pytest.raises(tasks.Unavailable, match=r"about 1 minute on the local model"):
+        tasks.check_time(runtime(FakeClient(), root, data), "summarise", 5400)  # 30 s
+
 
 
 def test_an_over_budget_job_is_refused_before_any_model_call(env):
@@ -217,17 +252,141 @@ def test_an_over_budget_job_is_refused_before_any_model_call(env):
     assert client.asked == []
 
 
-def test_extract_and_classify_are_also_refused_up_front(env):
+def test_classify_is_refused_up_front_and_extract_only_when_one_part_cannot_fit(env):
     root, data = env
     (root / "inv.txt").write_text(invoice(10))
     (root / "f.txt").write_text("\n".join(f"item {chr(97 + i % 26)}{chr(97 + i // 26)} " + "y" * 280 for i in range(500)))
-    client = FakeClient()
+    client = FakeClient(lambda user: json.dumps({"a": "x"}))
+    tasks.extract(runtime(client, root, data), str(root / "inv.txt"), ["a"])  # a big file is fine: it is read part by part
+    assert len(client.asked) == 1
+    client.asked.clear()
+    log_rows(data, rows=[(1000, 100000, True)])  # 10 tokens/s: 12000 chars (4000 tokens) is 400 s
     with pytest.raises(tasks.Unavailable):
         tasks.extract(runtime(client, root, data), str(root / "inv.txt"), ["a"])
-    log_rows(data, rows=[(1000, 100000, True)])  # 10 tokens/s: even a short items file is too slow
     with pytest.raises(tasks.Unavailable):
         tasks.classify(runtime(client, root, data), str(root / "f.txt"), "a, b")
     assert client.asked == []
+
+
+# ---- the loops watch the clock
+
+@pytest.fixture
+def clock(monkeypatch):
+    now = [0.0]
+    monkeypatch.setattr(tasks.time, "monotonic", lambda: now[0])
+    return now
+
+
+def test_extract_stops_when_the_time_budget_would_be_passed(env, clock):
+    root, data = env
+    (root / "inv.txt").write_text(invoice(4))
+
+    def reply(user):
+        clock[0] += 100  # every model call takes 100 s
+        return json.dumps({"a": None, "b": "found"})
+
+    client = FakeClient(reply)
+    out = tasks.extract(runtime(client, root, data), str(root / "inv.txt"), ["a", "b"])
+    total = len(tasks._pack(tasks.chunk_text(invoice(4))))
+    assert len(client.asked) == 2  # 3rd would end at 320 s with the 1.2 margin
+    lines = out.splitlines()
+    assert json.loads(lines[0]) == {"a": None, "b": "found"}
+    assert lines[1] == f"(read 2 of {total} parts; not found: a; stopped: time budget)"
+
+
+def test_extract_returns_a_partial_result_on_a_mid_loop_engine_error(env):
+    root, data = env
+    (root / "inv.txt").write_text(invoice(3))
+
+    def reply(user):
+        if len(client.asked) > 1:
+            raise EngineError("the model server went away")
+        return json.dumps({"a": 1, "b": None})
+
+    client = FakeClient(reply)
+    out = tasks.extract(runtime(client, root, data), str(root / "inv.txt"), ["a", "b"])
+    lines = out.splitlines()
+    assert json.loads(lines[0]) == {"a": 1, "b": None}
+    assert "read 1 of" in lines[1] and "not found: b" in lines[1] and "stopped: the model server went away" in lines[1]
+
+
+def test_extract_engine_error_on_the_first_part_still_raises(env):
+    root, data = env
+    (root / "inv.txt").write_text("text")
+
+    def reply(user):
+        raise EngineError("down")
+
+    with pytest.raises(EngineError):
+        tasks.extract(runtime(FakeClient(reply), root, data), str(root / "inv.txt"), ["a"])
+
+
+def test_extract_treats_placeholders_as_missing(env):
+    root, data = env
+    (root / "inv.txt").write_text(invoice(2))
+    answers = iter([{"a": "N/A", "b": " Unknown ", "c": "", "d": "not specified"}, {"a": "x", "b": "-", "c": "NONE", "d": "null"},
+                    {"b": "y", "c": "z", "d": "w"}])
+    client = FakeClient(lambda user: json.dumps(next(answers)))
+    out = tasks.extract(runtime(client, root, data), str(root / "inv.txt"), ["a", "b", "c", "d"])
+    assert json.loads(out.splitlines()[0]) == {"a": "x", "b": "y", "c": "z", "d": "w"}
+    assert 'Fields: ["b", "c", "d"]' in client.asked[2]
+
+
+def test_summarise_returns_what_it_has_when_time_runs_out(env, clock):
+    root, data = env
+    (root / "big.log").write_text("\n".join(f"event {chr(97 + i % 26)}{chr(97 + i // 26)} " + "x" * 50 for i in range(600)))
+
+    def reply(user):
+        clock[0] += 100
+        return "part summary"
+
+    client = FakeClient(reply)
+    out = tasks.summarise(runtime(client, root, data), str(root / "big.log"))
+    assert out.startswith("part summary\npart summary") and "(stopped: time budget; read 2 of " in out
+
+
+def test_summarise_with_nothing_done_still_errors(env, clock, monkeypatch):
+    root, data = env
+    (root / "a.log").write_text("x " * 100)
+    monkeypatch.setattr(tasks, "check_time", lambda *a, **k: None)
+    monkeypatch.setattr(tasks, "TIME_BUDGET", -1)
+    with pytest.raises(tasks.TaskError, match="took too long"):
+        tasks.summarise(runtime(FakeClient(), root, data), str(root / "a.log"))
+
+
+def test_classify_returns_partial_counts_when_time_runs_out(env, clock):
+    root, data = env
+    (root / "f.txt").write_text("\n".join(f"item {chr(97 + i % 26)}{chr(97 + i // 26)}" for i in range(100)))
+
+    def reply(user):
+        clock[0] += 100
+        return json.dumps({"labels": ["a"] * sum(1 for l in user.splitlines() if l[:1].isdigit())})
+
+    out = tasks.classify(runtime(FakeClient(reply), root, data), str(root / "f.txt"), "a, b")
+    assert out.splitlines()[0] == "Sorted 40 items: a=40. (sorted 40 of 100 items; stopped: time budget)"
+
+
+# ---- the ledger records the host
+
+def test_ledger_records_only_the_host_and_speed_matches_it(env):
+    _, data = env
+    ledger.record("t", "ollama", "small", 1000, 5, 10, 10000, True, data, host="desk.tail1234.ts.net")
+    ledger.record("t", "ollama", "small", 3000, 5, 10, 10000, True, data, host="laptop")
+    ledger.record("t", "ollama", "small", 2000, 5, 10, 10000, True, data)  # an old line without a host counts for any
+    row = ledger.read_lines(data)[0]
+    assert row["host"] == "desk.tail1234.ts.net"
+    assert "host" not in ledger.read_lines(data)[2]
+    assert ledger.reading_speed("ollama", "small", data, host="laptop") == 250  # median of 300 and 200
+    assert ledger.reading_speed("ollama", "small", data, host="desk.tail1234.ts.net") == 150  # median of 100 and 200
+    assert ledger.reading_speed("ollama", "small", data) == 200
+
+
+def test_call_writes_the_host_from_the_config_without_a_token_or_port(env):
+    root, data = env
+    config = cfg.LocalConfig(mode="this", engine="ollama", url="http://desk.example:11434/", models=MODELS)
+    rt = tasks.Runtime(config, FakeClient(), Guard([root]), data)
+    tasks.call("t", "summarise", lambda r: "x", make=lambda t: rt)
+    assert ledger.read_lines(data)[0]["host"] == "desk.example"
 
 
 def test_time_budget_is_five_minutes():

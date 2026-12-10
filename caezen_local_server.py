@@ -17,10 +17,12 @@ INSTRUCTIONS = """\
 A free local model. It reads files for you, so Claude does not spend tokens on them. You pass FILE PATHS; only a short
 result (about 2000 characters) comes back.
 
-Default: when a task is mainly READING a file over about 10 KB (to summarise it, count things in it, pull named fields
-out of it, or sort its lines), call the matching tool FIRST with the path, before reading the file yourself.
+Default: when a task is mainly READING a file of about 10-100 KB (to summarise it, pull named fields out of it, or sort
+its lines), call the matching tool FIRST with the path, before reading the file yourself. Larger: Grep or search first,
+then pass a narrower file. Exact counts of a pattern are better done with Grep -c.
 Then verify cheaply: spot-check the answer with a targeted Grep or a small Read of the relevant lines, not the whole
-file. If the check disagrees, or the tool says "unavailable", do the work yourself (do not retry).
+file. If the check disagrees, do the work yourself.
+"unavailable" means do the work yourself, no retry. "refused" or "error" means do not retry the same call.
 local_draft: use it for commit messages, changelog entries and PR descriptions from a diff file.
 
 Rules: pass paths, never pasted text. The local model is small, so its answer is a first pass. Never use it for
@@ -35,7 +37,7 @@ def build_server():
 
     @server.tool()
     def local_summarise(paths: list[str], focus: str = "") -> str:
-        """Use instead of reading the file when you only need the gist of a log, test output, doc or transcript over about 10 KB (counts of repeated lines are kept). Absolute paths or a glob, at most 25 files. focus says what to look for."""
+        """Use instead of reading the file when you only need the gist of a log, test output, doc or transcript of about 10-100 KB (repeated lines are shown once with a count). Absolute paths or a glob, at most 25 files. focus says what to look for."""
         return tasks.call("local_summarise", "summarise", lambda rt: tasks.summarise(rt, paths, focus))
 
     @server.tool()
@@ -50,7 +52,7 @@ def build_server():
 
     @server.tool()
     def local_draft(source: str, kind: str = "commit") -> str:
-        """Use instead of writing it yourself when you need a commit message, changelog entry or PR description from a diff. Draft a commit message, changelog entry or PR description (kind: commit, changelog or pr) from a diff file, or from a repo folder (staged changes, else unstaged)."""
+        """Use instead of writing it yourself when you need a commit message, changelog entry or PR description from a diff. kind: commit, changelog or pr. source: a diff file, or a repo folder (staged changes, else unstaged)."""
         return tasks.call("local_draft", "draft", lambda rt: draft_mod.draft(rt, source, kind))
 
     @server.tool()

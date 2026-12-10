@@ -88,14 +88,23 @@ const cases = [
     ok((await banner(page)).hidden, "hidden after Dismiss");
   } },
   { name: "update: a package changed under the running app reuses the restart banner; a quiet install shows nothing", async run({ page }) {
-    await seed(page, { update: { updated: false, from: "a", to: "a", blocked: false, reason: "", command: "", deps: { state: "restart", packages: ["sample-pkg"], message: "Installed sample-pkg; restart to use the new version", command: "" } } });
+    await seed(page, { update: { updated: false, from: "a", to: "a", blocked: false, reason: "", command: "", deps: { state: "restart", packages: ["sample-pkg"], message: "Restart Caezen Home to install sample-pkg 1.0", command: "", install_on_restart: true } } });
     await page.reload();
     await page.waitForFunction(() => !document.getElementById("updbanner").hidden);
-    same((await banner(page)).text, "Installed sample-pkg — restart to use it. Restart Later", "text with Restart and Later");
+    same((await banner(page)).text, "Restart Caezen Home to install sample-pkg 1.0. Restart Later", "text with Restart and Later");
     await page.click('#updbanner [data-upd="later"]');
     ok((await banner(page)).hidden, "hidden after Later");
     await page.evaluate(() => { window.CAEZEN_SNAPSHOT.update.deps = { state: "installed", packages: ["sample-pkg"], message: "Installed sample-pkg", command: "" }; return CZUpdate.refresh(); });
     ok((await banner(page)).hidden, "installed is quiet");
+  } },
+  { name: "update: while packages are being installed there is no Restart, and it comes back when the install ends", async run({ page }) {
+    await seed(page, { update: { updated: true, from: "a", to: "b", blocked: false, reason: "", command: "", deps: null, installing: true } });
+    await page.reload();
+    await page.waitForFunction(() => !document.getElementById("updbanner").hidden);
+    same((await banner(page)).text, "Installing new packages…", "text");
+    same(await page.$$eval('#updbanner [data-upd="restart"]', (e) => e.length), 0, "no Restart while installing");
+    await page.evaluate(() => { window.CAEZEN_SNAPSHOT.update.installing = false; return CZUpdate.refresh(); });
+    same(await page.$$eval('#updbanner [data-upd="restart"]', (e) => e.length), 1, "Restart is back");
   } },
 ];
 

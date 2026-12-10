@@ -4,15 +4,19 @@ repo's code with the venv's python.exe, would fail with ModuleNotFoundError whil
 
 `ensure` is the whole thing: check the pins, install when something is missing or differs, check again. All outside
 calls (installed versions, which, the process runner, the venv test) are injectable so tests never run pip or uv.
-It never installs outside a virtual environment, and never raises. Result:
-  {"state": ..., "packages": [names], "message": ..., "command": ...}
+It never installs outside a virtual environment, never installs over a package this process has already imported (on
+Windows its files are locked: the Restart button runs caezen_deps_restart.py after the app exits instead), takes a lock
+file so two processes never install at once, and never raises. Result:
+  {"state", "packages", "message", "command", "install_on_restart", "pins"}
   ok         everything pinned is installed
-  installed  installed or changed packages; nothing already running needs them
-  restart    installed or changed a package this process has already imported: a restart picks it up
-  failed     the install didn't work (message names the packages and the last error line); command is the one to run by hand
+  installed  installed or changed packages (none of them in use by this process)
+  restart    a package to install or change is already imported: the Restart button installs it (install_on_restart)
+  failed     the install didn't work, or the one on restart didn't; command is the one to run by hand
   manual     not running in a virtual environment, so nothing was installed; command is the one to run by hand
+  busy       another install is running (this process or another): nothing to do now
 Messages are plain words with no final stop; command is shown apart so the page can offer Copy.
 """
+import importlib
 import importlib.metadata
 import logging
 import platform
@@ -24,7 +28,9 @@ import threading
 from pathlib import Path
 from typing import NamedTuple, Optional
 
+import caezen_deps_run as run_mod
 from caezen_data import NO_WINDOW
+from caezen_deps_run import command_text, install_argv, looks_like_permission
 from caezen_local_register import server_python
 from caezen_update_git import _last_line, run_killing_tree
 
@@ -32,7 +38,10 @@ log = logging.getLogger("caezen_app")
 
 INSTALL_TIMEOUT = 10 * 60
 REQUIREMENTS = Path(__file__).resolve().with_name("requirements.txt")
-_LOCK = threading.Lock()  # one install at a time, whoever asks
+BUSY_MESSAGE = "Installing packages…"
+CLOSE_FIRST = "Close Caezen Home first, then run this"
+_LOCK = threading.Lock()  # one install at a time inside this process
+_CURRENT = {"proc": None}  # the install's process while one runs, so closing the window can kill it
 _LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?\s*(.*)$")
 _CLAUSE = re.compile(r"""^(sys_platform|platform_system)\s*(==|!=)\s*(['"])(.*?)\3$""")
 
@@ -73,10 +82,21 @@ def read_pins(path) -> list:
         m = _LINE.match(line.strip())
         if not m:
             continue
-        words = m.group(3).split()
-        exact = bool(words) and re.fullmatch(r"==[A-Za-z0-9.+!_-]+", words[0])  # a range or wildcard: presence only
-        pins.append(Pin(normalise(m.group(1)), words[0][2:] if exact else None))
+        spec = "".join(m.group(3).split())  # `mcp == 2.3.0` is the same pin as `mcp==2.3.0`
+        exact = re.fullmatch(r"==[A-Za-z0-9.+!_-]+", spec)  # a range or wildcard: presence only
+        pins.append(Pin(normalise(m.group(1)), spec[2:] if exact else None))
     return pins
+
+
+def same_version(a: str, b: str) -> bool:
+    try:
+        from packaging.version import InvalidVersion, Version
+    except ImportError:
+        return a == b
+    try:
+        return Version(a) == Version(b)
+    except InvalidVersion:
+        return a == b
 
 
 def check(path, version_of=importlib.metadata.version) -> list:
@@ -88,7 +108,7 @@ def check(path, version_of=importlib.metadata.version) -> list:
         except importlib.metadata.PackageNotFoundError:
             out.append({"name": pin.name, "pinned": pin.version, "installed": None})
             continue
-        if pin.version is not None and have != pin.version:
+        if pin.version is not None and not same_version(have, pin.version):
             out.append({"name": pin.name, "pinned": pin.version, "installed": have})
     return out
 
@@ -98,22 +118,28 @@ def venv_python() -> str:
     return str(Path.home() / ".claude" / "caezen" / "venv" / "Scripts" / "python.exe")
 
 
-def command_text(python: str) -> str:
-    """The uv command to copy, run from the app folder."""
-    return f'uv pip install --python "{python}" -r requirements.txt'
-
-
 def _run_quietly(argv, timeout=None):
-    return run_killing_tree(argv, timeout=timeout, text=True, encoding="utf-8", errors="replace", creationflags=NO_WINDOW)
+    def started(proc):
+        _CURRENT["proc"] = proc
+    try:
+        return run_killing_tree(argv, timeout=timeout, on_start=started, text=True, encoding="utf-8", errors="replace",
+                                creationflags=NO_WINDOW)
+    finally:
+        _CURRENT["proc"] = None
+
+
+def cancel_install() -> None:
+    """The window is closing: kill an install that is still running, with everything it started."""
+    proc = _CURRENT["proc"]
+    if proc is not None:
+        log.info("deps: stopping the install because the window is closing")
+        run_mod.kill_tree(proc)
 
 
 def install(python, req_path, which=shutil.which, run=_run_quietly) -> dict:
-    """{"ok", "error"}: uv when it is on the PATH (a uv venv often has no pip), else `python -m pip`. Never raises."""
-    uv = which("uv")
-    argv = ([uv, "pip", "install", "--python", str(python), "-r", str(req_path)] if uv
-            else [str(python), "-m", "pip", "install", "-r", str(req_path)])
+    """{"ok", "error"}. Never raises."""
     try:
-        done = run(argv, timeout=INSTALL_TIMEOUT)
+        done = run(install_argv(python, req_path, which), timeout=INSTALL_TIMEOUT)
     except subprocess.TimeoutExpired:
         return {"ok": False, "error": "timed out after 10 minutes"}
     except (OSError, subprocess.SubprocessError) as exc:
@@ -138,43 +164,70 @@ def _names(pins) -> str:
     return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
 
 
-def ensure(req_path=REQUIREMENTS, python=None, version_of=importlib.metadata.version, which=shutil.which, run=_run_quietly,
-           in_venv=lambda: sys.prefix != sys.base_prefix, modules=None, dists=importlib.metadata.packages_distributions) -> dict:
-    """Check, install if needed, check again. Never raises."""
-    def said(state, packages=(), message="", command=""):
-        return {"state": state, "packages": list(packages), "message": message, "command": command}
+def _pin_keys(pins) -> list:
+    return sorted(f"{p['name']}=={p['pinned'] or ''}" for p in pins)
 
+
+def ensure(req_path=REQUIREMENTS, python=None, version_of=importlib.metadata.version, which=shutil.which, run=_run_quietly,
+           in_venv=lambda: sys.prefix != sys.base_prefix, modules=None, dists=importlib.metadata.packages_distributions,
+           lock_path=None, result_path=None, alive=run_mod.pid_alive) -> dict:
+    """Check, install if needed, check again. Never raises."""
+    def said(state, todo=(), message="", command="", restart=False):
+        return {"state": state, "packages": [p["name"] for p in todo], "message": message, "command": command,
+                "install_on_restart": restart, "pins": _pin_keys(todo)}
+
+    req_path = Path(req_path).resolve()
+    py = None
     try:
+        py = server_python(python)
+        by_hand = lambda: command_text(py, req_path, which)
+        try:
+            todo = check(req_path, version_of)
+        except FileNotFoundError:  # not a checkout of the repo: nothing to keep in step
+            return said("ok")
+        if not todo:
+            run_mod.clear_result(result_path)
+            return said("ok")
+        if not in_venv():
+            log.warning("deps: %s need installing but this isn't a virtual environment", _names(todo))
+            return said("manual", todo, f"{_names(todo)} must be installed, but Caezen Home isn't running in a virtual "
+                        "environment so it left them alone; run this", command_text(venv_python(), req_path, which))
+        busy = _in_use([p["name"] for p in todo], sys.modules if modules is None else modules, dists)
+        if busy:
+            held = [p for p in todo if p["name"] in busy]
+            last = run_mod.read_result(result_path)
+            if last and last.get("ok") is False and last.get("pins") == _pin_keys(todo):  # the install on restart failed: don't loop
+                log.warning("deps: the install on restart failed before: %s", last.get("error"))
+                return said("failed", todo, f"{CLOSE_FIRST} (the install on restart failed for {_names(held)}: "
+                            f"{last.get('error') or 'no reason given'})", by_hand())
+            what = ", ".join(f"{p['name']} {p['pinned']}" if p["pinned"] else p["name"] for p in held)
+            log.info("deps: %s in use, so installing on restart", what)
+            return said("restart", todo, f"Restart Caezen Home to install {what}", restart=True)
         with _LOCK:
-            try:
-                todo = check(req_path, version_of)
-            except FileNotFoundError:  # not a checkout of the repo: nothing to keep in step
-                return said("ok")
+            todo = check(req_path, version_of)  # a thread ahead of us may have just done it
             if not todo:
                 return said("ok")
-            names = [p["name"] for p in todo]
-            if not in_venv():
-                log.warning("deps: %s need installing but this isn't a virtual environment", names)
-                return said("manual", names, f"{_names(todo)} must be installed, but Caezen Home isn't running in a virtual "
-                            "environment so it left them alone; run this in the app folder", command_text(venv_python()))
-            python = server_python(python)
-            log.info("deps: installing for %s", ", ".join(names))
-            done = install(python, req_path, which, run)
-            if not done["ok"]:
-                log.warning("deps: install failed: %s", done["error"])
-                return said("failed", names, f"Couldn't install {_names(todo)} ({done['error']}); run this in the app folder",
-                            command_text(python))
-            left = check(req_path, version_of)  # a fresh read: importlib.metadata finds what was just installed
-            if left:
-                log.warning("deps: still wrong after the install: %s", [p["name"] for p in left])
-                return said("failed", [p["name"] for p in left], f"Installed, but {_names(left)} still doesn't match "
-                            "requirements.txt; run this in the app folder", command_text(python))
-            busy = _in_use([n for n in names], sys.modules if modules is None else modules, dists)
-            if busy:
-                log.info("deps: restart needed for %s", busy)
-                return said("restart", names, f"Installed {_names(todo)}; restart to use the new version")
-            log.info("deps: installed %s", names)
-            return said("installed", names, f"Installed {_names(todo)}")
+            if not run_mod.acquire_lock(lock_path, alive):
+                log.info("deps: another install is running; skipped")
+                return said("busy", message=BUSY_MESSAGE)
+            try:
+                log.info("deps: installing %s", _names(todo))
+                done = install(py, req_path, which, run)
+                importlib.invalidate_caches()  # so the re-check sees what was just installed
+                left = [] if not done["ok"] else check(req_path, version_of)
+            finally:
+                run_mod.release_lock(lock_path)
+        if not done["ok"]:
+            log.warning("deps: install failed: %s", done["error"])
+            lead = f"{CLOSE_FIRST} (" if looks_like_permission(done["error"]) else "Run this ("
+            return said("failed", todo, f"{lead}couldn't install {_names(todo)}: {done['error']})", by_hand())
+        if left:
+            log.warning("deps: still wrong after the install: %s", _names(left))
+            return said("failed", left, f"Run this (installed, but {_names(left)} still doesn't match "
+                        "requirements.txt)", by_hand())
+        log.info("deps: installed %s", _names(todo))
+        return said("installed", todo, f"Installed {_names(todo)}")
     except Exception as exc:
         log.exception("deps: check failed")
-        return said("failed", (), f"Couldn't check the installed packages ({exc})", command_text(venv_python()))
+        cmd = command_text(py or venv_python(), req_path, which)
+        return said("failed", (), f"Run this (couldn't check the installed packages: {exc})", cmd)

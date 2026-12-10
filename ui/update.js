@@ -14,6 +14,7 @@ const CZUpdate = (() => {
   let later = null;     // the "to" version Later was pressed for
   let dismissed = null; // the can't-apply reason Dismiss was pressed for
   let painted = "";
+  let fastPoll = 0;     // the quick re-check while packages are being installed
 
   async function fetchStatus() {
     if (isApp()) return window.pywebview.api.update_status();
@@ -37,6 +38,7 @@ const CZUpdate = (() => {
   function pick() {
     if (!status) return { sig: "" };
     const deps = status.deps || null;
+    if (status.installing) return { sig: "i", kind: "i" };  // never offer Restart while packages are being installed
     if (status.updated && status.to !== later) return { sig: "u:" + String(status.to), kind: "u" };
     if (deps && deps.state === "restart" && deps.message !== later) return { sig: "r:" + deps.message, kind: "r" };
     if (status.blocked && status.reason && status.reason !== dismissed) return { sig: "b:" + status.reason, kind: "b" };
@@ -56,8 +58,9 @@ const CZUpdate = (() => {
     } else if (kind === "d") {
       const d = status.deps;
       host.innerHTML = commandBanner("data-upd-deps", `${CZ.esc(d.message)}${d.command ? ":" : "."}`, d.command);
-    } else if (kind === "r") {
-      host.innerHTML = restartBanner(status.deps.message.replace(/;.*$/, "") + " — restart to use it.");
+    } else if (kind === "i") {
+      host.innerHTML = `<div class="fmt warn" role="status">${ICON}<div class="fmt-body"><p class="fmt-head" data-upd-installing>Installing new packages…</p></div></div>`;    } else if (kind === "r") {
+      host.innerHTML = restartBanner(status.deps.message + ".");
     } else if (kind === "u") {
       host.innerHTML = restartBanner("Caezen Home was updated — restart to use the new version.");
     } else {
@@ -68,6 +71,8 @@ const CZUpdate = (() => {
   async function refresh() {
     try { status = await fetchStatus(); } catch (e) { return; }
     paint();
+    clearTimeout(fastPoll);
+    if (status && status.installing) fastPoll = setTimeout(refresh, 3000);  // Restart comes back as soon as the install ends
   }
 
   async function restart() {

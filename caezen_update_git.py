@@ -44,13 +44,15 @@ def quiet_env(read_only: bool = False) -> dict:
     return env
 
 
-def run_killing_tree(argv, timeout=None, **kw):
+def run_killing_tree(argv, timeout=None, on_start=None, **kw):
     """subprocess.run, except that on a timeout the whole process tree is killed before the pipes are read. On Windows
     git.exe is a shim whose children can keep the pipes open, and plain subprocess.run would then wait on them forever."""
     kw.pop("capture_output", None)
     kw.pop("check", None)
     kw.pop("stdin", None)  # always the null device, never the app's own handle
     proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kw)
+    if on_start:
+        on_start(proc)  # lets the caller kill the tree from another thread (the window is closing)
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:

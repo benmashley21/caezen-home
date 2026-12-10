@@ -18,6 +18,7 @@ Its outcome rides on update_status as "deps" (state installed/restart/failed/man
 import json
 import logging
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -26,7 +27,12 @@ from pathlib import Path
 
 from caezen_app_alerts import SETTINGS_FILE
 from caezen_data import APP_DIR
+from caezen_deps import cancel_install
 from caezen_deps import ensure as ensure_deps
+from caezen_deps_restart import command as deps_restart_command
+from caezen_deps_run import LOCK_FILE, RESULT_FILE
+from caezen_local_register import server_python
+from caezen_win import LOG_PATH
 from caezen_git import QUIET
 from caezen_update_git import check_for_update
 
@@ -89,6 +95,7 @@ class UpdateActions:
             self._update_blocked = ""  # why the last check couldn't apply an update ("" = nothing waiting)
             self._update_command = ""  # what the person can run to fix it, when there is one
             self._deps_result = None  # the last package install that needs the person's attention (None = nothing)
+            self._deps_installing = False  # an install is running in this process: Restart must wait
             self._update_check_lock = threading.Lock()  # one check at a time
             self._update_stop = threading.Event()
         return self._update_lock
@@ -119,10 +126,11 @@ class UpdateActions:
                     self._update_seen = (clock(), seen)
                 return {"updated": seen != self._update_start, "from": self._update_start, "to": seen,
                         "blocked": bool(self._update_blocked), "reason": self._update_blocked,
-                        "command": self._update_command, "deps": self._deps_result}
+                        "command": self._update_command, "deps": self._deps_result,
+                        "installing": self._deps_installing}
         except Exception:
             log.exception("update check failed")
-            return {"updated": False, "from": "", "to": "", "blocked": False, "reason": "", "command": "", "deps": None}
+            return {"updated": False, "from": "", "to": "", "blocked": False, "reason": "", "command": "", "deps": None, "installing": False}
 
     def _auto_update_setting(self):
         """The saved auto_update setting, read strictly from settings.json: True (also with no file yet: a fresh install),
@@ -157,6 +165,7 @@ class UpdateActions:
         self._update_stop.set()
         if self._update_check_lock.acquire(timeout=5):
             self._update_check_lock.release()
+        (getattr(self, "_deps_cancel", None) or cancel_install)()  # an install still running dies with the window
 
     def _start_deps_check(self) -> None:  # underscore: not published to the page
         """Checks the venv's packages against requirements.txt in the background. Main window only (not a variant or a smoke run)."""
@@ -180,10 +189,18 @@ class UpdateActions:
             return {"state": "skipped"}
         try:
             folder = Path(getattr(self, "_update_folder", None) or APP_DIR)
-            result = (getattr(self, "_deps_ensure", None) or ensure_deps)(folder / "requirements.txt")
+            with self._update_lock_():
+                self._deps_installing = True
+            try:
+                result = (getattr(self, "_deps_ensure", None) or ensure_deps)(folder / "requirements.txt")
+            finally:
+                with self._update_lock_():
+                    self._deps_installing = False
             log.info("deps: %s %s", result["state"], result.get("packages") or "")
             with self._update_lock_():
-                if result["state"] in ("installed", "restart", "failed", "manual"):
+                if result["state"] == "busy":
+                    pass  # another install is running; nothing to change
+                elif result["state"] in ("installed", "restart", "failed", "manual"):
                     self._deps_result = result
                 elif not self._deps_result or self._deps_result["state"] != "restart":  # a restart stays owed until it happens
                     self._deps_result = None
@@ -246,6 +263,15 @@ class UpdateActions:
             text = f"An update is waiting, but it can't be applied automatically: {r['reason']}" + (f": {r['command']}" if r["command"] else ".")
         return {"ok": r["state"] not in ("failed", "skipped"), "state": r["state"], "message": text}
 
+    def _deps_restart_command(self, deps: dict) -> list:
+        """The command line of the helper that installs the packages once this process has exited, then relaunches."""
+        folder = Path(getattr(self, "_update_folder", None) or APP_DIR)
+        return deps_restart_command({
+            "pid": os.getpid(), "cwd": os.getcwd(), "argv": [sys.executable, *sys.argv], "timeout": WAIT_SECONDS,
+            "python": server_python(), "req": str((folder / "requirements.txt").resolve()), "which": shutil.which("uv") or "",
+            "lock": str(LOCK_FILE), "result": str(RESULT_FILE), "log": str(LOG_PATH), "pins": deps.get("pins", []),
+        })
+
     def restart_app(self) -> dict:
         """Starts a detached helper that relaunches this command line once this process has exited, then closes the
         window so the usual shutdown runs. Does nothing in a smoke run or when the window can't be closed."""
@@ -257,9 +283,18 @@ class UpdateActions:
         # window.destroy skips the closing guard, so check it here: a project move can't stop half-way.
         if getattr(self, "move_in_flight", lambda: False)():
             return {"ok": False, "message": "A project move is running. Restart once it has finished."}
+        with self._update_lock_():
+            installing, deps = self._deps_installing, self._deps_result
+        if installing:
+            return {"ok": False, "message": "Packages are being installed. Restart once that has finished."}
         try:
             popen = getattr(self, "_update_popen", None) or subprocess.Popen
-            popen(helper_command(os.getpid(), os.getcwd(), [sys.executable, *sys.argv]),
+            if deps and deps.get("install_on_restart"):  # a package the app has loaded must change: installed after we exit
+                cmd = self._deps_restart_command(deps)
+                log.info("restarting Caezen Home to install %s", deps.get("packages"))
+            else:
+                cmd = helper_command(os.getpid(), os.getcwd(), [sys.executable, *sys.argv])
+            popen(cmd,
                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except OSError as exc:

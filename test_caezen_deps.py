@@ -189,7 +189,7 @@ def test_a_failed_install_on_restart_shows_failed_instead_of_looping(tmp_path):
     shared.write_result(False, "Access is denied", ["pywin32==312"], tmp_path / "result.json")
     r = w.ensure(p, **kw)
     assert r["state"] == "failed" and r["install_on_restart"] is False
-    assert r["message"].startswith("Close Caezen Home first, then run this (the install on restart failed for pywin32: Access is denied")
+    assert r["message"].startswith(d.CLOSE_FIRST + " (the install on restart failed for pywin32: Access is denied")
     assert r["command"] == f'uv pip install --python "{PY}" -r "{abs_req(p)}"'
     # a different set of pins is a new situation: restart is offered again
     shared.write_result(False, "x", ["pywin32==311"], tmp_path / "result.json")
@@ -207,13 +207,13 @@ def test_ensure_failure_names_the_packages_and_carries_a_self_contained_command(
     assert r["message"] == "Run this (couldn't install mcp and winotify: ERROR: boom)"
     assert r["command"] == f'uv pip install --python "{PY}" -r "{abs_req(p)}"'
     assert not r["message"].endswith(".")
-    assert w.ensure(p, which=lambda n: None)["command"] == f'"{PY}" -m pip install -r "{abs_req(p)}"'  # no uv: pip form
+    assert w.ensure(p, which=lambda n: None)["command"] == f'& "{PY}" -m pip install -r "{abs_req(p)}"'  # no uv: pip form, with the call operator PowerShell needs
 
 
 def test_a_permission_error_says_to_close_the_app_first(tmp_path):
     for err in ("ERROR: Access is denied: 'x.pyd'", "error: failed (os error 5)", "PermissionError: [WinError 5]"):
         r = World({}, ok=False, err=err).ensure(req(tmp_path, "mcp==2.3.0\n"))
-        assert r["message"].startswith("Close Caezen Home first, then run this (couldn't install mcp"), err
+        assert r["message"].startswith(d.CLOSE_FIRST + " (couldn't install mcp"), err
 
 
 def test_ensure_failure_when_still_wrong_after_a_successful_install(tmp_path):
@@ -288,17 +288,50 @@ def test_a_lock_file_held_by_a_live_process_skips_quietly(tmp_path):
     assert (tmp_path / "deps.lock").read_text(encoding="utf-8") == "4242"  # not ours: left alone
 
 
-def test_cancel_install_kills_the_process_that_is_running(monkeypatch):
+class FakeProc:
+    def __init__(self, finishes_after=None):
+        self.polls, self.finishes_after = 0, finishes_after
+
+    def poll(self):
+        self.polls += 1
+        return 0 if self.finishes_after is not None and self.polls > self.finishes_after else None
+
+
+def test_closing_gives_a_running_install_a_grace_period_then_kills_it(monkeypatch):
     killed = []
     monkeypatch.setattr(d.run_mod, "kill_tree", killed.append)
     d.cancel_install()
     assert killed == []  # nothing running
-    d._CURRENT["proc"] = "fake-proc"
+    ticks = iter(range(1000))
+    stuck = FakeProc()
+    d._CURRENT["proc"] = stuck
     try:
-        d.cancel_install()
+        d.cancel_install(grace=15, sleep=lambda s: None, clock=lambda: next(ticks))
     finally:
         d._CURRENT["proc"] = None
-    assert killed == ["fake-proc"]
+    assert killed == [stuck] and stuck.polls > 10  # waited, then killed
+
+
+def test_an_install_that_finishes_within_the_grace_period_is_not_killed(monkeypatch):
+    killed = []
+    monkeypatch.setattr(d.run_mod, "kill_tree", killed.append)
+    ticks = iter(range(1000))
+    d._CURRENT["proc"] = FakeProc(finishes_after=3)
+    try:
+        d.cancel_install(grace=15, sleep=lambda s: None, clock=lambda: next(ticks))
+    finally:
+        d._CURRENT["proc"] = None
+    assert killed == []
+
+
+def test_a_restart_install_that_worked_but_did_not_stick_shows_failed_not_restart_again(tmp_path):
+    w = World({"pywin32": "311"})
+    p = req(tmp_path, "pywin32==312\n")
+    kw = dict(modules={"pythoncom"}, dists=lambda: {"pythoncom": ["pywin32"]})
+    shared.write_result(True, "", ["pywin32==312"], tmp_path / "result.json")
+    r = w.ensure(p, **kw)
+    assert r["state"] == "failed" and r["install_on_restart"] is False
+    assert r["message"] == "Run this (installed, but pywin32 still doesn't match requirements.txt)"
 
 
 def test_the_default_runner_exposes_the_process_while_it_runs(monkeypatch):
@@ -359,3 +392,28 @@ def test_pid_alive_knows_this_process_and_not_a_dead_one():
     proc = subprocess.Popen([sys.executable, "-c", "pass"])
     proc.wait()
     assert shared.pid_alive(proc.pid) is False
+
+
+def test_a_taken_over_lock_must_still_be_ours_when_read_back(tmp_path, monkeypatch):
+    lock = tmp_path / "deps.lock"
+    lock.write_text("1", encoding="utf-8")
+    real_read = type(lock).read_text
+    calls = {"n": 0}
+
+    def racing(self, *a, **k):  # another process took the lock between our create and the read-back
+        calls["n"] += 1
+        return "999" if calls["n"] == 2 else real_read(self, *a, **k)
+    monkeypatch.setattr(type(lock), "read_text", racing)
+    assert shared.acquire_lock(lock, alive=lambda p: False, pid=5) is False
+
+
+def test_a_lock_older_than_any_install_is_stale_even_if_its_pid_is_alive(tmp_path):
+    import os
+    import time
+    lock = tmp_path / "deps.lock"
+    lock.write_text("111", encoding="utf-8")
+    assert shared.acquire_lock(lock, alive=lambda p: True, pid=5) is False  # fresh and alive
+    old = time.time() - shared.STALE_SECONDS - 60
+    os.utime(lock, (old, old))
+    assert shared.acquire_lock(lock, alive=lambda p: True, pid=5) is True  # a reused PID: taken over
+    assert lock.read_text(encoding="utf-8") == "5"

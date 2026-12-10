@@ -59,7 +59,8 @@ const CZUpdate = (() => {
       const d = status.deps;
       host.innerHTML = commandBanner("data-upd-deps", `${CZ.esc(d.message)}${d.command ? ":" : "."}`, d.command);
     } else if (kind === "i") {
-      host.innerHTML = `<div class="fmt warn" role="status">${ICON}<div class="fmt-body"><p class="fmt-head" data-upd-installing>Installing new packages…</p></div></div>`;    } else if (kind === "r") {
+      host.innerHTML = `<div class="fmt warn" role="status">${ICON}<div class="fmt-body"><p class="fmt-head" data-upd-installing>Installing new packages…</p></div></div>`;
+    } else if (kind === "r") {
       host.innerHTML = restartBanner(status.deps.message + ".");
     } else if (kind === "u") {
       host.innerHTML = restartBanner("Caezen Home was updated — restart to use the new version.");

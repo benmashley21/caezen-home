@@ -25,6 +25,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import NamedTuple, Optional
 
@@ -37,9 +38,10 @@ from caezen_update_git import _last_line, run_killing_tree
 log = logging.getLogger("caezen_app")
 
 INSTALL_TIMEOUT = 10 * 60
+GRACE_SECONDS = 15  # a closing window lets a running install finish this long before killing it
 REQUIREMENTS = Path(__file__).resolve().with_name("requirements.txt")
 BUSY_MESSAGE = "Installing packages…"
-CLOSE_FIRST = "Close Caezen Home first, then run this"
+CLOSE_FIRST = "Close Caezen Home (and Claude Code chats, which can hold the local AI's files) first, then run this"
 _LOCK = threading.Lock()  # one install at a time inside this process
 _CURRENT = {"proc": None}  # the install's process while one runs, so closing the window can kill it
 _LINE = re.compile(r"^([A-Za-z0-9][A-Za-z0-9._-]*)\s*(\[[^\]]*\])?\s*(.*)$")
@@ -128,12 +130,20 @@ def _run_quietly(argv, timeout=None):
         _CURRENT["proc"] = None
 
 
-def cancel_install() -> None:
-    """The window is closing: kill an install that is still running, with everything it started."""
+def cancel_install(grace=GRACE_SECONDS, sleep=time.sleep, clock=time.monotonic) -> None:
+    """The window is closing: give an install that is still running a short time to finish, then kill it with everything it
+    started. Whatever it leaves half-done is repaired by the check at the next start-up."""
     proc = _CURRENT["proc"]
-    if proc is not None:
-        log.info("deps: stopping the install because the window is closing")
+    if proc is None:
+        return
+    end = clock() + grace
+    while proc.poll() is None and clock() < end:
+        sleep(0.25)
+    if proc.poll() is None:
+        log.info("deps: the install was still running %s s after the window closed; stopped it", grace)
         run_mod.kill_tree(proc)
+    else:
+        log.info("deps: the install finished while the window was closing")
 
 
 def install(python, req_path, which=shutil.which, run=_run_quietly) -> dict:
@@ -196,6 +206,9 @@ def ensure(req_path=REQUIREMENTS, python=None, version_of=importlib.metadata.ver
         if busy:
             held = [p for p in todo if p["name"] in busy]
             last = run_mod.read_result(result_path)
+            if last and last.get("ok") is True and last.get("pins") == _pin_keys(todo):  # it said yes and nothing changed: don't loop
+                log.warning("deps: the install on restart worked but the packages still don't match")
+                return said("failed", todo, f"Run this (installed, but {_names(held)} still doesn't match requirements.txt)", by_hand())
             if last and last.get("ok") is False and last.get("pins") == _pin_keys(todo):  # the install on restart failed: don't loop
                 log.warning("deps: the install on restart failed before: %s", last.get("error"))
                 return said("failed", todo, f"{CLOSE_FIRST} (the install on restart failed for {_names(held)}: "

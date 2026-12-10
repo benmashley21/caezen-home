@@ -12,6 +12,7 @@ from caezen_data import DATA_DIR
 LOCK_FILE = DATA_DIR / "deps.lock"
 RESULT_FILE = DATA_DIR / "deps-install.json"
 STILL_ACTIVE = 259
+STALE_SECONDS = 12 * 60  # an install is limited to 10 minutes: an older lock is dead, whatever its PID says (PIDs get reused)
 
 
 def install_argv(python, req_path, which) -> list:
@@ -26,7 +27,7 @@ def command_text(python, req_path, which) -> str:
     """The same install as one line to copy, run from anywhere: every path absolute and quoted."""
     if which("uv"):
         return f'uv pip install --python "{python}" -r "{req_path}"'
-    return f'"{python}" -m pip install -r "{req_path}"'
+    return f'& "{python}" -m pip install -r "{req_path}"'  # PowerShell needs the call operator before a quoted program
 
 
 def looks_like_permission(error: str) -> bool:
@@ -57,10 +58,19 @@ def pid_alive(pid: int) -> bool:
     return True
 
 
+def _too_old(path: Path) -> bool:
+    try:
+        return time.time() - path.stat().st_mtime > STALE_SECONDS
+    except OSError:
+        return False
+
+
 def acquire_lock(path=None, alive=pid_alive, pid=None) -> bool:
     """Creates the lock file (O_EXCL) holding our PID. False when another live process holds it. A lock whose PID is
-    dead is stale: it is removed and taken over."""
+    dead, or that is older than any install can run, is stale: it is removed and taken over. After taking it the file is
+    read back, so that two processes taking over the same stale lock can't both go ahead."""
     path = Path(path or LOCK_FILE)
+    me = pid or os.getpid()
     for _ in range(2):
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
@@ -69,7 +79,7 @@ def acquire_lock(path=None, alive=pid_alive, pid=None) -> bool:
                 holder = int(path.read_text(encoding="utf-8").strip() or 0)
             except (OSError, ValueError):
                 holder = 0
-            if holder and alive(holder):
+            if holder and alive(holder) and not _too_old(path):
                 return False
             try:
                 path.unlink()
@@ -79,8 +89,11 @@ def acquire_lock(path=None, alive=pid_alive, pid=None) -> bool:
         except OSError:
             return False
         with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(str(pid or os.getpid()))
-        return True
+            f.write(str(me))
+        try:
+            return int(path.read_text(encoding="utf-8").strip() or 0) == me
+        except (OSError, ValueError):
+            return False
     return False
 
 

@@ -10,6 +10,10 @@ Automatic update: a daemon thread fetches main from GitHub a minute after start-
 (caezen_update_git.check_for_update) and fast-forwards the folder when that is safe. A pull changes HEAD, so the banner
 above takes over; when an update can't be applied, update_status carries blocked/reason for a second banner. Never
 restarts by itself. Off with the auto_update setting; never in a smoke run or a --variant window.
+
+Packages: the pull only changes code, so right after a successful fast-forward, and once at start-up (main window only),
+the same background work runs caezen_deps.ensure, which installs new or changed pins from requirements.txt into the venv.
+Its outcome rides on update_status as "deps" (state installed/restart/failed/manual, packages, message, command).
 """
 import json
 import logging
@@ -22,6 +26,7 @@ from pathlib import Path
 
 from caezen_app_alerts import SETTINGS_FILE
 from caezen_data import APP_DIR
+from caezen_deps import ensure as ensure_deps
 from caezen_git import QUIET
 from caezen_update_git import check_for_update
 
@@ -83,6 +88,7 @@ class UpdateActions:
             self._update_seen = (0.0, "")
             self._update_blocked = ""  # why the last check couldn't apply an update ("" = nothing waiting)
             self._update_command = ""  # what the person can run to fix it, when there is one
+            self._deps_result = None  # the last package install that needs the person's attention (None = nothing)
             self._update_check_lock = threading.Lock()  # one check at a time
             self._update_stop = threading.Event()
         return self._update_lock
@@ -113,10 +119,10 @@ class UpdateActions:
                     self._update_seen = (clock(), seen)
                 return {"updated": seen != self._update_start, "from": self._update_start, "to": seen,
                         "blocked": bool(self._update_blocked), "reason": self._update_blocked,
-                        "command": self._update_command}
+                        "command": self._update_command, "deps": self._deps_result}
         except Exception:
             log.exception("update check failed")
-            return {"updated": False, "from": "", "to": "", "blocked": False, "reason": "", "command": ""}
+            return {"updated": False, "from": "", "to": "", "blocked": False, "reason": "", "command": "", "deps": None}
 
     def _auto_update_setting(self):
         """The saved auto_update setting, read strictly from settings.json: True (also with no file yet: a fresh install),
@@ -151,6 +157,40 @@ class UpdateActions:
         self._update_stop.set()
         if self._update_check_lock.acquire(timeout=5):
             self._update_check_lock.release()
+
+    def _start_deps_check(self) -> None:  # underscore: not published to the page
+        """Checks the venv's packages against requirements.txt in the background. Main window only (not a variant or a smoke run)."""
+        if getattr(self, "_variant", ""):
+            return
+        self._update_lock_()
+        threading.Thread(target=self._run_deps, name="caezen-deps", daemon=True).start()
+
+    def _deps_after_update(self, manual: bool) -> None:
+        """A fast-forward may have changed requirements.txt, and the MCP server runs the new code now, so install now. The
+        background check is already on its own thread; the Settings button's call gets one so it answers at once."""
+        if manual:
+            self._deps_thread = threading.Thread(target=self._run_deps, name="caezen-deps", daemon=True)
+            self._deps_thread.start()
+        else:
+            self._run_deps()
+
+    def _run_deps(self) -> dict:
+        """caezen_deps.ensure for this app folder, then keeps its outcome for update_status. Never raises."""
+        if getattr(self, "_variant", ""):
+            return {"state": "skipped"}
+        try:
+            folder = Path(getattr(self, "_update_folder", None) or APP_DIR)
+            result = (getattr(self, "_deps_ensure", None) or ensure_deps)(folder / "requirements.txt")
+            log.info("deps: %s %s", result["state"], result.get("packages") or "")
+            with self._update_lock_():
+                if result["state"] in ("installed", "restart", "failed", "manual"):
+                    self._deps_result = result
+                elif not self._deps_result or self._deps_result["state"] != "restart":  # a restart stays owed until it happens
+                    self._deps_result = None
+            return result
+        except Exception:
+            log.exception("deps: check crashed")
+            return {"state": "failed"}
 
     def _auto_update_loop(self) -> None:
         wait = getattr(self, "_update_first", FIRST_CHECK_SECONDS)
@@ -191,6 +231,8 @@ class UpdateActions:
                     self._update_command = result.get("command", "") if shown else ""
                 if state == "updated":
                     self._update_seen = (0.0, "")  # HEAD moved: let update_status see it now, not in 30 s
+            if state == "updated":
+                self._deps_after_update(manual)
             return said(state, message, message if state == "blocked" else "", result.get("command", ""))
         except Exception as exc:
             log.exception("automatic update check failed")

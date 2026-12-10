@@ -29,6 +29,13 @@ def _rmtree(path) -> None:
 
 
 @pytest.fixture(autouse=True)
+def _no_real_package_installs(monkeypatch):
+    """A test that makes the updater report "updated" must never run the real pip or uv; deps tests inject their own."""
+    import caezen_app_update
+    monkeypatch.setattr(caezen_app_update, "ensure_deps", lambda *a, **k: {"state": "ok", "packages": [], "message": "", "command": ""})
+
+
+@pytest.fixture(autouse=True)
 def _no_memory_apps_override(monkeypatch):
     """CAEZEN_HOME_MEMORY_APPS_DIR may be set on the machine running the tests; tests that need it set it themselves."""
     monkeypatch.delenv("CAEZEN_HOME_MEMORY_APPS_DIR", raising=False)

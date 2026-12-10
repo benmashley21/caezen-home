@@ -75,6 +75,13 @@ Pull the latest code:
 A running app notices the new code and shows a banner with a **Restart** button. You can also close the window and
 start it again.
 
+The app also installs new or changed packages from `requirements.txt` into its virtual environment by itself: at
+start-up, and right after an automatic update pulls new code. If a package it needs was already loaded, the banner asks
+for a restart. You only need to run the command by hand when the banner says it couldn't (it shows the command with a
+**Copy** button), or when the app isn't running from a virtual environment (it never installs outside one):
+
+    uv pip install --python "$env:USERPROFILE\.claude\caezen\venv\Scripts\python.exe" -r requirements.txt
+
 ## Privacy
 
 Caezen Home works on your computer. It reads:

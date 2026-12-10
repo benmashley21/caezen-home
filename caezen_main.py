@@ -89,6 +89,7 @@ def main(argv: list = None) -> int:
     api._start_update_watch()  # the code version this window runs, for the "was updated" banner
     api._start_local_share()  # the Local AI sharing gatekeeper, if it is switched on (the main window only)
     api._start_auto_update()  # fetches main from GitHub every 15 min and fast-forwards when safe (not in a smoke run)
+    api._start_deps_check()  # installs new or changed requirements.txt pins in the background (the main window only)
     api.warm_version()  # git describe for the Settings page, off the UI thread
     api._start_alerts(_no_toast if variant.is_variant else ToastNotifier(ICON_PATH).show,  # 30 s job poll, usage toasts
                       badge=_no_badge if variant.is_variant else set_badge)  # the taskbar dot while a chat needs you

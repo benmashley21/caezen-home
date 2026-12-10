@@ -243,8 +243,10 @@ def test_gathering_moves_a_repository_with_its_worktree_and_leaves_the_tree_as_i
     assert result["ok"], result["message"]
     new = apps / "Parent" / "Alpha"
     assert new.is_dir() and not repo.exists()
-    listed = _git(new, "worktree", "list", "--porcelain").stdout.replace("/", "\\").lower()
-    assert str(new / ".claude" / "worktrees" / "x").lower() in listed
+    porcelain = _git(new, "worktree", "list", "--porcelain").stdout.splitlines()
+    # realpath gives the long form on both sides: a temp folder can be named in 8.3 form (RUNNER~1) but git prints it long
+    listed = {os.path.normcase(os.path.realpath(line[len("worktree "):])) for line in porcelain if line.startswith("worktree ")}
+    assert os.path.normcase(os.path.realpath(new / ".claude" / "worktrees" / "x")) in listed
     after = json.loads(roots.projects_file.read_text(encoding="utf-8"))
     assert [r["key"] for r in after] == ["o", "p", "a", "b"]  # the order is untouched
     byk = {r["key"]: r for r in after}

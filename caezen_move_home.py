@@ -18,13 +18,14 @@ def path_of(row: dict) -> str:
     return clean(row.get("path") or "")
 
 
-def in_git_repo(folder: str, stop_above: str = None) -> bool:
+def in_git_repo(folder: str, stop_above: str = None, floor: str = None) -> bool:
     """True when folder holds a .git (a directory, or the file of a linked worktree) or sits inside a folder that does.
-    The walk ends before stop_above, so a folder that is being moved is judged by what moves with it."""
-    stop = norm_key(stop_above) if stop_above else None
+    The walk ends before stop_above, so a folder that is being moved is judged by what moves with it, and at floor
+    (the Projects folder): nothing at or above it makes a folder count as in a repository."""
+    stops = {norm_key(x) for x in (stop_above, floor) if x}
     cur = clean(folder)
     while cur:
-        if stop and norm_key(cur) == stop:
+        if norm_key(cur) in stops:
             return False
         if os.path.lexists(long_path(ntpath.join(cur, ".git"))):
             return True
@@ -45,6 +46,7 @@ class Placement:
         self.paths = {}    # key -> the folder it will have, for each project that moves or is carried along
         self.origin = {}   # key -> (its folder now, the folder above which it is no longer judged), for those same projects
         self.repo = repo
+        self.missing = set()  # keys whose folder is gone: skipped as a home
         self._memo = {}
 
     def folder(self, key: str) -> str:
@@ -53,7 +55,7 @@ class Placement:
     def in_repo(self, key: str) -> bool:
         now, stop = self.origin.get(key) or (path_of(self.byk[key]), None)
         if (now, stop) not in self._memo:
-            self._memo[(now, stop)] = self.repo(now, stop)
+            self._memo[(now, stop)] = self.repo(now, stop, self.apps)
         return self._memo[(now, stop)]
 
     def home(self, key: str) -> str:
@@ -61,7 +63,7 @@ class Placement:
         seen = set()
         while key and key in self.byk and key not in seen:
             seen.add(key)
-            if self.folder(key) and not self.in_repo(key):
+            if self.folder(key) and key not in self.missing and not self.in_repo(key):
                 return self.folder(key)
             key = self.parents.get(key, "")
         return self.apps
@@ -72,11 +74,21 @@ class Placement:
         self.origin[key] = (old, ntpath.dirname(clean(moved_root)))
 
 
-def place_children(plan, pl: Placement, start: str, moved: list) -> None:
-    """Moves every descendant of start whose folder is not inside its home folder to home\\<its folder name>.
+def _in_place(pl: Placement, fd: str, home: str) -> bool:
+    """fd is at home, or under it with no Git working tree between them (a folder inside a repository is out of place)."""
+    if not same_or_under(fd, home):
+        return False
+    if norm_key(fd) == norm_key(home):
+        return True
+    return not pl.repo(ntpath.dirname(clean(fd)), home, pl.apps)
+
+
+def place_children(plan, pl: Placement, start: str, moved: list, skip_missing: bool = False) -> None:
+    """Moves every descendant of start that is not in place to home\\<its folder name>.
 
     moved holds (old, new) for folders already moving; a descendant inside one moves with it. plan gets renames and
-    updates. A group with no folder has nothing to move and is walked through."""
+    updates. A group with no folder has nothing to move and is walked through. With skip_missing, a folder that is not
+    on disk is left alone with a warning (plan.warnings) instead of being planned."""
     kids_of = children_of(pl.parents)
     queue = [start]
     while queue:
@@ -93,8 +105,14 @@ def place_children(plan, pl: Placement, start: str, moved: list) -> None:
                 pl.carry(child, fd, new, ride[0])
                 plan.updates.append((child, fd, new))
                 continue
+            gone = skip_missing and not os.path.isdir(long_path(fd))
+            if gone:
+                pl.missing.add(child)
             home = pl.home(current)
-            if same_or_under(fd, home):
+            if _in_place(pl, fd, home):
+                continue
+            if gone:
+                plan.warnings.append(f"{pl.byk[child].get('name') or child}'s folder is missing, so it was left alone.")
                 continue
             new = ntpath.join(home, ntpath.basename(fd))
             moved.append((fd, new))
@@ -103,9 +121,21 @@ def place_children(plan, pl: Placement, start: str, moved: list) -> None:
             plan.updates.append((child, fd, new))
 
 
+def add_riders(plan, byk: dict) -> None:
+    """Every project not yet in plan.updates whose folder is under a folder that is renamed gets its new path too."""
+    moving = {key for key, _, _ in plan.updates}
+    for key, row in byk.items():
+        fd = path_of(row)
+        if key in moving or not fd:
+            continue
+        hit = next(((o, n) for o, n in plan.renames if same_or_under(fd, o)), None)
+        if hit:
+            plan.updates.append((key, fd, clean(hit[1]) + suffix_under(fd, hit[0])))
+
+
 class _Found:
     def __init__(self):
-        self.renames, self.updates = [], []
+        self.renames, self.updates, self.warnings = [], [], []
 
 
 def placement_facts(projects: list, apps_root) -> dict:
@@ -117,16 +147,16 @@ def placement_facts(projects: list, apps_root) -> dict:
         byk[row["key"]] = row
     seen = {}
 
-    def repo(folder, stop):
+    def repo(folder, stop, floor):
         if (folder, stop) not in seen:
-            seen[(folder, stop)] = in_git_repo(folder, stop)
+            seen[(folder, stop)] = in_git_repo(folder, stop, floor)
         return seen[(folder, stop)]
 
     facts = {}
     for key in byk:
         pl = Placement(byk, apps_root, repo)
         found = _Found()
-        place_children(found, pl, key, [])
+        place_children(found, pl, key, [], skip_missing=True)
         facts[key] = {"child_home": pl.home(key), "gather_count": len(found.renames)}
     return facts
 

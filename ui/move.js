@@ -37,6 +37,10 @@
 
   function showPlan(plan) {
     if (current) current.plan = plan;
+    if (current && current.parent === null && (plan.targets || []).length) {  // say where the folders will go
+      const name = nameOf(current.key);
+      $("mv-intro").textContent = `Move the folders of ${name}'s sub-projects into ${plan.targets.join(", ")}. ${name} stays where it is. Nothing changes until you press Move.`;
+    }
     const stoppable = plan.stoppable || [];
     const offer = stoppable.length > 0 && !!plan.stop_only;
     const stop = offer && stopping();
@@ -134,7 +138,7 @@
 
   function interruptedText(m) {
     const steps = (m.steps || []).map((s) => s.detail).filter(Boolean);
-    return `Caezen Home stopped part-way through moving ${nameOf(m.key)}, and nothing was put back automatically. ` +
+    return `Caezen Home stopped part-way through ${m.gather ? "gathering the sub-project folders of" : "moving"} ${nameOf(m.key)}, and nothing was put back automatically. ` +
       `Your originals are in ${m.folder}. Open manifest.json there: it lists each step in order` +
       (steps.length ? ` (${steps.join("; ")})` : "") +
       `. Check the folders it names, move any that were moved back by hand, then press Dismiss.`;

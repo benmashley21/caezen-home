@@ -8,6 +8,7 @@ profiles and last projects.json. Each step adds an undo; a failure runs the undo
 import copy
 import json
 import logging
+import ntpath
 import os
 import shutil
 from pathlib import Path
@@ -43,9 +44,9 @@ class MoveStuck(RuntimeError):
 class Journal:
     """The backup folder for one move: copies of what will change, a manifest of every step, and a final move log."""
 
-    def __init__(self, folder: Path, key: str, new_parent: str):
+    def __init__(self, folder: Path, key: str, new_parent: str, gather: bool = False):
         self.folder = Path(folder)
-        self.record = {"key": key, "new_parent": new_parent, "status": RUNNING, "backups": [], "steps": []}
+        self.record = {"key": key, "new_parent": new_parent, "gather": gather, "status": RUNNING, "backups": [], "steps": []}
 
     def start(self) -> None:
         self.folder.mkdir(parents=True, exist_ok=False)
@@ -93,8 +94,22 @@ def _result(ok: bool, message: str, backup: str = "", warnings=(), steps=()) -> 
 
 def _plan_result(plan) -> dict:
     stop_only = bool(plan.stoppable) and all(b in plan.running_blockers for b in plan.blockers)
-    return {"ok": not plan.blockers, "steps": plan.steps, "warnings": plan.warnings, "blockers": plan.blockers,
-            "stoppable": plan.stoppable, "stop_only": stop_only}
+    result = {"ok": not plan.blockers, "steps": plan.steps, "warnings": plan.warnings, "blockers": plan.blockers,
+              "stoppable": plan.stoppable, "stop_only": stop_only}
+    if plan.gather:
+        result["targets"] = _targets(plan)
+    return result
+
+
+def _targets(plan) -> list:
+    """The folders a gather moves things into, for the dialog and the message. Empty for a move."""
+    if not plan.gather:
+        return []
+    found = []
+    for _, new in plan.renames:
+        if ntpath.dirname(new) not in found:
+            found.append(ntpath.dirname(new))
+    return found
 
 
 def plan_move(key: str, new_parent: str, roots: MoveRoots = None, rows: list = None) -> dict:
@@ -125,7 +140,7 @@ def apply_gather(key: str, roots: MoveRoots) -> dict:
     rows = load_rows(roots.projects_file)
     plan = build_gather_plan(rows, key, roots)
     name = next(r.get("name", key) for r in rows if r["key"] == key)
-    return _apply(plan, rows, roots, key, plan.new_parent, f"Moved the sub-project folders of {name} inside it")
+    return _apply(plan, rows, roots, key, plan.new_parent, f"Moved the sub-project folders of {name} into {', '.join(_targets(plan))}")
 
 
 def _apply(plan, rows: list, roots: MoveRoots, key: str, new_parent: str, message: str) -> dict:
@@ -135,7 +150,8 @@ def _apply(plan, rows: list, roots: MoveRoots, key: str, new_parent: str, messag
         return _result(True, ALREADY_THERE, warnings=plan.warnings)
 
     stamp = roots.clock().strftime("%Y%m%d-%H%M%S")
-    journal = Journal(_free_folder(Path(roots.backup_root), f"{stamp}-move-{key}"), key, new_parent)
+    journal = Journal(_free_folder(Path(roots.backup_root), f"{stamp}-{'gather' if plan.gather else 'move'}-{key}"),
+                      key, new_parent, plan.gather)
     undo = Undo()
     warnings = list(plan.warnings)
     try:
@@ -176,7 +192,7 @@ def interrupted_moves(backup_root) -> list:
         if isinstance(record, dict) and record.get("status") == RUNNING:
             steps = [s for s in record.get("steps", []) if isinstance(s, dict)]
             found.append({"folder": str(folder), "key": str(record.get("key") or ""),
-                          "new_parent": str(record.get("new_parent") or ""), "steps": steps})
+                          "new_parent": str(record.get("new_parent") or ""), "gather": bool(record.get("gather")), "steps": steps})
     return found
 
 

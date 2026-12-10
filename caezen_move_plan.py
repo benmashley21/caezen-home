@@ -13,7 +13,7 @@ import caezen_move_git as gitfix
 import caezen_move_history as history
 from caezen_chats import safe_id
 from caezen_data import Job
-from caezen_move_home import Placement, place_children
+from caezen_move_home import Placement, add_riders, place_children
 from caezen_move_paths import clean, long_path, norm_key, same_or_under
 from caezen_projects import ProjectError, clean_folder_name
 from caezen_sync_scope import SHARE_FIRST, sharing_changes
@@ -109,6 +109,11 @@ def _folder_moves(plan: Plan, rows: list, byk: dict, roots) -> None:
         moved.append((old, anchor))
     if old:  # a group has no folder of its own, so there is nothing to carry or gather yet
         place_children(plan, pl, plan.key, moved)
+    add_riders(plan, byk)
+    subs = [_name(byk[k]) for k, o, _ in plan.updates
+            if k != plan.key and any(norm_key(o) == norm_key(ro) for ro, _ in plan.renames)]
+    if subs:
+        plan.warnings.append(f"Also moves {_count(len(subs), 'sub-project folder')} into place: {', '.join(subs)}.")
 
 
 def _anchor(plan: Plan, rows: list, byk: dict, roots, pl: Placement):
@@ -145,7 +150,8 @@ def build_gather_plan(rows: list, key: str, roots) -> Plan:
         raise ProjectError("Couldn't find that project. Try Refresh.")
     plan = Plan(key=key, new_parent=_parent(byk[key]), gather=True)
     pl = Placement(byk, roots.apps_root)
-    place_children(plan, pl, key, [])
+    place_children(plan, pl, key, [], skip_missing=True)
+    add_riders(plan, byk)
     if not plan.blockers:
         _check_folders(plan, byk, roots)
     _steps(plan, byk, roots)
@@ -155,6 +161,11 @@ def build_gather_plan(rows: list, key: str, roots) -> Plan:
 def _check_folders(plan: Plan, byk: dict, roots) -> None:
     # a folder can land inside a group folder or a folder that this same move creates or renames
     planned = {norm_key(new) for _, new in plan.creates} | {norm_key(new) for _, new in plan.renames}
+    seen = set()
+    for _, new in [*plan.creates, *plan.renames]:
+        if norm_key(new) in seen:
+            plan.blockers.append(f"Two folders would both become {new}, so nothing was moved")
+        seen.add(norm_key(new))
     for old, new in plan.renames:
         if not os.path.isdir(long_path(old)):
             plan.blockers.append(f"Folder not found: {old}")

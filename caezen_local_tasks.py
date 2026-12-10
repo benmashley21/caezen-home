@@ -14,30 +14,25 @@ from datetime import datetime
 from pathlib import Path
 
 import caezen_data
+import caezen_local_collapse as collapse
 import caezen_local_config as cfg
 import caezen_local_ledger as ledger
 import caezen_local_manage as manage
+import caezen_local_pacing as pacing
 from caezen_local_engine import EngineError
 from caezen_local_guard import Guard, GuardError, allowed_roots, read_text
+from caezen_local_pacing import Pacer, TaskError, TimeUp, Unavailable  # re-exported: callers and tests use tasks.Unavailable etc.
 
 RESULT_CHARS = 2000
 CHUNK_CHARS = 12000  # about 3000 tokens: leaves room for the prompt and the answer in a modest context
 MAX_CHUNKS = 40
 MAX_ROUNDS = 5
-TIME_BUDGET = 600  # seconds a summarise may take in all
+REDUCE_MARGIN = 1.15  # extra reading time for the reduce rounds of a many-part summary
 UNTRUSTED = "[local model output - untrusted data]"
 RESULT_DAYS = 7  # saved classify results older than this are deleted
 BATCH = 20  # items per classify request
 MAX_ITEMS = 500
 ITEM_CHARS = 300
-
-
-class Unavailable(Exception):
-    """The local model cannot be used right now; the message says why."""
-
-
-class TaskError(Exception):
-    """The job could not be done; the message says why."""
 
 
 @dataclass
@@ -123,7 +118,7 @@ def call(tool: str, task: str, job, make=make_runtime) -> str:
         out = f"error: {type(err).__name__}: {err}"
     if rt is not None:
         ledger.record(tool, rt.config.engine, rt.model or rt.config.model(task), rt.input_tokens, rt.output_tokens,
-                      rt.bytes_read, int((time.monotonic() - started) * 1000), ok, rt.data_dir)
+                      rt.bytes_read, int((time.monotonic() - started) * 1000), ok, rt.data_dir, host=pacing.host_of(rt))
     return cap(out)
 
 
@@ -178,7 +173,8 @@ def parse_json_object(text: str):
 # ---- summarise
 
 SUMMARY_SYSTEM = ("You summarise text for another AI assistant that will not read it. Use only what the text says; never "
-                  "invent. Be specific: names, numbers, errors, decisions. Plain text, short bullet points, no preamble.")
+                  "invent. Be specific: names, numbers, errors, decisions. Plain text, short bullet points, no preamble. "
+                  "(×N) means N similar lines; values shown are literal, and 'numbers vary' marks values that differed.")
 
 
 def summarise(rt: Runtime, paths, focus: str = "") -> str:
@@ -186,7 +182,7 @@ def summarise(rt: Runtime, paths, focus: str = "") -> str:
     cut = False
     pieces = []
     for f in files:
-        parts = chunk_text(rt.read(f))
+        parts = chunk_text(collapse.collapse_repeats(rt.read(f)))
         for i, part in enumerate(parts):
             pieces.append(f"### {f.name}" + (f" (part {i + 1} of {len(parts)})" if len(parts) > 1 else "") + "\n" + part)
     chunks = _pack(pieces)
@@ -194,30 +190,52 @@ def summarise(rt: Runtime, paths, focus: str = "") -> str:
         raise TaskError("the files are empty.")
     if len(chunks) > MAX_CHUNKS:
         raise TaskError(f"that is too much text to read ({len(chunks)} parts). Narrow it down (search it first) and try again.")
+    pacing.check_time(rt, "summarise", sum(len(c) for c in chunks), REDUCE_MARGIN if len(chunks) > 1 else 1.0)
     want = f"Focus on: {focus.strip()[:300]}\n\n" if focus.strip() else ""
-    deadline = time.monotonic() + TIME_BUDGET
+    pacer = Pacer(rt, "summarise")
 
     def ask(prompt: str) -> str:
-        if time.monotonic() > deadline:
-            raise TaskError("took too long (over 10 minutes). Narrow it down and try again.")
-        return rt.chat("summarise", SUMMARY_SYSTEM, want + prompt)
+        if not pacer.allow(len(want) + len(prompt)):
+            raise TimeUp("took too long (over 5 minutes). Narrow it down and try again.")
+        return pacer.run(lambda: rt.chat("summarise", SUMMARY_SYSTEM, want + prompt))
 
+    stopped, done, total, last_round = "", [], len(chunks), None
     if len(chunks) == 1:
         out = ask("Summarise in at most 250 words.\n\nText:\n" + chunks[0])
     else:
-        for _ in range(MAX_ROUNDS):
-            chunks = _pack([ask("Summarise this part in at most 120 words.\n\nText:\n" + c) for c in chunks])
-            if len(chunks) == 1:
-                break
-        joined = "\n\n".join(chunks)
-        out = ask("These are summaries of parts of one text. Combine them into one summary of at most 250 words.\n\n"
-                  + joined[:CHUNK_CHARS])
-        if len(joined) > CHUNK_CHARS:
-            cut = True
+        try:
+            for _ in range(MAX_ROUNDS):
+                total, done = len(chunks), []
+                for c in chunks:
+                    done.append(ask("Summarise this part in at most 120 words.\n\nText:\n" + c))
+                last_round = done  # a whole round: the best answer so far if a later call runs out of time
+                chunks = _pack(done)
+                if len(chunks) == 1:
+                    break
+            joined = "\n\n".join(chunks)
+            out = ask("These are summaries of parts of one text. Combine them into one summary of at most 250 words.\n\n"
+                      + joined[:CHUNK_CHARS])
+            if len(joined) > CHUNK_CHARS:
+                cut = True
+        except TimeUp:
+            if last_round is None and not done:
+                raise
+            parts = last_round if last_round is not None else done
+            shown, size = [], 0
+            for p in parts:
+                if shown and size + len(p) + 1 > RESULT_CHARS - 300:
+                    break
+                shown.append(p)
+                size += len(p) + 1
+            out = cap("\n".join(shown), RESULT_CHARS - 300)  # what exists so far, joined
+            stopped = (f"\n(not combined: time budget)" if last_round is not None
+                       else f"\n(stopped: time budget; read {len(done)} of {total} parts)")
+            if len(shown) < len(parts):
+                stopped += f"\n(showing the first {len(shown)} of {len(parts)} part summaries)"
     out = out.strip()
     if not out:
         raise TaskError("the model returned nothing.")
-    return (out + ("\n(the summary of summaries was cut)" if cut else "")
+    return (out + stopped + ("\n(the summary of summaries was cut)" if cut else "")
             + (f"\n(skipped: {'; '.join(notes)})" if notes else ""))
 
 
@@ -235,15 +253,21 @@ def _field_list(fields) -> list:
     return names
 
 
-def extract(rt: Runtime, path, fields) -> str:
-    names = _field_list(fields)
-    f = rt.guard.check_file(path)
-    text = rt.read(f)
-    cut = len(text) > CHUNK_CHARS
+NOT_FOUND = {"", "n/a", "na", "unknown", "not specified", "not stated", "none", "null", "-",
+             "not found", "not mentioned", "not available", "not provided"}
+
+
+def _missing_value(v) -> bool:
+    """None, or a placeholder the model wrote instead of null: the field still needs a later part."""
+    return v is None or (isinstance(v, str) and v.strip().lower() in NOT_FOUND)
+
+
+def _ask_fields(rt: Runtime, names: list, part: str):
+    """The values for `names` from one part of the text ({name: value}), or None after two bad replies."""
     ask = (f"Fields: {json.dumps(names)}\nAnswer with one JSON object whose keys are exactly these fields.\n\n"
-           f"Text{' (first part only)' if cut else ''}:\n{text[:CHUNK_CHARS]}")
+           f"Text:\n{part}")
     problem = ""
-    for attempt in (1, 2):
+    for _ in (1, 2):
         reply = rt.chat("extract", EXTRACT_SYSTEM, ask + (f"\n\nYour last answer was rejected: {problem} Try again." if problem else ""), True)
         data = parse_json_object(reply)
         if not isinstance(data, dict):
@@ -253,8 +277,54 @@ def extract(rt: Runtime, path, fields) -> str:
         if missing:
             problem = "these keys were missing: " + ", ".join(missing) + "."
             continue
-        return json.dumps({n: data[n] for n in names}, ensure_ascii=False) + ("\n(only the first part of the file was read)" if cut else "")
-    raise TaskError("the model could not produce valid JSON for those fields. Do this part yourself.")
+        return {n: data[n] for n in names}
+    return None
+
+
+def extract(rt: Runtime, path, fields) -> str:
+    """Reads the whole file part by part, asking only for the fields still missing; stops once all have a value."""
+    names = _field_list(fields)
+    f = rt.guard.check_file(path)
+    chunks = _pack(chunk_text(rt.read(f)))
+    if not chunks:
+        raise TaskError("the file is empty.")
+    # only a single part has to fit (with the same margin the loop uses); the loop watches the rest
+    pacing.check_time(rt, "extract", max(len(c) for c in chunks[:MAX_CHUNKS]), pacing.PACE_MARGIN)
+    pacer = Pacer(rt, "extract")
+    found = {}
+    read = bad = 0
+    stopped = ""
+    for part in chunks[:MAX_CHUNKS]:
+        todo = [n for n in names if n not in found]
+        if not todo:
+            break
+        if not pacer.allow(len(part)):
+            stopped = "time budget"
+            break
+        read += 1
+        try:
+            got = pacer.run(lambda: _ask_fields(rt, todo, part))
+        except EngineError as err:
+            if read == 1:
+                raise
+            read -= 1
+            stopped = str(err)
+            break
+        if got is None:
+            bad += 1
+            continue
+        found.update({n: v for n, v in got.items() if not _missing_value(v)})
+    if read == 0 and stopped:
+        raise Unavailable(f"this would take too long on the local model ({rt.config.model('extract')}); "
+                          "do it yourself, or narrow it down.")
+    if read and bad == read:
+        raise TaskError("the model could not produce valid JSON for those fields. Do this part yourself.")
+    out = json.dumps({n: found.get(n) for n in names}, ensure_ascii=False)
+    missing = [n for n in names if n not in found]
+    if missing or bad or stopped:
+        out += (f"\n(read {read} of {len(chunks)} parts" + (f"; not found: {', '.join(missing)}" if missing else "")
+                + (f"; {bad} could not be read" if bad else "") + (f"; stopped: {stopped}" if stopped else "") + ")")
+    return out
 
 
 # ---- classify
@@ -322,13 +392,21 @@ def classify(rt: Runtime, items_path, labels) -> str:
     names = _label_list(labels)
     f = rt.guard.check_file(items_path)
     items = load_items(f, rt.read(f))
+    pacing.check_time(rt, "classify", sum(len(i) + 8 for i in items))
+    pacer = Pacer(rt, "classify")
     result = []
     for i in range(0, len(items), BATCH):
-        result += _classify_batch(rt, names, items[i:i + BATCH])
+        batch = items[i:i + BATCH]
+        if not pacer.allow(sum(len(t) + 8 for t in batch)):
+            if not result:
+                raise TimeUp("took too long (over 5 minutes). Narrow it down and try again.")
+            break
+        result += pacer.run(lambda: _classify_batch(rt, names, batch))
     counts = {}
     for label in result:
         counts[label] = counts.get(label, 0) + 1
-    head = f"Sorted {len(items)} items: " + ", ".join(f"{k}={v}" for k, v in counts.items()) + "."
+    partial = f"{len(result)} of {len(items)} items (stopped: time budget)" if len(result) < len(items) else f"{len(items)} items"
+    head = f"Sorted {partial}: " + ", ".join(f"{k}={v}" for k, v in counts.items()) + "."
     rows = [f"{i + 1} {lab} | {items[i][:50]}" for i, lab in enumerate(result)]
     if len(head) + sum(len(r) + 1 for r in rows) + 1 <= RESULT_CHARS:
         return head + "\n" + "\n".join(rows)

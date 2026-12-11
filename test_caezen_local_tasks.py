@@ -109,8 +109,58 @@ def test_extract_bad_fields(env):
 def labels_reply(label_for):
     def reply(system, user, json_mode):
         items = [l.split(". ", 1)[1] for l in user.splitlines() if l[:1].isdigit()]
-        return json.dumps({"labels": [label_for(i) for i in items]})
+        nums = [int(l.split(". ", 1)[0]) for l in user.splitlines() if l[:1].isdigit()]
+        return json.dumps({"answers": [{"n": n, "label": label_for(i)} for n, i in zip(nums, items)]})
     return reply
+
+
+def classify_two(env, replies):
+    root, data = env
+    (root / "f.txt").write_text("a\nb\nc\n")
+    with FakeEngine(replies=replies) as fake:
+        out = tasks.classify(runtime(fake, root, data), str(root / "f.txt"), "good,bad")
+    return out, [r["body"]["messages"][1]["content"] for r in fake.requests if r["path"] == "/api/chat"]
+
+
+def test_classify_keyed_answers_in_order_and_shuffled(env):
+    ans = lambda *p: json.dumps({"answers": [{"n": n, "label": l} for n, l in p]})
+    out, _ = classify_two(env, [ans((1, "good"), (2, "bad"), (3, "good"))])
+    assert "good=2" in out and "1 good |" in out and "2 bad |" in out
+    out, _ = classify_two(env, [ans((3, "bad"), ("1", "GOOD"), (2, "good"), (1, "bad"), (9, "bad"))])
+    assert "1 good |" in out and "2 good |" in out and "3 bad |" in out  # first n wins, n=9 ignored
+
+
+def test_classify_missing_item_is_retried_for_only_that_item(env):
+    first = '{"answers": [{"n": 1, "label": "good"}, {"n": 3, "label": "bad"}]}'
+    out, asked = classify_two(env, [first, '{"answers": [{"n": 2, "label": "bad"}]}'])
+    assert "1 good |" in out and "2 bad |" in out and "3 bad |" in out
+    assert len(asked) == 2 and "Items (1):\n2. b" in asked[1] and "Allowed labels" in asked[0]
+
+
+def test_classify_still_missing_is_unsure_and_others_kept(env):
+    first = '{"answers": [{"n": 1, "label": "good"}, {"n": 3, "label": "bad"}]}'
+    out, asked = classify_two(env, [first, '{"answers": []}'])
+    assert "1 good |" in out and "2 unsure |" in out and "3 bad |" in out and len(asked) == 2
+
+
+def test_classify_echoed_label_list_is_not_accepted(env):
+    root, data = env
+    (root / "f.txt").write_text("a\nb\n")
+    with FakeEngine(replies=['{"labels": ["good", "bad"]}', '["good", "bad"]']) as fake:
+        out = tasks.classify(runtime(fake, root, data), str(root / "f.txt"), "good,bad")
+    assert out.startswith("Sorted 2 items: unsure=2")
+
+
+def test_classify_legacy_positional_reply_still_accepted(env):
+    out, _ = classify_two(env, ['{"labels": ["good", "bad", "good"]}'])
+    assert out.startswith("Sorted 3 items: good=2, bad=1")
+    out, _ = classify_two(env, ['["bad", "bad", "zzz"]'])
+    assert out.startswith("Sorted 3 items: bad=2, unsure=1")
+
+
+def test_classify_unknown_label_in_keyed_answer_is_unsure(env):
+    out, _ = classify_two(env, ['{"answers": [{"n": 1, "label": "zzz"}, {"n": 2, "label": "bad"}, {"n": 3, "label": "good"}]}'])
+    assert "1 unsure |" in out and "2 bad |" in out
 
 
 def test_classify_lines_csv_and_json(env):

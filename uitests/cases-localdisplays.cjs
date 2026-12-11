@@ -18,7 +18,7 @@ const cases = [
   { name: "local row: the Agents page shows engine, address, a model per task and not-checked registration", async run({ page }) {
     await agentsWith(page, "unchecked");
     const text = await page.locator(".local-tier").textContent();
-    for (const want of ["Ollama", "http://127.0.0.1:11434", "summarise: qwen3:4b", "classify: not chosen", "Registered: not checked"]) ok(text.includes(want), `missing "${want}" in ${text}`);
+    for (const want of ["Ollama", "http://127.0.0.1:11434", "summarise: llama3.2:3b", "classify: not chosen", "Registered: not checked"]) ok(text.includes(want), `missing "${want}" in ${text}`);
     ok((await page.textContent("#main")).includes("Not a Claude subagent"), "should say it is not a subagent rung");
   } },
   { name: "local row: its settings link opens Settings at Local AI", async run({ page }) {

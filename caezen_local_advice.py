@@ -17,6 +17,7 @@ NEEDS = {
     "search": {"reading": (300, 100, 30)},
 }
 LONG_LOAD = 30           # seconds: a model load longer than this is worth a word about keeping it loaded
+QUICK_MODEL = "llama3.2:3b"  # measured about twice as fast as llama3 8b at the same accuracy: the pick when speed is the problem
 GPU_LINK = "ollama.com/blog/gpu"  # shown as text only
 WORDS = ["Too slow", "Slow", "Fast enough", "Good"]  # by level, worst first
 LEVELS = ["too_slow", "slow", "ok", "good"]
@@ -77,7 +78,7 @@ def pick_model(hw, tested_model, installed, suggestions):
     """A smaller model to try instead: {"model", "installed", "bytes", "rating"} or None. `installed` and `suggestions`
     map model name -> bytes. Needs the tested model's size (found by name, ignoring ":latest") to know what is smaller:
     without it nothing is offered. Prefers an installed model rated fast (the largest), then a download rated fast (the
-    largest), then the smallest rated slow. Never something rated too big or unknown, an embedding model, or the tested
+    largest; the quick default QUICK_MODEL wins over a larger one), then the smallest rated slow. Never something rated too big or unknown, an embedding model, or the tested
     model itself."""
     sizes = {norm(n): s for n, s in installed.items()}
     tested_bytes = sizes.get(norm(tested_model))
@@ -95,7 +96,8 @@ def pick_model(hw, tested_model, installed, suggestions):
     for pool in (have, offer):
         fast = [c for c in pool if c["rating"] == "fast"]
         if fast:
-            return max(fast, key=lambda c: c["bytes"])
+            quick = [c for c in fast if norm(c["model"]) == QUICK_MODEL]
+            return quick[0] if quick else max(fast, key=lambda c: c["bytes"])
     slow = [c for c in have + offer if c["rating"] == "slow"]
     return min(slow, key=lambda c: c["bytes"]) if slow else None
 

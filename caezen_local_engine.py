@@ -158,6 +158,9 @@ class OllamaClient(Client):
         if data.get("error"):
             raise EngineError(str(data["error"])[:200])
         text = (data.get("message") or {}).get("content", "")
+        if not text.strip() and (_count(data.get("eval_count")) or 0) > 0:
+            # some models (gpt-oss) cannot fully turn thinking off and can spend the whole reply on it
+            raise EngineError("The model used its whole answer length on thinking and gave no answer. Try a different model or a bigger limit.")
         return Chat(text, _count(data.get("prompt_eval_count")) or 0, _count(data.get("eval_count")) or 0,
                     _count(data.get("total_duration")), _count(data.get("load_duration")),
                     _count(data.get("prompt_eval_duration")), _count(data.get("eval_duration")))

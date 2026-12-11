@@ -32,8 +32,8 @@ WINGET_TIMEOUT = 1800
 OLLAMA_LINK = "ollama.com/download"
 # Examples shown in the wizard, by rough size. The user can edit them or type any model name.
 SUGGESTIONS = [
-    {"size": "Small (about 3 GB)", "model": "qwen3:4b", "for": "quick jobs"},
-    {"size": "Medium (about 5 GB)", "model": "qwen3:8b", "for": "better summaries and extraction"},
+    {"size": "Small (about 2 GB)", "model": "llama3.2:3b", "for": "quick summaries, extraction and drafts"},
+    {"size": "Medium (about 5 GB)", "model": "qwen3:8b", "for": "most careful reading and sorting (classify)"},
     {"size": "Large (about 9 GB)", "model": "qwen3:14b", "for": "harder reading, on a strong computer"},
     {"size": "Embeddings (under 1 GB)", "model": "nomic-embed-text", "for": "searching your notes"},
 ]

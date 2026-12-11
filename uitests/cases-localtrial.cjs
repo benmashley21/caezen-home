@@ -3,7 +3,7 @@
    sample runs are switched with CAEZEN_SNAPSHOT.local_ai.profiles = { "<model>": "good" | "ok" | "slow" | "too_slow" }. */
 const { ok, same } = require("./case-helpers.cjs");
 
-const INSTALLED = ["qwen3:8b", "qwen3:4b", "nomic-embed-text:latest"];
+const INSTALLED = ["qwen3:8b", "llama3.2:3b", "nomic-embed-text:latest"];
 
 // Opens the wizard and walks to the test step, choosing `picks` ({ job: model }) on the way. The test starts by itself.
 const toTestStep = async (page, snapshot, picks = { summarise: "qwen3:8b" }) => {
@@ -18,7 +18,7 @@ const toTestStep = async (page, snapshot, picks = { summarise: "qwen3:8b" }) => 
   await page.click('[data-lai-act="next"]');
   await page.waitForSelector(".slai-job");
 };
-const MIXED = { summarise: "qwen3:8b", extract: "qwen3:8b", classify: "qwen3:4b", search: "nomic-embed-text:latest" };
+const MIXED = { summarise: "qwen3:8b", extract: "qwen3:8b", classify: "llama3.2:3b", search: "nomic-embed-text:latest" };
 const PROFILES = { profiles: { "qwen3:8b": "slow", "nomic-embed-text:latest": "slow" } };
 const row = (page, n) => page.locator(".slai-job").nth(n);
 const text = async (loc) => (await loc.textContent()).replace(/\s+/g, " ");
@@ -47,7 +47,7 @@ const cases = [
     ok(cls.includes("Good") && cls.includes("It works."), "classify: " + cls);
     ok(search.includes("Search (embeddings): nomic-embed-text:latest") && search.includes("Slow") && search.includes("Reading: 40 tokens/s") && !search.includes("Writing"), "search: " + search);
     same(await page.$$eval("#lai-sample-search", (e) => e.length), 0, "no sample for the embedding model");
-    ok(sum.includes("Download") || sum.includes("Use qwen3:4b for Summarise"), "advice button for that job: " + sum);
+    ok(sum.includes("Download") || sum.includes("Use llama3.2:3b for Summarise"), "advice button for that job: " + sum);
     ok(!(await text(row(page, 2))).includes("bigger than your graphics card"), "no advice for a good row");
   } },
   { name: "local ai test: the verdict is words, not only colour, and a slow load beyond 30 s is said once", async run({ page }) {
@@ -61,19 +61,19 @@ const cases = [
     await toTestStep(page, PROFILES, MIXED);
     await page.locator('[data-lai-act="advice-use"][data-lai-task="summarise"]').focus();
     same(await page.evaluate(() => document.activeElement.dataset.laiTask), "summarise", "reachable by keyboard");
-    same((await page.locator('[data-lai-act="advice-use"][data-lai-task="summarise"]').textContent()).trim(), "Use qwen3:4b for Summarise", "label names the job");
+    same((await page.locator('[data-lai-act="advice-use"][data-lai-task="summarise"]').textContent()).trim(), "Use llama3.2:3b for Summarise", "label names the job");
     await page.click('[data-lai-act="advice-use"][data-lai-task="summarise"]');
-    await page.waitForSelector("text=Now using qwen3:4b for Summarise");
-    same(await page.evaluate(() => CZ.localai.state().models.summarise), "qwen3:4b", "saved for that job");
+    await page.waitForSelector("text=Now using llama3.2:3b for Summarise");
+    same(await page.evaluate(() => CZ.localai.state().models.summarise), "llama3.2:3b", "saved for that job");
     same(await page.evaluate(() => CZ.localai.state().models.extract), "qwen3:8b", "other jobs untouched");
     await page.click('[data-lai-act="job-keep"][data-lai-task="extract"]');
     await page.click('[data-lai-act="next"]');
     await page.click('[data-lai-act="skip"]');
     await page.waitForSelector(".slai-sum");
     const sum = (await page.textContent(".slai-sum")).replace(/\s+/g, " ");
-    ok(sum.includes("Classify qwen3:4b: Worked: Good") && sum.includes("Not decided"), "classify line");
+    ok(sum.includes("Classify llama3.2:3b: Worked: Good") && sum.includes("Not decided"), "classify line");
     ok(sum.includes("Extract qwen3:8b: Slow (") && sum.includes("Kept."), "extract line: " + sum);
-    ok(sum.includes("Summarise qwen3:8b") && sum.includes("Switched to qwen3:4b"), "summarise line");
+    ok(sum.includes("Summarise qwen3:8b") && sum.includes("Switched to llama3.2:3b"), "summarise line");
     ok(sum.includes("Search (embeddings) nomic-embed-text:latest: Slow ("), "search line");
   } },
   { name: "local ai test: Keep changes nothing; Remove clears that job's model; a shared model is not offered for deleting", async run({ page }) {
@@ -81,7 +81,7 @@ const cases = [
     await page.click('[data-lai-act="job-keep"][data-lai-task="classify"]');
     ok((await text(row(page, 2))).includes("Kept."), "kept");
     same(await page.evaluate(() => document.activeElement.id), "lai-job-h-classify", "focus stays in the row after Keep");
-    same(await page.evaluate(() => CZ.localai.state().models.classify), "qwen3:4b", "keep changes nothing");
+    same(await page.evaluate(() => CZ.localai.state().models.classify), "llama3.2:3b", "keep changes nothing");
     await page.click('[data-lai-act="job-remove"][data-lai-task="summarise"]');
     await page.waitForSelector("text=Removed from this job.");
     same(await page.evaluate(() => CZ.localai.state().models.summarise), "", "cleared");
@@ -90,12 +90,12 @@ const cases = [
     same(await page.$$eval('[data-lai-act="del-ask"]', (e) => e.length), 0, "extract still uses qwen3:8b, so no delete offer");
   } },
   { name: "local ai test: deleting a model asks inline first, can be cancelled, and then frees it", async run({ page }) {
-    await toTestStep(page, {}, { summarise: "qwen3:4b" });
+    await toTestStep(page, {}, { summarise: "llama3.2:3b" });
     await page.click('[data-lai-act="job-remove"][data-lai-task="summarise"]');
     await page.waitForSelector("text=Removed from this job.");
     same(await page.evaluate(() => document.activeElement.dataset.laiAct), "del-ask", "focus on the next control after Remove");
     const ask = page.locator('[data-lai-act="del-ask"]');
-    same((await ask.textContent()).trim(), "Also delete qwen3:4b from this computer (frees 2.6 GB)", "offer");
+    same((await ask.textContent()).trim(), "Also delete llama3.2:3b from this computer (frees 2.0 GB)", "offer");
     await ask.click();
     ok((await text(row(page, 0))).includes("Are you sure?"), "inline confirm");
     same(await page.evaluate(() => document.activeElement.dataset.laiAct), "del-no", "focus on Cancel");
@@ -104,7 +104,7 @@ const cases = [
     await page.click('[data-lai-act="del-ask"]');
     await page.click('[data-lai-act="del-yes"]');
     await page.waitForSelector('[data-lai-act="del-ask"]', { state: "detached" });
-    ok((await page.textContent(".slai-job")).includes("Deleted qwen3:4b."), "says so");
+    ok((await page.textContent(".slai-job")).includes("Deleted llama3.2:3b."), "says so");
     same(await page.evaluate(() => document.activeElement.id), "lai-job-h-summarise", "focus back on the row heading after Delete");
     await page.click('[data-lai-act="next"]');
     await page.click('[data-lai-act="skip"]');
@@ -113,7 +113,7 @@ const cases = [
     same(await page.$$eval('[data-lai-act="del-ask"]', (e) => e.length), 0, "offer gone");
   } },
   { name: "local ai test: a variant window can test but not change jobs", async run({ page }) {
-    await toTestStep(page, { hw: "big_gpu" }, { summarise: "qwen3:4b" });
+    await toTestStep(page, { hw: "big_gpu" }, { summarise: "llama3.2:3b" });
     await page.evaluate(() => { CZ.localai.setState({ ...CZ.localai.state(), variant_reason: "Set by the main Caezen Home window." }); CZ.localai.paint(); });  // the wizard itself only opens in the main window
     ok((await text(row(page, 0))).includes("Good"), "tested anyway");
     ok(await page.locator('[data-lai-act="job-remove"]').isDisabled(), "Remove is disabled");

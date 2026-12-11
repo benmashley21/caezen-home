@@ -82,6 +82,15 @@ def test_extract_returns_validated_json(env):
     assert fake.requests[-1]["body"]["format"] == "json"
 
 
+def test_extract_accepts_reply_wrapped_in_one_item_list(env):
+    root, data = env
+    (root / "inv.txt").write_text("text")
+    with FakeEngine(replies=['[{"a": 1, "b": 2}]']) as fake:
+        out = tasks.extract(runtime(fake, root, data), str(root / "inv.txt"), ["a", "b"])
+        assert json.loads(out) == {"a": 1, "b": 2}
+        assert len([r for r in fake.requests if r["path"] == "/api/chat"]) == 1
+
+
 def test_extract_retries_once_then_succeeds(env):
     root, data = env
     (root / "inv.txt").write_text("text")
@@ -109,8 +118,58 @@ def test_extract_bad_fields(env):
 def labels_reply(label_for):
     def reply(system, user, json_mode):
         items = [l.split(". ", 1)[1] for l in user.splitlines() if l[:1].isdigit()]
-        return json.dumps({"labels": [label_for(i) for i in items]})
+        nums = [int(l.split(". ", 1)[0]) for l in user.splitlines() if l[:1].isdigit()]
+        return json.dumps({"answers": [{"n": n, "label": label_for(i)} for n, i in zip(nums, items)]})
     return reply
+
+
+def classify_two(env, replies):
+    root, data = env
+    (root / "f.txt").write_text("a\nb\nc\n")
+    with FakeEngine(replies=replies) as fake:
+        out = tasks.classify(runtime(fake, root, data), str(root / "f.txt"), "good,bad")
+    return out, [r["body"]["messages"][1]["content"] for r in fake.requests if r["path"] == "/api/chat"]
+
+
+def test_classify_keyed_answers_in_order_and_shuffled(env):
+    ans = lambda *p: json.dumps({"answers": [{"n": n, "label": l} for n, l in p]})
+    out, _ = classify_two(env, [ans((1, "good"), (2, "bad"), (3, "good"))])
+    assert "good=2" in out and "1 good |" in out and "2 bad |" in out
+    out, _ = classify_two(env, [ans((3, "bad"), ("1", "GOOD"), (2, "good"), (1, "bad"), (9, "bad"))])
+    assert "1 good |" in out and "2 good |" in out and "3 bad |" in out  # first n wins, n=9 ignored
+
+
+def test_classify_missing_item_is_retried_for_only_that_item(env):
+    first = '{"answers": [{"n": 1, "label": "good"}, {"n": 3, "label": "bad"}]}'
+    out, asked = classify_two(env, [first, '{"answers": [{"n": 2, "label": "bad"}]}'])
+    assert "1 good |" in out and "2 bad |" in out and "3 bad |" in out
+    assert len(asked) == 2 and "Items still to label:\n2. b" in asked[1] and "Items (" not in asked[1] and "Allowed labels" in asked[0]
+
+
+def test_classify_still_missing_is_unsure_and_others_kept(env):
+    first = '{"answers": [{"n": 1, "label": "good"}, {"n": 3, "label": "bad"}]}'
+    out, asked = classify_two(env, [first, '{"answers": []}'])
+    assert "1 good |" in out and "2 unsure |" in out and "3 bad |" in out and len(asked) == 2
+
+
+def test_classify_echoed_label_list_is_not_accepted(env):
+    root, data = env
+    (root / "f.txt").write_text("a\nb\n")
+    with FakeEngine(replies=['{"labels": ["good", "bad"]}', '["good", "bad"]']) as fake:
+        out = tasks.classify(runtime(fake, root, data), str(root / "f.txt"), "good,bad")
+    assert out.startswith("Sorted 2 items: unsure=2")
+
+
+def test_classify_legacy_positional_reply_still_accepted(env):
+    out, _ = classify_two(env, ['{"labels": ["good", "bad", "good"]}'])
+    assert out.startswith("Sorted 3 items: good=2, bad=1")
+    out, _ = classify_two(env, ['["bad", "bad", "zzz"]'])
+    assert out.startswith("Sorted 3 items: bad=2, unsure=1")
+
+
+def test_classify_unknown_label_in_keyed_answer_is_unsure(env):
+    out, _ = classify_two(env, ['{"answers": [{"n": 1, "label": "zzz"}, {"n": 2, "label": "bad"}, {"n": 3, "label": "good"}]}'])
+    assert "1 unsure |" in out and "2 bad |" in out
 
 
 def test_classify_lines_csv_and_json(env):
@@ -234,3 +293,26 @@ def test_status_text_and_never_raises(env):
         config = cfg.LocalConfig(mode="this", url=fake.url, models=MODELS)
         text = tasks.status(config, fake.client(), data)
     assert "ready" in text and "summarise=small" in text and "Last 7 days" in text
+
+
+def test_classify_near_miss_shapes_are_read(env):
+    for reply in ['[{"n": 1, "label": "good"}, {"n": 2, "label": "bad"}, {"n": 3, "label": "good"}]',
+                  '{"answers": ["good", "bad", "good"]}',
+                  '{"answers": {"1": "good", "2": "bad", "3": "good"}}',
+                  '{"1": "good", "2": "bad", "3": "good"}',
+                  '{"answers": [{"n": 1.0, "label": "good"}, {"n": "2.0", "label": "bad"}, {"n": 3, "label": "good"}]}']:
+        out, asked = classify_two(env, [reply])
+        assert out.startswith("Sorted 3 items: good=2, bad=1") and len(asked) == 1, reply
+
+
+def test_classify_bool_n_is_rejected(env):
+    out, _ = classify_two(env, ['{"answers": [{"n": true, "label": "bad"}]}', '{"answers": []}'])
+    assert "unsure=3" in out
+
+
+def test_classify_legacy_positional_on_retry_and_non_scalar_retries(env):
+    first = '{"answers": [{"n": 1, "label": "good"}, {"n": 3, "label": "bad"}]}'
+    out, _ = classify_two(env, [first, '["bad"]'])
+    assert out.startswith("Sorted 3 items: good=1, bad=2") and "2 bad |" in out
+    out, asked = classify_two(env, ['["good", {"x": 1}, "bad"]', '{"answers": ["bad", "good", "good"]}'])
+    assert out.startswith("Sorted 3 items: bad=1, good=2") and len(asked) == 2

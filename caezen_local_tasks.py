@@ -160,13 +160,12 @@ def _pack(pieces: list, size: int = 0) -> list:
 def parse_json_object(text: str):
     """The first JSON object (or list) in a model's reply, ignoring code fences and chatter; None if there is none."""
     text = re.sub(r"```(?:json)?", "", text or "").strip()
-    for opener in "{[":
-        start = text.find(opener)
-        if start >= 0:
-            try:
-                return json.JSONDecoder().raw_decode(text[start:])[0]
-            except ValueError:
-                continue
+    starts = sorted(i for i in (text.find("{"), text.find("[")) if i >= 0)  # whichever opens first
+    for start in starts:
+        try:
+            return json.JSONDecoder().raw_decode(text[start:])[0]
+        except ValueError:
+            continue
     return None
 
 
@@ -270,6 +269,8 @@ def _ask_fields(rt: Runtime, names: list, part: str):
     for _ in (1, 2):
         reply = rt.chat("extract", EXTRACT_SYSTEM, ask + (f"\n\nYour last answer was rejected: {problem} Try again." if problem else ""), True)
         data = parse_json_object(reply)
+        if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+            data = data[0]
         if not isinstance(data, dict):
             problem = "it was not a JSON object."
             continue
@@ -353,8 +354,9 @@ def load_items(path: Path, text: str) -> list:
     return items
 
 
-CLASSIFY_SYSTEM = ("You sort items into labels. Answer only with a JSON object {\"labels\": [...]} holding exactly one label "
-                   "per item, in order. Use only the labels given, or \"unsure\" when none clearly fits.")
+CLASSIFY_SYSTEM = ("You sort numbered items into the allowed labels. Answer only with JSON: "
+                   "{\"answers\": [{\"n\": 1, \"label\": \"<one allowed label>\"}, {\"n\": 2, \"label\": \"unsure\"}]}. Give exactly one entry per item, using the item's "
+                   "number as n. Each label must be one of the allowed labels, or \"unsure\" when none clearly fits.")
 
 
 def _label_list(labels) -> list:
@@ -365,16 +367,66 @@ def _label_list(labels) -> list:
     return names
 
 
+def _item_number(v):
+    """An item number from an int, a whole float or a numeric string; None for anything else (bools included)."""
+    if isinstance(v, bool):
+        return None
+    try:
+        f = float(str(v).strip()) if isinstance(v, (str, int, float)) else None
+    except ValueError:
+        return None
+    return int(f) if f is not None and f == f and abs(f) < 1e9 and f == int(f) else None
+
+
+def _classify_answers(data, wanted: list, labels: list, lookup: dict) -> dict:
+    """{n: label} for the item numbers in `wanted`, read from a reply keyed by n (or, leniently, positional)."""
+    def pick(x):
+        return lookup.get(str(x).strip().lower(), "unsure")
+
+    def keyed(pairs):
+        found = {}
+        for n, x in pairs:
+            n = _item_number(n)
+            if n in wanted and n not in found:
+                found[n] = pick(x)
+        return found
+
+    got = data
+    if isinstance(data, dict):
+        if "answers" in data:
+            got = data["answers"]
+        elif "labels" in data:
+            got = data["labels"]
+        elif data and all(_item_number(k) is not None for k in data):
+            return keyed(data.items())
+        else:
+            return {}
+    if isinstance(got, dict):
+        return keyed(got.items())
+    if not isinstance(got, list):
+        return {}
+    if got and all(isinstance(a, dict) for a in got):
+        return keyed((a.get("n"), a.get("label")) for a in got)
+    if not all(x is None or isinstance(x, (str, int, float)) for x in got):
+        return {}
+    if len(got) != len(wanted) or (len(got) == len(labels) and [str(x).strip().lower() for x in got] == [x.lower() for x in labels]):
+        return {}
+    return {n: pick(x) for n, x in zip(wanted, got)}
+
+
 def _classify_batch(rt: Runtime, labels: list, batch: list) -> list:
-    numbered = "\n".join(f"{i + 1}. {t}" for i, t in enumerate(batch))
-    ask = f"Labels: {json.dumps(labels)}\nItems ({len(batch)}):\n{numbered}"
     lookup = {x.lower(): x for x in labels}
-    for _ in range(2):
+    done = {}
+    for attempt in range(2):  # the second go asks only for items still missing
+        wanted = [n for n in range(1, len(batch) + 1) if n not in done]
+        if not wanted:
+            break
+        numbered = "\n".join(f"{n}. {batch[n - 1]}" for n in wanted)
+        head = f"Items ({len(wanted)}):" if attempt == 0 else "Items still to label:"
+        ask = f"Allowed labels: {json.dumps(labels)}\n{head}\n{numbered}"
         data = parse_json_object(rt.chat("classify", CLASSIFY_SYSTEM, ask, True))
-        got = data.get("labels") if isinstance(data, dict) else data
-        if isinstance(got, list) and len(got) == len(batch):
-            return [lookup.get(str(x).strip().lower(), "unsure") for x in got]
-    return ["unsure"] * len(batch)
+        done.update(_classify_answers(data, wanted, labels, lookup))
+    return [done.get(n, "unsure") for n in range(1, len(batch) + 1)]
 
 
 def prune_results(folder: Path, days: int = 0, now=None) -> None:

@@ -146,7 +146,9 @@ class OllamaClient(Client):
         return rows
 
     def chat(self, model: str, system: str, user: str, json_mode: bool = False, max_tokens: int = 0) -> Chat:
-        body = {"model": model, "stream": False, "options": {"num_ctx": CONTEXT_TOKENS, "temperature": 0.2},
+        # think False: no reasoning step (Ollama thinks by default for models like qwen3, which doubles job time and can
+        # spend a num_predict cap before any answer); models without thinking support ignore it
+        body = {"model": model, "stream": False, "think": False, "options": {"num_ctx": CONTEXT_TOKENS, "temperature": 0.2},
                 "messages": [{"role": "system", "content": system}, {"role": "user", "content": user}]}
         if max_tokens > 0:
             body["options"]["num_predict"] = max_tokens

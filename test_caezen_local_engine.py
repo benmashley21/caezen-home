@@ -31,6 +31,15 @@ def test_ollama_version_and_json_mode():
         assert body["format"] == "json" and body["stream"] is False and body["options"]["num_ctx"] == 8192
 
 
+def test_ollama_chat_turns_thinking_off_and_openai_chat_sends_no_think_field():
+    with FakeEngine("ollama") as fake:
+        fake.client().chat("small", "s", "u", max_tokens=50)
+        assert fake.requests[-1]["body"]["think"] is False
+    with FakeEngine("openai") as fake:
+        fake.client().chat("small", "s", "u")
+        assert "think" not in fake.requests[-1]["body"]
+
+
 def test_openai_version_is_a_reachability_check():
     with FakeEngine("openai") as fake:
         assert fake.client().version() == ""

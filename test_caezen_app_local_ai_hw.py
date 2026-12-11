@@ -38,8 +38,8 @@ def test_hardware_gives_the_reading_and_ratings_for_suggestions_and_installed_mo
     assert r["ok"] and not r["remote"] and r["hardware"]["ram_total"] == 16 * GB and r["hardware"]["gpus"][0]["vram"] == 8 * GB
     assert {n: f["rating"] for n, f in r["fits"]["installed"].items()} == {"big:latest": "too_big", "small:latest": "fast", "odd:latest": "unknown"}
     sug = r["fits"]["suggestions"]
-    assert sug["qwen3:4b"]["rating"] == "fast" and sug["qwen3:8b"]["rating"] == "fast" and sug["qwen3:14b"]["rating"] == "slow"
-    assert sug["nomic-embed-text"]["bytes"] > 0 and sug["qwen3:4b"]["label"] == "Fast"
+    assert sug["llama3.2:3b"]["rating"] == "fast" and sug["qwen3:8b"]["rating"] == "fast" and sug["qwen3:14b"]["rating"] == "slow"
+    assert sug["nomic-embed-text"]["bytes"] > 0 and sug["llama3.2:3b"]["label"] == "Fast"
     made.local_ai_hardware()
     assert calls == [1]  # the reading is reused for a minute
 
@@ -48,7 +48,7 @@ def test_a_low_disk_warns_on_the_downloads_that_do_not_fit(made):
     with_probe(made, disk=4)
     made.local_ai_save({"local_ai_mode": "this"})
     sug = made.local_ai_hardware()["fits"]["suggestions"]
-    assert sug["qwen3:8b"]["disk"].startswith("Only 4.0 GB is free") and sug["qwen3:4b"]["disk"] == "" and sug["qwen3:14b"]["disk"]
+    assert sug["qwen3:8b"]["disk"].startswith("Only 4.0 GB is free") and sug["llama3.2:3b"]["disk"] == "" and sug["qwen3:14b"]["disk"]
 
 
 def test_another_computer_is_not_probed_and_the_choice_drives_the_ratings(made):
@@ -58,9 +58,9 @@ def test_another_computer_is_not_probed_and_the_choice_drives_the_ratings(made):
     assert r["remote"] and r["hardware"] is None and "another computer's hardware" in r["note"] and calls == []
     assert r["fits"]["suggestions"]["qwen3:14b"]["rating"] == "fast"
     assert made.local_ai_hardware({"gpu": "none", "ram": "8"})["fits"]["suggestions"]["qwen3:8b"]["rating"] == "too_big"
-    assert made.local_ai_hardware()["fits"]["suggestions"]["qwen3:4b"]["rating"] == "unknown"
+    assert made.local_ai_hardware()["fits"]["suggestions"]["llama3.2:3b"]["rating"] == "unknown"
     assert not made.local_ai_hardware({"gpu": "huge", "ram": "8"})["ok"]
-    assert made.local_ai_hardware("junk")["fits"]["suggestions"]["qwen3:4b"]["rating"] == "unknown"  # no usable choice: nothing is assumed
+    assert made.local_ai_hardware("junk")["fits"]["suggestions"]["llama3.2:3b"]["rating"] == "unknown"  # no usable choice: nothing is assumed
 
 
 def test_a_variant_window_may_read_the_hardware(made):

@@ -317,7 +317,7 @@ cases.push(
     await page.click('[data-lai-act="next"]');
     await page.waitForSelector('[data-lai-act="suggest"]');
     await page.click('[data-lai-act="suggest"]');
-    same(await page.inputValue("#lai-pull"), "qwen3:4b", "example fills the box");
+    same(await page.inputValue("#lai-pull"), "llama3.2:3b", "example fills the box");
     await page.fill("#lai-pull", "qwen3:1.7b");
     await page.click('[data-lai-act="pull"]');
     await page.waitForFunction(() => document.body.textContent.includes("Downloaded qwen3:1.7b"));
@@ -407,7 +407,7 @@ cases.push(
     ok((await page.textContent(".slai-sum")).includes("Failed: Claude Code could not be run"), "failed shown");
   } },
   { name: "local ai: the Models step rates installed models and downloads, with words, and escapes the card", async run({ page }) {
-    await page.evaluate(() => { window.CAEZEN_SNAPSHOT.local_ai = { hw: "small_gpu", installed: ["qwen3:4b", "llama3.3:70b", "mystery:1b"] }; });
+    await page.evaluate(() => { window.CAEZEN_SNAPSHOT.local_ai = { hw: "small_gpu", installed: ["llama3.2:3b", "llama3.3:70b", "mystery:1b"] }; });
     await page.click("#gear");
     await page.click('[data-lai-act="setup"]');
     await page.click('[data-lai-act="next"]');
@@ -418,12 +418,12 @@ cases.push(
     ok(card.includes("This computer") && card.includes("16 GB") && card.includes("4 GB of its own memory") && card.includes("estimates"), "card: " + card);
     ok(card.includes("<b>4 GB</b>") && (await page.$$eval(".slai-hw b", (e) => e.length)) === 0, "the card name is text, not markup");
     const inst = await page.$$eval(".slai-inst li", (e) => e.map((x) => x.textContent.replace(/\s+/g, " ").trim().split(" ").slice(0, 3).join(" ")));
-    same(inst, ["qwen3:4b Fast Fits", "llama3.3:70b Too big", "mystery:1b Unknown Not"], "installed badges");
-    same(await page.$$eval('[data-lai-in="msel-summarise"] option', (o) => o.map((x) => x.textContent)), ["(none)", "qwen3:4b (Fast)", "llama3.3:70b (Too big)", "mystery:1b (Unknown)", "Other name…"], "picker text");
+    same(inst, ["llama3.2:3b Fast Fits", "llama3.3:70b Too big", "mystery:1b Unknown Not"], "installed badges");
+    same(await page.$$eval('[data-lai-in="msel-summarise"] option', (o) => o.map((x) => x.textContent)), ["(none)", "llama3.2:3b (Fast)", "llama3.3:70b (Too big)", "mystery:1b (Unknown)", "Other name…"], "picker text");
     await page.selectOption('[data-lai-in="msel-summarise"]', "llama3.3:70b");
     ok((await page.textContent(".slai-pickfit")).includes("Too big"), "badge beside the picker");
     const sug = await page.$$eval(".slai-ex:not(.slai-inst) li", (e) => e.map((x) => x.textContent.replace(/\s+/g, " ")));
-    ok(sug[0].includes("qwen3:4b") && sug[0].includes("Fast") && sug[0].includes("approximate"), "small: " + sug[0]);
+    ok(sug[0].includes("llama3.2:3b") && sug[0].includes("Fast") && sug[0].includes("approximate"), "small: " + sug[0]);
     ok(sug[1].includes("Works, slower") && sug[1].includes("Only 6.0 GB is free"), "medium is slower and warns about disk: " + sug[1]);
     ok(!sug[0].includes("Only"), "no disk warning where it fits");
   } },

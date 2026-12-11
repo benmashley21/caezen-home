@@ -45,7 +45,7 @@
     const how = (window.CAEZEN_SNAPSHOT || {}).agents_local || "on";
     if (how === "off") return { mode: "off", engine: "ollama", address: "", models: {}, registered: null };
     return { mode: "this", engine: "ollama", address: "http://127.0.0.1:11434", registered: how === "unchecked" ? null : true,
-      models: { summarise: "qwen3:4b", extract: "qwen3:8b", classify: "", draft: "", search: "nomic-embed-text" } };
+      models: { summarise: "llama3.2:3b", extract: "qwen3:8b", classify: "", draft: "", search: "nomic-embed-text" } };
   };
   const sampleProject = (key) => {
     const all = sampleAll();

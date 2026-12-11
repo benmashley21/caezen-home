@@ -139,3 +139,23 @@ def test_openai_chat_passes_the_reply_cap_and_has_no_timings():
     with FakeEngine("openai") as fake:
         c = fake.client().chat("small", "s", "u", max_tokens=4)
         assert fake.requests[-1]["body"]["max_tokens"] == 4 and c.eval_ns is None and c.load_ns is None
+
+
+def test_ollama_empty_answer_after_generating_tokens_is_an_error_not_an_empty_reply():
+    with FakeEngine("ollama", replies=[""]) as fake:  # the fake reports eval_count 7: tokens were spent but nothing was said
+        with pytest.raises(EngineError, match="whole reply thinking"):
+            fake.client().chat("small", "s", "u")
+        fake.timings = {"message": {"content": "", "thinking": "hmm"}, "done_reason": "length"}
+        with pytest.raises(EngineError, match="no answer"):
+            fake.client().chat("small", "s", "u", max_tokens=50)
+
+
+def test_ollama_empty_answer_with_no_tokens_generated_is_left_as_it_was():
+    with FakeEngine("ollama", replies=[""]) as fake:
+        fake.timings = {"eval_count": 0}
+        assert fake.client().chat("small", "s", "u").text == ""
+
+
+def test_openai_empty_answer_is_not_changed_by_the_guard():
+    with FakeEngine("openai", replies=[""]) as fake:
+        assert fake.client().chat("small", "s", "u").text == ""

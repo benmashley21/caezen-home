@@ -14,8 +14,8 @@ GPU_CHOICES = {"unknown": None, "none": 0, "4": 4, "6": 6, "8": 8, "12": 12, "16
 RAM_CHOICES = {"unknown": None, "8": 8, "16": 16, "32": 32, "64": 64}
 
 # Approximate download sizes (bytes) of the models the wizard suggests; shown as approximate.
-APPROX_BYTES = {"qwen3:4b": int(2.6 * GB), "qwen3:8b": int(5.2 * GB), "qwen3:14b": int(9.3 * GB),
-                "llama3.2:3b": int(2.0 * GB), "nomic-embed-text": int(0.3 * GB)}
+APPROX_BYTES = {"llama3.2:3b": int(2.0 * GB), "qwen3:8b": int(5.2 * GB), "qwen3:14b": int(9.3 * GB),
+                "nomic-embed-text": int(0.3 * GB)}
 
 UNKNOWN_PLACEMENT = "Couldn't tell where it ran"
 LABELS = {"fast": "Fast", "slow": "Works, slower", "too_big": "Too big", "unknown": "Unknown"}

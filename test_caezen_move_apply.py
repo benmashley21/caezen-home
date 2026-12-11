@@ -494,3 +494,25 @@ def test_the_bridge_lists_an_interrupted_move_and_dismisses_only_a_backup_folder
     assert api.dismiss_interrupted_move(str(stuck))["ok"] is True
     assert api.interrupted_moves()["data"] == []
     assert json.loads((stuck / "manifest.json").read_text(encoding="utf-8"))["status"] == "interrupted"
+
+
+def test_a_folder_that_cannot_be_probed_is_named_with_what_holds_it(world, monkeypatch):
+    import caezen_move_holders
+    import caezen_move_paths
+    monkeypatch.setattr(caezen_move_paths, "_lock_pause", lambda s: None)
+    seen = []
+    monkeypatch.setattr(caezen_move_holders, "find_holders",
+                        lambda folder: seen.append(folder) or [caezen_move_holders.Holder(4242, "claude.exe")])
+    real_rename = os.rename
+
+    def locked(src, dst):
+        if str(dst).endswith(".caezen-move-check"):
+            raise PermissionError("in use")
+        real_rename(src, dst)
+
+    result = apply_move("work1", "grp", _with_rename(world["roots"], locked))
+    assert result["ok"] is False
+    assert seen == [str(world["old"])]
+    assert "WORK1 · Beta" in result["message"] and str(world["old"]) in result["message"]  # the project name, not just the folder
+    assert "a Claude chat (claude.exe, PID 4242)" in result["message"]
+    assert result["message"].endswith("Nothing was moved.")

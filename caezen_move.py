@@ -16,6 +16,7 @@ from pathlib import Path
 import caezen_move_config as config
 import caezen_move_git as gitfix
 import caezen_move_history as history
+import caezen_move_holders as holders
 from caezen_move_plan import build_gather_plan, build_plan
 from caezen_move_paths import Undo, as_renames, long_path, rename_retrying
 from caezen_move_roots import MoveRoots, default_roots
@@ -155,7 +156,7 @@ def _apply(plan, rows: list, roots: MoveRoots, key: str, new_parent: str, messag
     undo = Undo()
     warnings = list(plan.warnings)
     try:
-        _preflight(plan, roots)
+        _preflight(plan, roots, _folder_names(rows))
         journal.start()
         _backup(plan, roots, journal)
         _execute(plan, rows, roots, journal, undo, warnings)
@@ -221,7 +222,12 @@ def _failure_message(exc, done: list, problems: list, folder: Path) -> str:
     return f"The move failed: {exc}. Rolled back {len(done)} step(s), so nothing was moved."
 
 
-def _preflight(plan, roots: MoveRoots) -> None:
+def _folder_names(rows: list) -> dict:
+    """{folder: project name}, so a refusal can name the project and not just its folder."""
+    return {os.path.normcase(os.path.normpath(r["path"])): r.get("name") or r["key"] for r in rows if r.get("path")}
+
+
+def _preflight(plan, roots: MoveRoots, names: dict = None) -> None:
     """Renames each folder to a probe name and back. Files open in an editor or terminal make the rename fail."""
     for old, _ in plan.renames:
         probe = old + PROBE_SUFFIX
@@ -230,7 +236,8 @@ def _preflight(plan, roots: MoveRoots) -> None:
         try:
             _rename(roots, old, probe)
         except OSError:
-            raise MoveRefused("files are open in this folder (an editor or terminal?), so nothing was moved") from None
+            raise MoveRefused(holders.holders_message(
+                (names or {}).get(os.path.normcase(os.path.normpath(old)), Path(old).name), old, holders.find_holders(old))) from None
         try:
             _rename(roots, probe, old)
         except OSError as exc:

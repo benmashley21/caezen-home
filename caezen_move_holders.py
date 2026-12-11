@@ -86,7 +86,7 @@ def _python_exe() -> str:
 
 
 def _child_command(folder: str, cap: float) -> list:
-    return [_python_exe(), "-I", os.path.abspath(__file__), str(folder), str(cap)]
+    return [_python_exe(), "-I", os.path.abspath(__file__), str(folder), str(cap), str(os.getpid())]
 
 
 def find_holders(folder, cap: float = TIME_CAP) -> list:
@@ -95,9 +95,19 @@ def find_holders(folder, cap: float = TIME_CAP) -> list:
     if sys.platform != "win32":
         return found
     try:
-        done = subprocess.run(_child_command(str(folder), cap), capture_output=True, timeout=cap + 1, text=True,
-                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), cwd=tempfile.gettempdir())
-        data = json.loads(done.stdout)
+        proc = subprocess.Popen(_child_command(str(folder), cap), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, cwd=tempfile.gettempdir(),
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            out, _ = proc.communicate(timeout=cap + 1)
+        except subprocess.TimeoutExpired:
+            proc.kill()
+            try:
+                proc.communicate(timeout=1)
+            except subprocess.TimeoutExpired:
+                pass  # even a killed child will not let go: leave it, the app must not wait
+            return Found()
+        data = json.loads(out)
         found.extend(Holder(int(i["pid"]), str(i.get("name", "")), "", str(i.get("label", ""))) for i in data["holders"])
         found.partial = bool(data.get("partial"))
     except Exception:  # timeout, crash or unreadable output: the generic message will do
@@ -110,7 +120,8 @@ def find_holders(folder, cap: float = TIME_CAP) -> list:
 def main(argv: list) -> int:
     folder = argv[1]
     cap = float(argv[2]) if len(argv) > 2 else TIME_CAP
-    holders, partial = _look(folder, time.monotonic() + cap)
+    app = int(argv[3]) if len(argv) > 3 else 0
+    holders, partial = _look(folder, time.monotonic() + cap, {app})
     out = json.dumps({"holders": [{"pid": h.pid, "name": h.name, "label": describe(h)} for h in holders],
                       "partial": partial})
     if sys.stdout is not None:
@@ -135,7 +146,7 @@ def _in_thread(fn, deadline: float):
     return (box[0], True) if box else ([], False)
 
 
-def _look(folder: str, deadline: float) -> tuple:
+def _look(folder: str, deadline: float, exclude: set = frozenset()) -> tuple:
     """(holders, partial): Restart Manager first, then the handle scan, which tries its pids first."""
     rm, rm_done = _in_thread(lambda: _restart_manager(folder), deadline)
     first = {h.pid for h in rm}
@@ -147,7 +158,7 @@ def _look(folder: str, deadline: float) -> tuple:
         partial = True
     found: dict = {}
     for h in [*rm, *scanned]:
-        if h.pid != os.getpid():
+        if h.pid != os.getpid() and h.pid not in exclude:  # not this look itself, nor the app that asked
             found.setdefault(h.pid, h)
     out = []
     for h in found.values():
@@ -156,7 +167,8 @@ def _look(folder: str, deadline: float) -> tuple:
         except Exception:
             name, cmd = "", ""
         out.append(Holder(h.pid, h.name or name, cmd))
-    return out, partial
+    listed = {h.pid for h in out}  # a venv launcher and its interpreter both hold the folder: list the launcher once
+    return [h for h in out if _parent_pid(h.pid) not in listed], partial
 
 
 def _norm(p: str) -> str:
@@ -400,6 +412,20 @@ def _process_info(pid: int, want_cmd: bool) -> tuple:
     return name, (_command_line(k, pid) if want_cmd and name.lower().startswith("bun") else "")
 
 
+def _parent_pid(pid: int) -> int:
+    k = _kernel32()
+    proc = k.OpenProcess(_PROCESS_QUERY_LIMITED, False, pid)
+    if not proc:
+        return 0
+    try:
+        pbi = (ctypes.c_size_t * 6)()
+        if _ntdll().NtQueryInformationProcess(proc, 0, pbi, ctypes.sizeof(pbi), None) != 0:
+            return 0
+        return pbi[5]  # InheritedFromUniqueProcessId
+    finally:
+        k.CloseHandle(proc)
+
+
 def _command_line(k, pid: int) -> str:
     proc = k.OpenProcess(_PROCESS_QUERY | _PROCESS_VM_READ, False, pid)
     if not proc:
@@ -427,7 +453,10 @@ def _command_line(k, pid: int) -> str:
 
 
 if __name__ == "__main__":
+    code = 1
     try:
-        sys.exit(main(sys.argv))
+        code = main(sys.argv)
     except Exception:
-        sys.exit(1)
+        pass
+    sys.stdout and sys.stdout.flush()
+    os._exit(code)  # never wait on a daemon thread stuck in a handle call

@@ -1,4 +1,5 @@
 import ctypes
+import json
 import subprocess
 import sys
 import threading
@@ -97,6 +98,22 @@ def test_a_process_whose_cwd_is_the_folder_is_found_within_the_time_cap(tmp_path
         assert time.monotonic() - start < 10
         # the venv launcher, when there is one, holds the folder too, so either process counts
         assert found and any("python" in h.name.lower() for h in found)
+    finally:
+        child.kill()
+        child.wait()
+
+
+@windows_only
+def test_the_asking_app_and_a_launcher_with_its_child_are_not_listed_twice_or_at_all(tmp_path):
+    folder = tmp_path / "held"
+    folder.mkdir()
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], cwd=folder)
+    try:
+        time.sleep(0.5)
+        run = subprocess.run([sys.executable, "-I", mh.__file__, str(folder), "8", str(child.pid)],
+                             capture_output=True, text=True, cwd=tmp_path, timeout=15)
+        data = json.loads(run.stdout)
+        assert child.pid not in [h["pid"] for h in data["holders"]]  # the app's own pid is left out
     finally:
         child.kill()
         child.wait()

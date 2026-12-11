@@ -119,7 +119,7 @@ def labels_reply(label_for):
     def reply(system, user, json_mode):
         items = [l.split(". ", 1)[1] for l in user.splitlines() if l[:1].isdigit()]
         nums = [int(l.split(". ", 1)[0]) for l in user.splitlines() if l[:1].isdigit()]
-        return json.dumps({"answers": [{"n": n, "label": label_for(i)} for n, i in zip(nums, items)]})
+        return json.dumps({"answers": {str(n): label_for(i) for n, i in zip(nums, items)}})
     return reply
 
 
@@ -132,23 +132,35 @@ def classify_two(env, replies):
 
 
 def test_classify_keyed_answers_in_order_and_shuffled(env):
-    ans = lambda *p: json.dumps({"answers": [{"n": n, "label": l} for n, l in p]})
+    ans = lambda *p: "{\"answers\": {" + ", ".join(f'"{n}": "{l}"' for n, l in p) + "}}"
     out, _ = classify_two(env, [ans((1, "good"), (2, "bad"), (3, "good"))])
     assert "good=2" in out and "1 good |" in out and "2 bad |" in out
-    out, _ = classify_two(env, [ans((3, "bad"), ("1", "GOOD"), (2, "good"), (1, "bad"), (9, "bad"))])
-    assert "1 good |" in out and "2 good |" in out and "3 bad |" in out  # first n wins, n=9 ignored
+    out, _ = classify_two(env, [ans((3, "bad"), ("1", "GOOD"), (2, "good"), (9, "bad"))])
+    assert "1 good |" in out and "2 good |" in out and "3 bad |" in out  # n=9 ignored
+
+
+def test_classify_asks_for_the_compact_keyed_shape(env):
+    root, data = env
+    (root / "f.txt").write_text("a\nb\nc\n")
+    with FakeEngine(replies=['{"answers": {"1": "good", "2": "bad"}}', '{"answers": {"3": "good"}}']) as fake:
+        tasks.classify(runtime(fake, root, data), str(root / "f.txt"), "good,bad")
+    chats = [r["body"]["messages"] for r in fake.requests if r["path"] == "/api/chat"]
+    assert len(chats) == 2
+    for msgs in chats:
+        assert '{"answers": {"1": "<one allowed label>", "2": "unsure"}}' in msgs[0]["content"]
+        assert 'Allowed labels: ["good", "bad"]' in msgs[1]["content"]
 
 
 def test_classify_missing_item_is_retried_for_only_that_item(env):
-    first = '{"answers": [{"n": 1, "label": "good"}, {"n": 3, "label": "bad"}]}'
-    out, asked = classify_two(env, [first, '{"answers": [{"n": 2, "label": "bad"}]}'])
+    first = '{"answers": {"1": "good", "3": "bad"}}'
+    out, asked = classify_two(env, [first, '{"answers": {"2": "bad"}}'])
     assert "1 good |" in out and "2 bad |" in out and "3 bad |" in out
     assert len(asked) == 2 and "Items still to label:\n2. b" in asked[1] and "Items (" not in asked[1] and "Allowed labels" in asked[0]
 
 
 def test_classify_still_missing_is_unsure_and_others_kept(env):
-    first = '{"answers": [{"n": 1, "label": "good"}, {"n": 3, "label": "bad"}]}'
-    out, asked = classify_two(env, [first, '{"answers": []}'])
+    first = '{"answers": {"1": "good", "3": "bad"}}'
+    out, asked = classify_two(env, [first, '{"answers": {}}'])
     assert "1 good |" in out and "2 unsure |" in out and "3 bad |" in out and len(asked) == 2
 
 
@@ -168,7 +180,7 @@ def test_classify_legacy_positional_reply_still_accepted(env):
 
 
 def test_classify_unknown_label_in_keyed_answer_is_unsure(env):
-    out, _ = classify_two(env, ['{"answers": [{"n": 1, "label": "zzz"}, {"n": 2, "label": "bad"}, {"n": 3, "label": "good"}]}'])
+    out, _ = classify_two(env, ['{"answers": {"1": "zzz", "2": "bad", "3": "good"}}'])
     assert "1 unsure |" in out and "2 bad |" in out
 
 
@@ -306,12 +318,12 @@ def test_classify_near_miss_shapes_are_read(env):
 
 
 def test_classify_bool_n_is_rejected(env):
-    out, _ = classify_two(env, ['{"answers": [{"n": true, "label": "bad"}]}', '{"answers": []}'])
+    out, _ = classify_two(env, ['{"answers": [{"n": true, "label": "bad"}]}', '{"answers": {}}'])
     assert "unsure=3" in out
 
 
 def test_classify_legacy_positional_on_retry_and_non_scalar_retries(env):
-    first = '{"answers": [{"n": 1, "label": "good"}, {"n": 3, "label": "bad"}]}'
+    first = '{"answers": {"1": "good", "3": "bad"}}'
     out, _ = classify_two(env, [first, '["bad"]'])
     assert out.startswith("Sorted 3 items: good=1, bad=2") and "2 bad |" in out
     out, asked = classify_two(env, ['["good", {"x": 1}, "bad"]', '{"answers": ["bad", "good", "good"]}'])

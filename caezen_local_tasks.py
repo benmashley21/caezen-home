@@ -355,8 +355,9 @@ def load_items(path: Path, text: str) -> list:
 
 
 CLASSIFY_SYSTEM = ("You sort numbered items into the allowed labels. Answer only with JSON: "
-                   "{\"answers\": [{\"n\": 1, \"label\": \"<one allowed label>\"}, {\"n\": 2, \"label\": \"unsure\"}]}. Give exactly one entry per item, using the item's "
-                   "number as n. Each label must be one of the allowed labels, or \"unsure\" when none clearly fits.")
+                   "{\"answers\": {\"1\": \"<one allowed label>\", \"2\": \"unsure\"}}. Use the item's number as the key "
+                   "and give exactly one key per item. Each value must be one of the allowed labels, "
+                   "or \"unsure\" when none clearly fits.")
 
 
 def _label_list(labels) -> list:

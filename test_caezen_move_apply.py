@@ -513,6 +513,6 @@ def test_a_folder_that_cannot_be_probed_is_named_with_what_holds_it(world, monke
     result = apply_move("work1", "grp", _with_rename(world["roots"], locked))
     assert result["ok"] is False
     assert seen == [str(world["old"])]
-    assert "ZETA_WORK1" in result["message"] and str(world["old"]) in result["message"]
+    assert "WORK1 · Beta" in result["message"] and str(world["old"]) in result["message"]  # the project name, not just the folder
     assert "a Claude chat (claude.exe, PID 4242)" in result["message"]
     assert result["message"].endswith("Nothing was moved.")

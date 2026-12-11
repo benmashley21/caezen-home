@@ -1,14 +1,19 @@
 """Finds which programs are holding a folder, so a refused move can say what to close.
 
-Windows only and best effort: find_holders never raises and gives up after a few seconds, returning whatever it
-found so far (or []). Two looks are combined. Restart Manager names programs with files open under the folder
-(editors, Word, OneDrive uploads). A scan of every handle the current user's programs hold finds the ones Restart
-Manager cannot: a program whose working directory is the folder holds a directory handle, not an open file.
+Windows only and best effort: find_holders never raises and gives up after a few seconds. The looking is done in a
+child process (python caezen_move_holders.py <folder>, printing JSON), so a hung handle, a leaked handle or a ctypes
+crash cannot touch Caezen Home. Two looks are combined. Restart Manager names programs with files open under the
+folder (editors, Word, OneDrive uploads). A scan of every handle the current user's programs hold finds the ones
+Restart Manager cannot: a program whose working directory is the folder holds a directory handle, not an open file.
 """
 import ctypes
+import functools
+import json
 import os
 import queue
+import subprocess
 import sys
+import tempfile
 import threading
 import time
 from ctypes import wintypes
@@ -18,6 +23,11 @@ from pathlib import Path
 TIME_CAP = 4.0
 MAX_FILES = 300
 PER_HANDLE = 0.15  # seconds before a handle whose path will not resolve is abandoned
+MAX_STUCK = 3  # handles that hang before the scan gives up
+MAX_LISTED = 5
+HANG_ACCESS = {0x0012019F, 0x001A019F, 0x00120189, 0x00120089, 0x0012008F}  # pipes that can block a query for ever
+LIKELY = ("bun", "claude", "explorer", "pwsh", "powershell", "cmd", "openconsole", "windowsterminal", "onedrive",
+          "code", "python", "conhost")
 
 
 @dataclass(frozen=True)
@@ -25,10 +35,18 @@ class Holder:
     pid: int
     name: str = ""  # executable name, e.g. bun.exe
     cmdline: str = ""  # only read for bun.exe, to spot the claude-mem worker
+    label: str = ""  # the phrase from describe(), when the child process already worked it out
+
+
+class Found(list):
+    """The holders found. partial is True when the time cap cut the look short, so there may be others."""
+    partial = False
 
 
 def describe(h: Holder) -> str:
     """One holder as a phrase: what it is, and what to do about it where that is known."""
+    if h.label:
+        return h.label
     name = (h.name or "a program").strip()
     low = name.lower()
     who = f"{name}, PID {h.pid}"
@@ -50,32 +68,95 @@ def holders_message(name: str, folder: str, holders: list) -> str:
     if not holders:
         return (f"Can't move {name} ({folder}): files are open in that folder (an editor or terminal?), "
                 f"so nothing was moved")
-    return f"Can't move {name} ({folder}): " + "; ".join(describe(h) for h in holders) + ". Nothing was moved."
+    shown = [describe(h) for h in holders[:MAX_LISTED]]
+    if len(holders) > MAX_LISTED:
+        shown.append(f"and {len(holders) - MAX_LISTED} more")
+    more = " (there may be others)" if getattr(holders, "partial", False) else ""
+    return f"Can't move {name} ({folder}): " + "; ".join(shown) + f"{more}. Nothing was moved."
+
+
+# ---------------------------------------------------------------- the caller's side
+
+def _python_exe() -> str:
+    """python.exe beside a pythonw.exe (the app runs under pythonw), so a child has working standard streams."""
+    exe = Path(sys.executable)
+    if exe.name.lower() == "pythonw.exe" and (exe.with_name("python.exe")).is_file():
+        return str(exe.with_name("python.exe"))
+    return str(exe)
+
+
+def _child_command(folder: str, cap: float) -> list:
+    return [_python_exe(), "-I", os.path.abspath(__file__), str(folder), str(cap)]
 
 
 def find_holders(folder, cap: float = TIME_CAP) -> list:
-    """Holders of folder (restart manager, then the handle scan), within cap seconds. [] off Windows or on any failure."""
+    """Holders of folder, from a child process that is killed after cap + 1 seconds. [] off Windows or on any failure."""
+    found = Found()
     if sys.platform != "win32":
-        return []
-    deadline = time.monotonic() + cap
-    found: dict = {}
-    for look in (_restart_manager, _handle_scan):
+        return found
+    try:
+        done = subprocess.run(_child_command(str(folder), cap), capture_output=True, timeout=cap + 1, text=True,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), cwd=tempfile.gettempdir())
+        data = json.loads(done.stdout)
+        found.extend(Holder(int(i["pid"]), str(i.get("name", "")), "", str(i.get("label", ""))) for i in data["holders"])
+        found.partial = bool(data.get("partial"))
+    except Exception:  # timeout, crash or unreadable output: the generic message will do
+        return Found()
+    return found
+
+
+# ---------------------------------------------------------------- the child's side
+
+def main(argv: list) -> int:
+    folder = argv[1]
+    cap = float(argv[2]) if len(argv) > 2 else TIME_CAP
+    holders, partial = _look(folder, time.monotonic() + cap)
+    out = json.dumps({"holders": [{"pid": h.pid, "name": h.name, "label": describe(h)} for h in holders],
+                      "partial": partial})
+    if sys.stdout is not None:
+        sys.stdout.write(out)
+        sys.stdout.flush()
+    return 0
+
+
+def _in_thread(fn, deadline: float):
+    """fn() on a daemon thread, abandoned at the deadline. (result, finished)."""
+    box: list = []
+
+    def run():
         try:
-            for h in look(str(folder), deadline):
-                found.setdefault(h.pid, h)
-        except Exception:  # best effort: a failed look must never block the real message
-            pass
-    own = os.getpid()
+            box.append(fn())
+        except Exception:
+            box.append([])
+
+    t = threading.Thread(target=run, daemon=True)
+    t.start()
+    t.join(max(0.0, deadline - time.monotonic()))
+    return (box[0], True) if box else ([], False)
+
+
+def _look(folder: str, deadline: float) -> tuple:
+    """(holders, partial): Restart Manager first, then the handle scan, which tries its pids first."""
+    rm, rm_done = _in_thread(lambda: _restart_manager(folder), deadline)
+    first = {h.pid for h in rm}
+    scanned, partial = [], not rm_done
+    try:
+        scanned, scan_partial = _handle_scan(folder, deadline, first)
+        partial = partial or scan_partial
+    except Exception:
+        partial = True
+    found: dict = {}
+    for h in [*rm, *scanned]:
+        if h.pid != os.getpid():
+            found.setdefault(h.pid, h)
     out = []
     for h in found.values():
-        if h.pid == own:
-            continue
         try:
             name, cmd = _process_info(h.pid, want_cmd=True)
         except Exception:
             name, cmd = "", ""
         out.append(Holder(h.pid, h.name or name, cmd))
-    return out
+    return out, partial
 
 
 def _norm(p: str) -> str:
@@ -101,14 +182,14 @@ class _RM_PROCESS_INFO(ctypes.Structure):
                 ("TSSessionId", wintypes.DWORD), ("bRestartable", wintypes.BOOL)]
 
 
-def _restart_manager(folder: str, deadline: float) -> list:
+def _restart_manager(folder: str) -> list:
     files = []
     for root, _dirs, names in os.walk(folder):
         for n in names:
             files.append(os.path.join(root, n))
             if len(files) >= MAX_FILES:
                 break
-        if len(files) >= MAX_FILES or time.monotonic() > deadline:
+        if len(files) >= MAX_FILES:
             break
     if not files:
         return []
@@ -152,6 +233,7 @@ class _Entry(ctypes.Structure):
                 ("Attrs", ctypes.c_ulong), ("Reserved", ctypes.c_ulong)]
 
 
+@functools.lru_cache(maxsize=None)
 def _kernel32():
     k = ctypes.WinDLL("kernel32", use_last_error=True)
     k.OpenProcess.restype = wintypes.HANDLE
@@ -169,16 +251,24 @@ def _kernel32():
     return k
 
 
-def _handle_table():
+@functools.lru_cache(maxsize=None)
+def _ntdll():
     nt = ctypes.WinDLL("ntdll")
+    nt.NtQuerySystemInformation.argtypes = [wintypes.ULONG, ctypes.c_void_p, wintypes.ULONG, ctypes.POINTER(wintypes.ULONG)]
+    nt.NtQueryInformationProcess.argtypes = [wintypes.HANDLE, wintypes.ULONG, ctypes.c_void_p, wintypes.ULONG,
+                                             ctypes.POINTER(wintypes.ULONG)]
+    return nt
+
+
+def _handle_table():
+    nt = _ntdll()
     size = 1 << 20
     for _ in range(12):
         buf = ctypes.create_string_buffer(size)
         got = wintypes.ULONG()
         status = nt.NtQuerySystemInformation(64, buf, size, ctypes.byref(got))
         if status == 0:
-            count = ctypes.c_size_t.from_buffer(buf).value
-            return buf, count
+            return buf, ctypes.c_size_t.from_buffer(buf).value
         if status & 0xFFFFFFFF != 0xC0000004:  # STATUS_INFO_LENGTH_MISMATCH
             return None, 0
         size = max(got.value, size) + (1 << 20)
@@ -189,7 +279,7 @@ def _table_and_file_type():
     """(handle table, entry count, type index of 'File' objects). The type index is learned from a file this
     process holds open while the table is taken."""
     import msvcrt  # Windows only, so imported here
-    with open(__file__, "rb") as f:
+    with open(sys.executable, "rb") as f:
         mine = msvcrt.get_osfhandle(f.fileno())
         buf, count = _handle_table()
         me = os.getpid()
@@ -201,10 +291,10 @@ def _table_and_file_type():
 
 
 class _PathWorker:
-    """Resolves handle paths on a daemon thread, because GetFinalPathNameByHandleW can hang on some handles."""
+    """Resolves handle paths on a daemon thread, because GetFileType and GetFinalPathNameByHandleW can hang."""
 
-    def __init__(self, k):
-        self.k = k
+    def __init__(self):
+        self.stuck = 0
         self._start()
 
     def _start(self):
@@ -212,61 +302,83 @@ class _PathWorker:
         threading.Thread(target=self._run, args=(self.jobs, self.results), daemon=True).start()
 
     def _run(self, jobs, results):
-        k = self.k
+        k = _kernel32()
         out = ctypes.create_unicode_buffer(1024)
         while True:
             h = jobs.get()
+            if h is None:
+                return
+            if k.GetFileType(h) != 1:  # FILE_TYPE_DISK
+                results.put("")
+                continue
             n = k.GetFinalPathNameByHandleW(h, out, 1024, 0)
             results.put(out.value if 0 < n < 1024 else "")
 
     def resolve(self, handle, timeout):
+        """The path ("" for anything that is not a disk file), or None when the handle hung."""
         self.jobs.put(handle)
         try:
             return self.results.get(timeout=timeout)
         except queue.Empty:
+            self.stuck += 1
             self._start()  # the old thread is stuck on this handle; leave it and carry on with a new one
-            return None  # None: stuck, so the handle must not be closed from under it
+            return None
+
+    def close(self):
+        self.jobs.put(None)
 
 
-def _handle_scan(folder: str, deadline: float) -> list:
+def _rank(name: str) -> int:
+    low = name.lower()
+    return 0 if any(low.startswith(n) for n in LIKELY) else 1
+
+
+def _handle_scan(folder: str, deadline: float, first: set) -> tuple:
+    """(holders, partial). Processes in first, then likely names, then the rest; partial when the time or the
+    stuck-handle limit ended the scan before every process was looked at."""
     k = _kernel32()
     buf, count, ftype = _table_and_file_type()
     if buf is None:
-        return []
-    target = _norm(folder)
-    me, here = os.getpid(), k.GetCurrentProcess()
-    procs: dict = {}
-    worker = _PathWorker(k)
-    found: dict = {}
+        return [], True
+    target, me, here = _norm(folder), os.getpid(), k.GetCurrentProcess()
+    by_pid: dict = {}
     size = ctypes.sizeof(_Entry)
     for i in range(count):
-        if time.monotonic() > deadline:
-            break
         e = _Entry.from_buffer(buf, 16 + i * size)
-        if e.TypeIndex != ftype or e.Pid == me or e.Pid in found or e.Access == 0x0012019F:
-            continue  # 0x0012019f is the access of the pipes that hang
-        proc = procs.get(e.Pid)
-        if proc is None:
-            proc = procs[e.Pid] = k.OpenProcess(_PROCESS_DUP_HANDLE, False, e.Pid) or 0
-        if not proc:
-            continue
-        dup = wintypes.HANDLE()
-        if not k.DuplicateHandle(proc, e.Handle, here, ctypes.byref(dup), 0, False, _DUPLICATE_SAME_ACCESS):
-            continue
-        try:
-            if k.GetFileType(dup) != 1:  # FILE_TYPE_DISK
-                continue
-        except Exception:
-            continue
-        path = worker.resolve(dup, PER_HANDLE)
-        if path is not None:
-            k.CloseHandle(dup)
-            if path and _is_under(path, target):
-                found[e.Pid] = Holder(e.Pid)
-    for p in procs.values():
-        if p:
+        if e.TypeIndex == ftype and e.Pid != me and e.Access not in HANG_ACCESS:
+            by_pid.setdefault(e.Pid, []).append(e.Handle)
+    procs: dict = {}
+    for pid in by_pid:
+        proc = k.OpenProcess(_PROCESS_DUP_HANDLE | _PROCESS_QUERY_LIMITED, False, pid)
+        if proc:
+            procs[pid] = proc
+    order = sorted(procs, key=lambda p: (p not in first, _rank(_process_info(p, False)[0]), p))
+    worker, found, partial = _PathWorker(), [], False
+    try:
+        for pid in order:
+            hit = False
+            for handle in by_pid[pid]:
+                if time.monotonic() > deadline or worker.stuck >= MAX_STUCK:
+                    return found, True
+                dup = wintypes.HANDLE()
+                if not k.DuplicateHandle(procs[pid], handle, here, ctypes.byref(dup), 0, False, _DUPLICATE_SAME_ACCESS):
+                    continue
+                path = None
+                try:
+                    path = worker.resolve(dup, PER_HANDLE)
+                finally:
+                    if path is not None:  # a handle that hung stays open: its thread may still be using it
+                        k.CloseHandle(dup)
+                if path and _is_under(path, target):
+                    hit = True
+                    break
+            if hit:
+                found.append(Holder(pid))
+    finally:
+        worker.close()
+        for p in procs.values():
             k.CloseHandle(p)
-    return list(found.values())
+    return found, partial
 
 
 # ---------------------------------------------------------------- process names
@@ -293,9 +405,8 @@ def _command_line(k, pid: int) -> str:
     if not proc:
         return ""
     try:
-        nt = ctypes.WinDLL("ntdll")
         pbi = (ctypes.c_size_t * 6)()  # PROCESS_BASIC_INFORMATION; PebBaseAddress is the second field
-        if nt.NtQueryInformationProcess(proc, 0, pbi, ctypes.sizeof(pbi), None) != 0:
+        if _ntdll().NtQueryInformationProcess(proc, 0, pbi, ctypes.sizeof(pbi), None) != 0:
             return ""
 
         def read(addr, nbytes):
@@ -313,3 +424,10 @@ def _command_line(k, pid: int) -> str:
         return ""
     finally:
         k.CloseHandle(proc)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv))
+    except Exception:
+        sys.exit(1)

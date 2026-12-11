@@ -269,6 +269,8 @@ def _ask_fields(rt: Runtime, names: list, part: str):
     for _ in (1, 2):
         reply = rt.chat("extract", EXTRACT_SYSTEM, ask + (f"\n\nYour last answer was rejected: {problem} Try again." if problem else ""), True)
         data = parse_json_object(reply)
+        if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
+            data = data[0]
         if not isinstance(data, dict):
             problem = "it was not a JSON object."
             continue

@@ -82,6 +82,15 @@ def test_extract_returns_validated_json(env):
     assert fake.requests[-1]["body"]["format"] == "json"
 
 
+def test_extract_accepts_reply_wrapped_in_one_item_list(env):
+    root, data = env
+    (root / "inv.txt").write_text("text")
+    with FakeEngine(replies=['[{"a": 1, "b": 2}]']) as fake:
+        out = tasks.extract(runtime(fake, root, data), str(root / "inv.txt"), ["a", "b"])
+        assert json.loads(out) == {"a": 1, "b": 2}
+        assert len([r for r in fake.requests if r["path"] == "/api/chat"]) == 1
+
+
 def test_extract_retries_once_then_succeeds(env):
     root, data = env
     (root / "inv.txt").write_text("text")

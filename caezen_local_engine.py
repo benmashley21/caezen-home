@@ -21,6 +21,11 @@ class EngineError(Exception):
     pass
 
 
+class EmptyAnswer(EngineError):
+    """The model generated tokens but gave no text (thinking used the whole reply). Jobs that read many parts treat it as
+    an unusable reply and go on; the others show it as an error."""
+
+
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """A redirect would carry the access token to an address the address check never saw, so none is followed."""
 
@@ -157,10 +162,10 @@ class OllamaClient(Client):
         data = self._json("/api/chat", body, CHAT)
         if data.get("error"):
             raise EngineError(str(data["error"])[:200])
-        text = (data.get("message") or {}).get("content", "")
+        text = (data.get("message") or {}).get("content") or ""
         if not text.strip() and (_count(data.get("eval_count")) or 0) > 0:
             # some models (gpt-oss) cannot fully turn thinking off and can spend the whole reply on it
-            raise EngineError("The model used its whole answer length on thinking and gave no answer. Try a different model or a bigger limit.")
+            raise EmptyAnswer("the model spent its whole reply thinking and gave no answer; try a different model")
         return Chat(text, _count(data.get("prompt_eval_count")) or 0, _count(data.get("eval_count")) or 0,
                     _count(data.get("total_duration")), _count(data.get("load_duration")),
                     _count(data.get("prompt_eval_duration")), _count(data.get("eval_duration")))

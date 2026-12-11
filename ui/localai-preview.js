@@ -61,9 +61,10 @@
       : level === 2 ? `${metric[0].toUpperCase() + metric.slice(1)} is ${got[metric]} tokens/s, enough for this job (${need[0]} or more would be good).`
       : `${metric[0].toUpperCase() + metric.slice(1)} is ${got[metric]} tokens/s; this job needs ${need[1]} or more to be fast enough.`;
     const placement = level < 2 ? "Ran partly on the graphics card (40%)" : opts().hw === "cpu_only" ? "Ran on the processor" : opts().hw === "big_gpu" ? "Ran fully on the graphics card" : "Ran partly on the graphics card (62%)";
-    const have = names().some((n) => norm(n) === "llama3.2:3b");
+    const pick = task === "classify" ? "qwen3:8b" : "llama3.2:3b"; // a mirror of pick_model: the quick model is not offered for classify
+    const have = names().some((n) => norm(n) === pick);
     const advice = [];
-    if (level < 2 && !embed) advice.push({ text: "This model is bigger than your graphics card's memory, so part of it runs on the processor. A smaller model that fits will be much faster. Try llama3.2:3b (" + (have ? "already installed" : "a download of about 2.0 GB") + ").", action: { kind: have ? "use" : "download", model: "llama3.2:3b", task } });
+    if (level < 2 && !embed) advice.push({ text: "This model is bigger than your graphics card's memory, so part of it runs on the processor. A smaller model that fits will be much faster. Try " + pick + " (" + (have ? "already installed" : "a download of about " + APPROX[pick].toFixed(1) + " GB") + ").", action: { kind: have ? "use" : "download", model: pick, task } });
     if (load > 30) advice.push({ text: "Loading took " + load + " s; that only happens after the model has been idle. Keeping it loaded longer (Ollama's keep_alive setting) avoids this." });
     return { task, model, ok: true, error: "", reply: embed ? "" : "I am working. <b>(shown as plain text)</b>", seconds: 1.2, input_tokens: 11, output_tokens: embed ? 0 : 24, placement,
       writing_tokens_per_second: writing, reading_tokens_per_second: reading, load_seconds: load, approximate: false, advice, size_bytes: Math.round((SIZES[model] || 0) * GB),

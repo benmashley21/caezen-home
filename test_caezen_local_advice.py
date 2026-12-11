@@ -123,3 +123,28 @@ def test_picker_prefers_installed_fast_then_download_fast_then_smallest_slow_and
     assert pick({"ram_total": 6 * GB, "gpus": []}, "x", {"x": 9 * GB}, {"qwen3:8b": 5 * GB}) is None  # too big: not a fix
     assert pick(HW_GPU8, "big:latest", {"big:latest": 9 * GB, "odd:latest": 0}, {}) is None  # unknown size
     assert pick(HW_GPU8, "mid:latest", {"mid:latest": 2.6 * GB, "same:latest": 2.6 * GB}, {}) is None  # not smaller
+
+
+def test_the_quick_model_is_preferred_for_every_job_but_classify():
+    only_big = {"big:latest": 9 * GB}
+    assert adv.pick_model(HW_GPU8, "big:latest", only_big, OFFER, "summarise")["model"] == "llama3.2:3b"
+    assert adv.pick_model(HW_GPU8, "big:latest", only_big, OFFER, "draft")["model"] == "llama3.2:3b"
+    assert adv.pick_model(HW_GPU8, "big:latest", only_big, OFFER, "classify")["model"] == "qwen3:8b"
+    (item,) = run(placement=PARTLY, installed=only_big, task="classify")
+    assert item["action"] == {"kind": "download", "model": "qwen3:8b"}
+    (item,) = run(placement=PARTLY, installed=only_big, task="summarise")
+    assert item["action"] == {"kind": "download", "model": "llama3.2:3b"}
+
+
+def test_the_quick_model_also_matches_its_untagged_and_latest_names():
+    only_big = {"big:latest": 9 * GB}
+    for name in ("llama3.2", "llama3.2:latest"):
+        assert adv.pick_model(HW_GPU8, "big:latest", only_big, {name: 2 * GB, "qwen3:8b": 5.2 * GB})["model"] == name
+
+
+def test_an_installed_quick_model_beats_a_larger_installed_fast_one_and_no_card_picks_it_as_smallest_slow():
+    inst = {"big:latest": 9 * GB, "llama3.2:3b": 2 * GB, "mid:latest": 3 * GB}
+    got = adv.pick_model(HW_GPU8, "big:latest", inst, {})
+    assert got["model"] == "llama3.2:3b" and got["installed"] is True
+    assert adv.pick_model(HW_GPU8, "big:latest", inst, {}, "classify")["model"] == "mid:latest"
+    assert adv.pick_model(HW_NONE, "big:latest", {"big:latest": 9 * GB}, OFFER)["model"] == "llama3.2:3b"

@@ -17,7 +17,10 @@ NEEDS = {
     "search": {"reading": (300, 100, 30)},
 }
 LONG_LOAD = 30           # seconds: a model load longer than this is worth a word about keeping it loaded
-QUICK_MODEL = "llama3.2:3b"  # measured about twice as fast as llama3 8b at the same accuracy: the pick when speed is the problem
+# Measured about twice as fast as llama3 8b at the same accuracy for summarise, extract and draft: the pick when speed is
+# the problem. Not for classify, where it was well behind qwen3:8b (about 20 of 30 against 27).
+QUICK_MODELS = ("llama3.2:3b", "llama3.2")
+NOT_QUICK_FOR = ("classify",)
 GPU_LINK = "ollama.com/blog/gpu"  # shown as text only
 WORDS = ["Too slow", "Slow", "Fast enough", "Good"]  # by level, worst first
 LEVELS = ["too_slow", "slow", "ok", "good"]
@@ -74,12 +77,12 @@ def _embedding(name: str) -> bool:
     return "embed" in name.lower()
 
 
-def pick_model(hw, tested_model, installed, suggestions):
+def pick_model(hw, tested_model, installed, suggestions, task=""):
     """A smaller model to try instead: {"model", "installed", "bytes", "rating"} or None. `installed` and `suggestions`
     map model name -> bytes. Needs the tested model's size (found by name, ignoring ":latest") to know what is smaller:
     without it nothing is offered. Prefers an installed model rated fast (the largest), then a download rated fast (the
-    largest; the quick default QUICK_MODEL wins over a larger one), then the smallest rated slow. Never something rated too big or unknown, an embedding model, or the tested
-    model itself."""
+    largest; the quick default llama3.2:3b wins over a larger one, except for classify), then the smallest rated slow.
+    Never something rated too big or unknown, an embedding model, or the tested model itself."""
     sizes = {norm(n): s for n, s in installed.items()}
     tested_bytes = sizes.get(norm(tested_model))
     if not tested_bytes:
@@ -96,7 +99,7 @@ def pick_model(hw, tested_model, installed, suggestions):
     for pool in (have, offer):
         fast = [c for c in pool if c["rating"] == "fast"]
         if fast:
-            quick = [c for c in fast if norm(c["model"]) == QUICK_MODEL]
+            quick = [c for c in fast if norm(c["model"]) in QUICK_MODELS and task not in NOT_QUICK_FOR]
             return quick[0] if quick else max(fast, key=lambda c: c["bytes"])
     slow = [c for c in have + offer if c["rating"] == "slow"]
     return min(slow, key=lambda c: c["bytes"]) if slow else None
@@ -109,18 +112,18 @@ def _suggest(pick) -> tuple:
     return f" Try {pick['model']} ({where}).", {"kind": "use" if pick["installed"] else "download", "model": pick["model"]}
 
 
-def advice(trial, hw, model, installed, suggestions, slow=True, engine="ollama", remote=False) -> list:
+def advice(trial, hw, model, installed, suggestions, slow=True, engine="ollama", remote=False, task="") -> list:
     """trial: one test result; hw: the hardware reading (None when unknown); model: the tested model; installed and
     suggestions: model name -> bytes. slow: whether this job's verdict was Slow or Too slow (then say why and what to
     try); a long model load gets its own item either way. Downloads are only offered on Ollama. remote: the model runs
-    on another computer."""
+    on another computer. task: the job tested, which decides whether the quick model is a fair suggestion."""
     load = trial.get("load_seconds")
     items = []
     if slow:
         kind = placement_kind(trial.get("placement"))
         vram, _ = fit.gpu_memory(hw or {})
         size = {norm(n): s for n, s in installed.items()}.get(norm(model))
-        more, action = _suggest(pick_model(hw or {}, model, installed, suggestions if engine == "ollama" else {}))
+        more, action = _suggest(pick_model(hw or {}, model, installed, suggestions if engine == "ollama" else {}, task))
         card_too_small = bool(vram) and bool(size) and fit.needed(size) > vram
         this = "That computer" if remote else "This computer"
         if kind == "partly" or (hw and kind == "cpu" and card_too_small):

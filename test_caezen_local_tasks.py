@@ -316,3 +316,23 @@ def test_classify_legacy_positional_on_retry_and_non_scalar_retries(env):
     assert out.startswith("Sorted 3 items: good=1, bad=2") and "2 bad |" in out
     out, asked = classify_two(env, ['["good", {"x": 1}, "bad"]', '{"answers": ["bad", "good", "good"]}'])
     assert out.startswith("Sorted 3 items: bad=1, good=2") and len(asked) == 2
+
+
+def test_classify_keeps_the_other_batches_when_one_batch_gets_an_empty_answer(env):
+    root, data = env
+    (root / "f.txt").write_text("\n".join(word(i) for i in range(25)) + "\n")
+    ok = labels_reply(lambda item: "good")
+    with FakeEngine(replies=lambda system, user, json_mode: "" if "1. " + word(0) + "\n" in user + "\n" else ok(system, user, json_mode)) as fake:
+        out = tasks.classify(runtime(fake, root, data), str(root / "f.txt"), "good,bad")
+    assert "good=5" in out and "unsure=20" in out  # the second batch (5 items) was labelled; the first fell back to unsure
+
+
+def test_extract_goes_on_to_the_next_part_when_one_part_gets_an_empty_answer(env):
+    root, data = env
+    (root / "inv.txt").write_text("FIRSTPART " + "\n".join(word(i) * 5 for i in range(6000)) + "\n")
+    assert len(tasks.chunk_text((root / "inv.txt").read_text())) > 1
+    reply = lambda system, user, json_mode: "" if "FIRSTPART" in user else '{"a": 1}'
+    with FakeEngine(replies=reply) as fake:
+        out = tasks.extract(runtime(fake, root, data), str(root / "inv.txt"), ["a"])
+    first, note = out.split("\n", 1)
+    assert json.loads(first) == {"a": 1} and "1 could not be read" in note

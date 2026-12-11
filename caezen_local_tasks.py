@@ -19,7 +19,7 @@ import caezen_local_config as cfg
 import caezen_local_ledger as ledger
 import caezen_local_manage as manage
 import caezen_local_pacing as pacing
-from caezen_local_engine import EngineError
+from caezen_local_engine import EmptyAnswer, EngineError
 from caezen_local_guard import Guard, GuardError, allowed_roots, read_text
 from caezen_local_pacing import Pacer, TaskError, TimeUp, Unavailable  # re-exported: callers and tests use tasks.Unavailable etc.
 
@@ -261,13 +261,22 @@ def _missing_value(v) -> bool:
     return v is None or (isinstance(v, str) and v.strip().lower() in NOT_FOUND)
 
 
+def _chat_or_blank(rt: Runtime, *args) -> str:
+    """rt.chat, with a reply that held no text (EmptyAnswer) read as "": it fails to parse like any bad reply, so the
+    job retries and then falls back instead of stopping."""
+    try:
+        return rt.chat(*args)
+    except EmptyAnswer:
+        return ""
+
+
 def _ask_fields(rt: Runtime, names: list, part: str):
     """The values for `names` from one part of the text ({name: value}), or None after two bad replies."""
     ask = (f"Fields: {json.dumps(names)}\nAnswer with one JSON object whose keys are exactly these fields.\n\n"
            f"Text:\n{part}")
     problem = ""
     for _ in (1, 2):
-        reply = rt.chat("extract", EXTRACT_SYSTEM, ask + (f"\n\nYour last answer was rejected: {problem} Try again." if problem else ""), True)
+        reply = _chat_or_blank(rt, "extract", EXTRACT_SYSTEM, ask + (f"\n\nYour last answer was rejected: {problem} Try again." if problem else ""), True)
         data = parse_json_object(reply)
         if isinstance(data, list) and len(data) == 1 and isinstance(data[0], dict):
             data = data[0]
@@ -424,7 +433,7 @@ def _classify_batch(rt: Runtime, labels: list, batch: list) -> list:
         numbered = "\n".join(f"{n}. {batch[n - 1]}" for n in wanted)
         head = f"Items ({len(wanted)}):" if attempt == 0 else "Items still to label:"
         ask = f"Allowed labels: {json.dumps(labels)}\n{head}\n{numbered}"
-        data = parse_json_object(rt.chat("classify", CLASSIFY_SYSTEM, ask, True))
+        data = parse_json_object(_chat_or_blank(rt, "classify", CLASSIFY_SYSTEM, ask, True))
         done.update(_classify_answers(data, wanted, labels, lookup))
     return [done.get(n, "unsure") for n in range(1, len(batch) + 1)]
 

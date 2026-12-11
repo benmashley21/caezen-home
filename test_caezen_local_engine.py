@@ -143,7 +143,7 @@ def test_openai_chat_passes_the_reply_cap_and_has_no_timings():
 
 def test_ollama_empty_answer_after_generating_tokens_is_an_error_not_an_empty_reply():
     with FakeEngine("ollama", replies=[""]) as fake:  # the fake reports eval_count 7: tokens were spent but nothing was said
-        with pytest.raises(EngineError, match="whole answer length on thinking"):
+        with pytest.raises(EngineError, match="whole reply thinking"):
             fake.client().chat("small", "s", "u")
         fake.timings = {"message": {"content": "", "thinking": "hmm"}, "done_reason": "length"}
         with pytest.raises(EngineError, match="no answer"):

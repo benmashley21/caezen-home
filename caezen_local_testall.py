@@ -41,7 +41,7 @@ def run_all(config, hw, sizes, remote=False, progress=None, cancel=None, client=
                "size_bytes": {advice.norm(n): b for n, b in sizes.items()}.get(advice.norm(model), 0)}
         row["verdict"] = advice.job_verdict(task, trial) if trial["ok"] else None
         slow = bool(row["verdict"]) and row["verdict"]["level"] in ("slow", "too_slow")
-        row["advice"] = advice.advice(trial, hw, model, sizes, fit.APPROX_BYTES, slow, config.engine, remote) if trial["ok"] else []
+        row["advice"] = advice.advice(trial, hw, model, sizes, fit.APPROX_BYTES, slow, config.engine, remote, task) if trial["ok"] else []
         for item in row["advice"]:
             if item.get("action"):
                 item["action"]["task"] = task  # the suggestion is for this job

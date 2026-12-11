@@ -134,7 +134,7 @@ def test_classify_missing_item_is_retried_for_only_that_item(env):
     first = '{"answers": [{"n": 1, "label": "good"}, {"n": 3, "label": "bad"}]}'
     out, asked = classify_two(env, [first, '{"answers": [{"n": 2, "label": "bad"}]}'])
     assert "1 good |" in out and "2 bad |" in out and "3 bad |" in out
-    assert len(asked) == 2 and "Items (1):\n2. b" in asked[1] and "Allowed labels" in asked[0]
+    assert len(asked) == 2 and "Items still to label:\n2. b" in asked[1] and "Items (" not in asked[1] and "Allowed labels" in asked[0]
 
 
 def test_classify_still_missing_is_unsure_and_others_kept(env):
@@ -284,3 +284,26 @@ def test_status_text_and_never_raises(env):
         config = cfg.LocalConfig(mode="this", url=fake.url, models=MODELS)
         text = tasks.status(config, fake.client(), data)
     assert "ready" in text and "summarise=small" in text and "Last 7 days" in text
+
+
+def test_classify_near_miss_shapes_are_read(env):
+    for reply in ['[{"n": 1, "label": "good"}, {"n": 2, "label": "bad"}, {"n": 3, "label": "good"}]',
+                  '{"answers": ["good", "bad", "good"]}',
+                  '{"answers": {"1": "good", "2": "bad", "3": "good"}}',
+                  '{"1": "good", "2": "bad", "3": "good"}',
+                  '{"answers": [{"n": 1.0, "label": "good"}, {"n": "2.0", "label": "bad"}, {"n": 3, "label": "good"}]}']:
+        out, asked = classify_two(env, [reply])
+        assert out.startswith("Sorted 3 items: good=2, bad=1") and len(asked) == 1, reply
+
+
+def test_classify_bool_n_is_rejected(env):
+    out, _ = classify_two(env, ['{"answers": [{"n": true, "label": "bad"}]}', '{"answers": []}'])
+    assert "unsure=3" in out
+
+
+def test_classify_legacy_positional_on_retry_and_non_scalar_retries(env):
+    first = '{"answers": [{"n": 1, "label": "good"}, {"n": 3, "label": "bad"}]}'
+    out, _ = classify_two(env, [first, '["bad"]'])
+    assert out.startswith("Sorted 3 items: good=1, bad=2") and "2 bad |" in out
+    out, asked = classify_two(env, ['["good", {"x": 1}, "bad"]', '{"answers": ["bad", "good", "good"]}'])
+    assert out.startswith("Sorted 3 items: bad=1, good=2") and len(asked) == 2
